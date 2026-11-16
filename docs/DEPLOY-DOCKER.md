@@ -37,9 +37,28 @@
 
 ### 2. プログラムと設定を置く（常駐PC）
 1. このリポジトリを常駐PCに取得（`git clone` か、ZIPをダウンロードして展開）。
-2. フォルダ内の `.env.example` を `.env` という名前でコピーし、値を入れる。
-   - `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `EDIT_PASSWORD` / `VIEW_PASSWORD` / `SESSION_SECRET` / Google 連携の値は、**今の Vercel の Settings → Environment Variables の値をそのまま写す**。
-   - **`COOKIE_SECURE=false` を設定する**（HTTPでログインできるようにするため。社内LAN版では必須）。
+   - 取得後、**いま Vercel で動いているのと同じブランチ**に切り替える（`docker-compose.lan.yml` や最新機能はこのブランチに入っている）:
+     ```powershell
+     git checkout claude/inventory-management-system-1XOWY
+     git pull
+     ```
+2. フォルダ内に `.env` を用意する。方法は2通り。どちらでも結果は同じ。
+
+   **方法A：Vercel CLI で一括取得（おすすめ・写し間違いが無い）**
+   Node が入っている端末で、リポジトリのフォルダに移動して:
+   ```powershell
+   npx vercel login            # ブラウザで Vercel にログイン
+   npx vercel link             # 対象の Vercel プロジェクトを選ぶ（.vercel フォルダができる）
+   npx vercel env pull .env --environment=production   # 本番の値を .env に書き出す
+   ```
+   - 常駐PCに Node を入れたくない場合は、**普段の作業PCで上記を実行して `.env` を作り、できた `.env` を常駐PCのフォルダへコピー**してもよい（.env は秘密情報なのでUSBや社内共有など安全な経路で）。
+   - 取得後、`.env` を開いて **`COOKIE_SECURE=false` の行を追加/確認**する（Vercel 側には無い値のため、ここで必ず入れる）。
+
+   **方法B：手で写す**
+   `.env.example` を `.env` という名前でコピーし、`SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `EDIT_PASSWORD` / `VIEW_PASSWORD` / `SESSION_SECRET` / Google 連携の値を、**今の Vercel の Settings → Environment Variables からそのまま写す**。
+
+   いずれの方法でも、仕上げに次を確認:
+   - **`COOKIE_SECURE=false`**（HTTPでログインできるようにするため。社内LAN版では必須）。
    - `DOMAIN` は社内LAN版では使わないので空のままでよい。
 
    > ⚠ `.env` にはパスワードや鍵が入ります。他人に渡さない・Git に入れない（.gitignore 済み）。
