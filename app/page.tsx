@@ -45,6 +45,7 @@ export default function HomePage() {
   const [editDelivery, setEditDelivery] = useState<Delivery | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showContact, setShowContact] = useState(false);
   const [showOverdue, setShowOverdue] = useState(false);
@@ -79,17 +80,32 @@ export default function HomePage() {
 
   // CSV書き出し。<a href>で直接遷移するとスマホ（特にホーム画面追加のPWA）では
   // アプリ画面から離れて戻れなくなるため、Blobでダウンロードして画面はそのまま保つ。
-  async function handleExport() {
+  // 物件・日付で絞って書き出す。opts 未指定なら全件。
+  async function handleExport(opts?: { project_name?: string; date_from?: string; date_to?: string }) {
     try {
-      const res = await fetch('/api/deliveries/export');
+      const params = new URLSearchParams();
+      if (opts?.project_name) params.set('project_name', opts.project_name);
+      if (opts?.date_from) params.set('date_from', opts.date_from);
+      if (opts?.date_to) params.set('date_to', opts.date_to);
+      const qs = params.toString();
+      const res = await fetch(`/api/deliveries/export${qs ? `?${qs}` : ''}`);
       if (!res.ok) throw new Error('export failed');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const now = new Date();
       const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      // ファイル名に絞り込み内容を反映（物件名／日付範囲）。ファイル名に使えない文字は _ に。
+      const safe = (s: string) => s.replace(/[\\/:*?"<>|]/g, '_');
+      const nameParts = ['nouhin'];
+      if (opts?.project_name) nameParts.push(safe(opts.project_name));
+      if (opts?.date_from || opts?.date_to) {
+        nameParts.push(`${(opts.date_from ?? '').replace(/-/g, '')}-${(opts.date_to ?? '').replace(/-/g, '')}`);
+      } else {
+        nameParts.push(stamp);
+      }
       const a = document.createElement('a');
       a.href = url;
-      a.download = `nouhin_${stamp}.csv`;
+      a.download = `${nameParts.join('_')}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -584,7 +600,7 @@ export default function HomePage() {
             </button>
           )}
           <button
-            onClick={handleExport}
+            onClick={() => setShowExport(true)}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
           >
             <span>📥</span>
@@ -635,7 +651,7 @@ export default function HomePage() {
               )}
             </button>
             <button
-              onClick={handleExport}
+              onClick={() => setShowExport(true)}
               aria-label="Excel/CSVで書き出し"
               className="flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
             >
@@ -697,7 +713,7 @@ export default function HomePage() {
                 </span>
               )}
             </button>
-            <button onClick={handleExport} aria-label="Excel/CSVで書き出し" title="Excel/CSVで書き出し" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">📥</button>
+            <button onClick={() => setShowExport(true)} aria-label="Excel/CSVで書き出し" title="Excel/CSVで書き出し" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">📥</button>
             {canEdit && (
               <button onClick={() => setShowDuplicates(true)} aria-label="重複チェック" title="重複チェック" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">🔁</button>
             )}
@@ -952,6 +968,13 @@ export default function HomePage() {
           onSelectDelivery={setSelectedDelivery}
         />
       )}
+      {showExport && (
+        <ExportDialog
+          projects={projectOptions}
+          onClose={() => setShowExport(false)}
+          onExport={(opts) => { setShowExport(false); handleExport(opts); }}
+        />
+      )}
       {showNotifications && (
         <NotificationPanel
           onClose={() => setShowNotifications(false)}
@@ -1032,6 +1055,74 @@ export default function HomePage() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// Excel/CSV 書き出しダイアログ。物件・日付（範囲）で絞って書き出す。
+// どれも未指定なら全件。閲覧のみでも書き出しは可能（読み取り操作）。
+function ExportDialog({
+  projects,
+  onClose,
+  onExport,
+}: {
+  projects: string[];
+  onClose: () => void;
+  onExport: (opts: { project_name?: string; date_from?: string; date_to?: string }) => void;
+}) {
+  const [project, setProject] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const invalidRange = from !== '' && to !== '' && from > to;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className="relative bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-md animate-slide-up max-h-[92vh] overflow-y-auto md:shadow-2xl">
+        <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl">
+          <div className="flex items-center gap-2">
+            <span className="text-lg">📥</span>
+            <h2 className="font-bold text-gray-800">Excel/CSV 書き出し</h2>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl font-bold w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100">×</button>
+        </div>
+        <div className="p-4 space-y-4">
+          <p className="text-xs text-gray-500">物件・日付で絞って書き出せます。どれも未指定なら全件を書き出します。</p>
+          <div>
+            <label className="block text-sm text-gray-600 mb-1">物件</label>
+            <select
+              value={project}
+              onChange={e => setProject(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-base outline-none focus:border-blue-500 bg-white"
+            >
+              <option value="">すべての物件</option>
+              {projects.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm text-gray-600 mb-1">日付（開始）</label>
+              <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-base outline-none focus:border-blue-500" />
+            </div>
+            <div>
+              <label className="block text-sm text-gray-600 mb-1">日付（終了）</label>
+              <input type="date" value={to} onChange={e => setTo(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-base outline-none focus:border-blue-500" />
+            </div>
+          </div>
+          {invalidRange && <p className="text-sm text-red-600">開始日は終了日より前にしてください。</p>}
+        </div>
+        <div className="p-4 border-t sticky bottom-0 bg-white flex gap-2">
+          <button onClick={onClose} className="flex-1 py-3 rounded-xl border border-gray-300 text-gray-600 font-bold">キャンセル</button>
+          <button
+            onClick={() => onExport({ project_name: project || undefined, date_from: from || undefined, date_to: to || undefined })}
+            disabled={invalidRange}
+            className="flex-1 py-3 rounded-xl text-white font-bold disabled:opacity-50"
+            style={{ background: '#0d2c66' }}
+          >
+            書き出す
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

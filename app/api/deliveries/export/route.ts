@@ -10,8 +10,14 @@ import { isMissingColumnError } from '@/lib/dbErrors';
 //  - 取得は既定で最大1000件で打ち切られるため、削除済みが大量に溜まっていると
 //    新しい行がこぼれ落ちる。→ ページングで全件取得する。
 //  - 論理削除済み（deleted=true）は画面に出ないので、CSVでも除外して件数を一致させる。
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    // 物件名・納入日の範囲で絞り込める（未指定の条件は無視＝全件）。
+    const { searchParams } = new URL(req.url);
+    const projectName = searchParams.get('project_name')?.trim() || '';
+    const dateFrom = searchParams.get('date_from')?.trim() || '';
+    const dateTo = searchParams.get('date_to')?.trim() || '';
+
     const supabase = getSupabase();
     const PAGE = 1000;
 
@@ -27,6 +33,9 @@ export async function GET() {
           .order('id', { ascending: true }) // ページ跨ぎで並びを安定させる
           .range(from, from + PAGE - 1);
         if (excludeDeleted) q = q.eq('deleted', false);
+        if (projectName) q = q.eq('project_name', projectName);
+        if (dateFrom) q = q.gte('delivery_date', dateFrom);
+        if (dateTo) q = q.lte('delivery_date', dateTo);
         const { data, error } = await q as { data: Delivery[] | null; error: { code?: string; message?: string } | null };
         if (error) return { rows, error };
         const batch = data ?? [];

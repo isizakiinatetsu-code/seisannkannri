@@ -314,39 +314,16 @@ export default function DeliveryModal({
               {orders.length > 0 && (
                 <div className="space-y-2 mb-2">
                   {orders.map((o, i) => (
-                    <div key={o.id} className="bg-white border border-blue-100 rounded-lg overflow-hidden">
-                      <div className="flex items-center gap-2 px-3 py-2">
-                        <span className="text-xl">📄</span>
-                        <span className="flex-1 text-sm font-medium text-gray-800">発注書 {i + 1}</span>
-                        <button
-                          onClick={() => setPreviewId(previewId === o.id ? null : o.id)}
-                          className="hidden md:inline-block text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50"
-                        >
-                          {previewId === o.id ? '閉じる' : 'ここで見る'}
-                        </button>
-                        <a
-                          href={o.slip_image_path}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs font-bold px-3 py-1.5 rounded-lg text-white"
-                          style={{ background: '#0d2c66' }}
-                        >
-                          開く
-                        </a>
-                        {canEdit && (
-                          <button
-                            onClick={() => handleDeleteSlip(o.id, 'この発注書')}
-                            className="text-gray-400 hover:text-red-500 text-lg leading-none px-1"
-                            title="削除"
-                          >
-                            ×
-                          </button>
-                        )}
-                      </div>
-                      {previewId === o.id && (
-                        <iframe src={o.slip_image_path} title={`発注書 ${i + 1}`} className="w-full h-[60vh] border-t" />
-                      )}
-                    </div>
+                    <AttachmentCard
+                      key={o.id}
+                      slip={o}
+                      index={i}
+                      label="発注書"
+                      canEdit={canEdit}
+                      isOpen={previewId === o.id}
+                      onToggle={() => setPreviewId(previewId === o.id ? null : o.id)}
+                      onDelete={() => handleDeleteSlip(o.id, 'この発注書')}
+                    />
                   ))}
                 </div>
               )}
@@ -376,27 +353,18 @@ export default function DeliveryModal({
                 <span className="font-normal text-green-900/60 ml-1">荷受けの証拠（グレード審査用）</span>
               </div>
               {photos.length > 0 && (
-                <div className="grid grid-cols-2 gap-2 mb-2">
+                <div className="space-y-2 mb-2">
                   {photos.map((p, i) => (
-                    <div key={p.id} className="relative border border-green-100 rounded-lg overflow-hidden bg-white">
-                      <a href={p.slip_image_path} target="_blank" rel="noopener noreferrer">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={p.slip_image_path}
-                          alt={`荷下ろし確認写真 ${i + 1}`}
-                          className="w-full h-32 object-cover bg-gray-50"
-                        />
-                      </a>
-                      {canEdit && (
-                        <button
-                          onClick={() => handleDeleteSlip(p.id, 'この写真')}
-                          className="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs hover:bg-red-600"
-                          title="削除"
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
+                    <AttachmentCard
+                      key={p.id}
+                      slip={p}
+                      index={i}
+                      label="写真"
+                      canEdit={canEdit}
+                      isOpen={previewId === p.id}
+                      onToggle={() => setPreviewId(previewId === p.id ? null : p.id)}
+                      onDelete={() => handleDeleteSlip(p.id, 'この写真')}
+                    />
                   ))}
                 </div>
               )}
@@ -450,34 +418,16 @@ export default function DeliveryModal({
                 {receipts.length > 0 && (
                   <div className="space-y-2 mb-2">
                     {receipts.map((slip, i) => (
-                      <div key={slip.id} className="relative border rounded-lg overflow-hidden">
-                        <a href={slip.slip_image_path} target="_blank" rel="noopener noreferrer">
-                          {isPdfFile(slip) ? (
-                            <div className="flex items-center gap-2 px-3 py-4 bg-gray-50 text-sm text-gray-700">
-                              <span className="text-2xl">📄</span>PDFの伝票（タップで開く）
-                            </div>
-                          ) : (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={slip.slip_image_path}
-                              alt={`納入伝票 ${i + 1}`}
-                              className="w-full max-h-48 object-contain bg-gray-50"
-                            />
-                          )}
-                        </a>
-                        {canEdit && (
-                          <button
-                            onClick={() => handleDeleteSlip(slip.id)}
-                            className="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs hover:bg-red-600"
-                            title="削除"
-                          >
-                            ×
-                          </button>
-                        )}
-                        <div className="text-xs text-gray-400 px-2 py-1 bg-gray-50">
-                          伝票 {i + 1}
-                        </div>
-                      </div>
+                      <AttachmentCard
+                        key={slip.id}
+                        slip={slip}
+                        index={i}
+                        label="伝票"
+                        canEdit={canEdit}
+                        isOpen={previewId === slip.id}
+                        onToggle={() => setPreviewId(previewId === slip.id ? null : slip.id)}
+                        onDelete={() => handleDeleteSlip(slip.id)}
+                      />
                     ))}
                   </div>
                 )}
@@ -593,6 +543,74 @@ function StatusBadge({ status }: { status: string }) {
     <span className="px-2 py-0.5 rounded-full text-white text-sm font-medium" style={{ background: color }}>
       {status}
     </span>
+  );
+}
+
+// 添付（発注書・納入伝票・荷下ろし写真）を共通の見た目で表示するカード。
+// 画像・PDFのどちらでも「ここで見る」（下にインライン表示）と「開く」（別タブ）に対応。
+// スマホでも「ここで見る」を出す（PCのみ制限はしない）。
+// ※ スマホのブラウザによってはPDFのインライン表示ができないことがあるため「開く」を併置する。
+function AttachmentCard({
+  slip, index, label, canEdit, isOpen, onToggle, onDelete,
+}: {
+  slip: DeliverySlip;
+  index: number;
+  label: string;
+  canEdit: boolean;
+  isOpen: boolean;
+  onToggle: () => void;
+  onDelete: () => void;
+}) {
+  const url = slip.slip_image_path;
+  const pdf = isPdfFile(slip);
+  return (
+    <div className="bg-white border rounded-lg overflow-hidden">
+      <div className="flex items-center gap-2 px-3 py-2">
+        {pdf ? (
+          <span className="text-xl flex-shrink-0">📄</span>
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={url} alt="" className="w-9 h-9 rounded object-cover bg-gray-100 flex-shrink-0" />
+        )}
+        <span className="flex-1 text-sm font-medium text-gray-800 truncate">{label} {index + 1}</span>
+        <button
+          onClick={onToggle}
+          className="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 flex-shrink-0"
+        >
+          {isOpen ? '閉じる' : 'ここで見る'}
+        </button>
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-xs font-bold px-3 py-1.5 rounded-lg text-white flex-shrink-0"
+          style={{ background: '#0d2c66' }}
+        >
+          開く
+        </a>
+        {canEdit && (
+          <button
+            onClick={onDelete}
+            className="text-gray-400 hover:text-red-500 text-lg leading-none px-1 flex-shrink-0"
+            title="削除"
+          >
+            ×
+          </button>
+        )}
+      </div>
+      {isOpen && (
+        pdf ? (
+          <iframe src={url} title={`${label} ${index + 1}`} className="w-full h-[60vh] border-t" />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={url}
+            alt={`${label} ${index + 1}`}
+            className="w-full max-h-[70vh] object-contain bg-gray-50 border-t"
+          />
+        )
+      )}
+    </div>
   );
 }
 
