@@ -66,7 +66,7 @@ export const STATUS_COLORS = {
 // 「その他」グループとは別に、手動入力も可能（UI側で対応）。
 export const UNLOAD_CONTACT_GROUPS: { group: string; names: string[] }[] = [
   { group: '出荷班', names: ['俵', '小野'] },
-  { group: '生産管理', names: ['石崎', '杉本'] },
+  { group: '製造', names: ['杉本', '胡'] },
   { group: 'その他', names: ['山口', '三野', 'ハオ', '服部'] },
 ];
 

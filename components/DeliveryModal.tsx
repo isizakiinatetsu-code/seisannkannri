@@ -169,26 +169,35 @@ export default function DeliveryModal({
     setGeneratingPdf(true);
     try {
       const { jsPDF } = await import('jspdf');
+
+      // 遅い部分（画像のダウンロード＋サイズ取得）は全枚数まとめて並列で行う。
+      // 以前は1枚ずつ順番に読み込んでいたため、枚数が多いと非常に遅かった。
+      const loaded = await Promise.all(
+        images.map(async slip => {
+          const dataUrl = await imageUrlToDataUrl(slip.slip_image_path);
+          const { width, height } = await getImageSize(dataUrl);
+          return { dataUrl, width, height };
+        }),
+      );
+
       const doc = new jsPDF({ unit: 'mm', format: 'a4' });
       const pageW = doc.internal.pageSize.getWidth();
       const pageH = doc.internal.pageSize.getHeight();
 
-      for (let i = 0; i < images.length; i++) {
+      // PDFの組み立て自体は速いので、読み込み済みデータから順に並べる。
+      loaded.forEach((img, i) => {
         if (i > 0) doc.addPage();
-        const slip = images[i];
-        const dataUrl = await imageUrlToDataUrl(slip.slip_image_path);
-        const { width, height } = await getImageSize(dataUrl);
         const margin = 10;
         const maxW = pageW - margin * 2;
         const maxH = pageH - margin * 2 - 10;
-        const ratio = Math.min(maxW / width, maxH / height);
-        const w = width * ratio;
-        const h = height * ratio;
+        const ratio = Math.min(maxW / img.width, maxH / img.height);
+        const w = img.width * ratio;
+        const h = img.height * ratio;
         const x = (pageW - w) / 2;
         doc.setFontSize(11);
-        doc.text(`${delivery.project_name} / ${delivery.item}（伝票 ${i + 1}/${images.length}）`, margin, 8);
-        doc.addImage(dataUrl, 'JPEG', x, margin + 4, w, h);
-      }
+        doc.text(`${delivery.project_name} / ${delivery.item}（伝票 ${i + 1}/${loaded.length}）`, margin, 8);
+        doc.addImage(img.dataUrl, 'JPEG', x, margin + 4, w, h);
+      });
 
       doc.save(`納入伝票_${delivery.project_name}_${delivery.delivery_date}.pdf`);
     } catch (e) {
