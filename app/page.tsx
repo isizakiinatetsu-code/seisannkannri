@@ -53,6 +53,9 @@ export default function HomePage() {
   const [overdue, setOverdue] = useState<Delivery[] | null>(null);
   const [overdueLoading, setOverdueLoading] = useState(false);
   const [overdueAt, setOverdueAt] = useState(0); // 一覧を取得した時刻（超過日数の計算に使う）
+  const [showReschedule, setShowReschedule] = useState(false);
+  const [reschedules, setReschedules] = useState<Delivery[] | null>(null); // 当初予定日から日程が動いた予定
+  const [rescheduleLoading, setRescheduleLoading] = useState(false);
   const [todayContact, setTodayContact] = useState<string | null>(null);
   const [addDefaultDate, setAddDefaultDate] = useState<string | undefined>();
   const [filters, setFilters] = useState<SearchFilters>(emptyFilters);
@@ -157,6 +160,29 @@ export default function HomePage() {
   // 起動時に一度読み込んでバッジ件数を出す。
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { loadOverdue(); }, [loadOverdue]);
+
+  // 当初の予定日から日程が動いた予定（早まった/遅くなった）を全件取得する。
+  const loadReschedules = useCallback(async () => {
+    setRescheduleLoading(true);
+    try {
+      const res = await fetch('/api/deliveries', { cache: 'no-store' });
+      if (!res.ok) throw new Error('取得に失敗');
+      const data: Delivery[] = await res.json();
+      const list = (Array.isArray(data) ? data : [])
+        // 当初予定日が記録されていて、現在の予定日と違うものだけ（＝日程が動いた予定）
+        .filter(d => d.original_delivery_date && d.original_delivery_date !== d.delivery_date)
+        // 現在の予定日の新しい順
+        .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.project_name.localeCompare(b.project_name, 'ja'));
+      setReschedules(list);
+    } catch {
+      setReschedules([]);
+    } finally {
+      setRescheduleLoading(false);
+    }
+  }, []);
+  // 起動時に一度読み込んでバッジ件数を出す。
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { loadReschedules(); }, [loadReschedules]);
 
   // 実際に取得するクエリ。検索中は条件そのまま、そうでなければ
   // 表示中の月の前後（前月・当月・翌月）だけに絞って軽くする。
@@ -566,6 +592,20 @@ export default function HomePage() {
               </span>
             )}
           </button>
+          {/* 当初の予定日から早まった/遅くなった予定を一覧表示 */}
+          <button
+            onClick={() => { setShowReschedule(true); loadReschedules(); }}
+            className="flex items-center gap-3 w-full px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+            style={{ color: 'rgba(255,255,255,0.6)' }}
+          >
+            <span className="text-lg">📆</span>
+            <span className="flex-1 text-left">日程変更</span>
+            {reschedules && reschedules.length > 0 && (
+              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#2563eb', color: 'white' }}>
+                {reschedules.length}
+              </span>
+            )}
+          </button>
         </nav>
         <div className="p-3 space-y-2 border-t border-white/10">
           <button
@@ -803,6 +843,17 @@ export default function HomePage() {
               title="納入日が過ぎた未納入・一部納入の一覧"
             >
               <span>⏰</span><span>納入遅れ {overdue.length}</span>
+            </button>
+          )}
+          {/* 日程変更（当初予定日から早まった/遅くなった）が有ればチップ表示。タップで一覧。 */}
+          {reschedules && reschedules.length > 0 && (
+            <button
+              onClick={() => { setShowReschedule(true); loadReschedules(); }}
+              className="flex items-center gap-1 px-2 py-0.5 rounded-full text-white text-xs font-bold hover:opacity-90"
+              style={{ background: '#2563eb' }}
+              title="当初の予定日から早まった/遅くなった予定の一覧"
+            >
+              <span>📆</span><span>日程変更 {reschedules.length}</span>
             </button>
           )}
           {/* 本日の荷下ろし連絡先（タップで変更） */}
@@ -1051,6 +1102,82 @@ export default function HomePage() {
             <div className="flex-shrink-0 px-4 py-2.5 border-t bg-gray-50 flex items-center justify-between">
               <span className="text-xs text-gray-500">{overdue ? `${overdue.length} 件` : ''}</span>
               <button onClick={loadOverdue} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100">🔄 更新</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showReschedule && (
+        <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/50" onClick={() => setShowReschedule(false)}>
+          <div className="bg-white w-full md:max-w-2xl md:rounded-2xl rounded-t-2xl max-h-[85vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-3 text-white flex-shrink-0" style={{ background: '#0d2c66' }}>
+              <div className="flex items-center gap-2">
+                <span className="text-lg">📆</span>
+                <div>
+                  <div className="font-bold text-sm">日程変更 一覧</div>
+                  <div className="text-xs text-white/60">当初の予定日から早まった／遅くなった予定</div>
+                </div>
+              </div>
+              <button onClick={() => setShowReschedule(false)} className="text-white/70 hover:text-white text-2xl leading-none">×</button>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              {rescheduleLoading && (!reschedules || reschedules.length === 0) ? (
+                <div className="text-center text-gray-400 py-12 text-sm">読み込み中…</div>
+              ) : !reschedules || reschedules.length === 0 ? (
+                <div className="text-center text-gray-500 py-12">
+                  <div className="text-3xl mb-2">📆</div>
+                  <div className="text-sm">日程が変わった予定はありません</div>
+                  <div className="text-xs text-gray-400 mt-1">（当初予定日の記録後に日付を変えた予定が出ます）</div>
+                </div>
+              ) : (
+                [
+                  { key: 'earlier', title: '⏪ 早まった', color: '#2563eb', list: reschedules.filter(d => d.delivery_date < (d.original_delivery_date ?? '')) },
+                  { key: 'later', title: '⏩ 遅くなった', color: '#d97706', list: reschedules.filter(d => d.delivery_date > (d.original_delivery_date ?? '')) },
+                ].map(sec => sec.list.length === 0 ? null : (
+                  <div key={sec.key}>
+                    <div className="sticky top-0 px-4 py-1.5 text-xs font-bold text-white z-10" style={{ background: sec.color }}>
+                      {sec.title}（{sec.list.length}件）
+                    </div>
+                    <ul className="divide-y divide-gray-100">
+                      {sec.list.map(d => {
+                        const orig = d.original_delivery_date ?? '';
+                        const diff = Math.round((new Date(`${d.delivery_date}T00:00:00`).getTime() - new Date(`${orig}T00:00:00`).getTime()) / 86400000);
+                        const fmt = (s: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); return m ? `${Number(m[2])}/${Number(m[3])}` : s; };
+                        return (
+                          <li key={d.id}>
+                            <button
+                              onClick={() => { setShowReschedule(false); openDeliveryById(d.id); }}
+                              className="w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-blue-50 transition-colors"
+                            >
+                              <div className="flex-shrink-0 text-center w-24">
+                                <div className="text-sm font-bold text-gray-800 tabular-nums">{fmt(orig)} → {fmt(d.delivery_date)}</div>
+                                <div className="text-[10px] font-bold" style={{ color: sec.color }}>{Math.abs(diff)}日 {diff < 0 ? '早く' : '遅く'}</div>
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {d.status === '納入済み' && (
+                                    <span className="text-xs font-bold px-2 py-0.5 rounded-full text-white" style={{ background: '#9ca3af' }}>納入済み</span>
+                                  )}
+                                  <span className="font-bold text-sm text-gray-800 truncate">{d.project_name}</span>
+                                </div>
+                                <div className="text-xs text-gray-500 mt-0.5 truncate">
+                                  {d.item}{d.specification ? `・${d.specification}` : ''}
+                                </div>
+                                <div className="text-xs text-gray-400 mt-0.5 truncate">
+                                  {d.vendor || '業者未設定'}{d.unload_location ? `・${d.unload_location}` : ''}
+                                </div>
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="flex-shrink-0 px-4 py-2.5 border-t bg-gray-50 flex items-center justify-between">
+              <span className="text-xs text-gray-500">{reschedules ? `${reschedules.length} 件` : ''}</span>
+              <button onClick={loadReschedules} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100">🔄 更新</button>
             </div>
           </div>
         </div>

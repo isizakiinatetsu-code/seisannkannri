@@ -40,7 +40,8 @@ export async function PATCH(
     const fields: Record<string, unknown> = {};
     for (const k of Object.keys(body)) {
       // 削除・シート番号は専用の処理でのみ変更する（古い編集画面からの保存で削除が取り消されないように）
-      if (k === 'id' || k === 'created_at' || k === 'updated_at' || k === 'expected_updated_at' || k === 'deleted' || k === 'sheet_no') continue;
+      // original_delivery_date（当初予定日）は初回登録時の値を保持し、編集では変えない（日程変更の判定基準）。
+      if (k === 'id' || k === 'created_at' || k === 'updated_at' || k === 'expected_updated_at' || k === 'deleted' || k === 'sheet_no' || k === 'original_delivery_date') continue;
       fields[k] = body[k];
     }
     // 物件名・業者名は半角/全角・空白差を吸収して保存（表記ゆれで別物件に割れないように）

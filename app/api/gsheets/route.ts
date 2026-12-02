@@ -3,7 +3,7 @@ import { selectAll } from '@/lib/selectAll';
 import { google } from 'googleapis';
 import { getSupabase } from '@/lib/supabase';
 import { requireEditRole } from '@/lib/auth';
-import { isMissingColumnError } from '@/lib/dbErrors';
+import { isMissingColumnError, missingColumnName, OPTIONAL_COLUMNS } from '@/lib/dbErrors';
 import { prepareAndCollectSheet, SheetCandidate, colorTabsData, markSheetRowDeletedByNo } from '@/lib/gsheetsWrite';
 import { IMPL_START_DATE } from '@/lib/constants';
 
@@ -125,7 +125,8 @@ export async function POST(req: NextRequest) {
         toUpdate.push({ id: adopt.id, fields: { ...desc, sheet_no: c.no, deleted: false } });
       } else if (!insertedNos.has(c.no)) {
         insertedNos.add(c.no);
-        toInsert.push({ ...desc, status: '予定', sheet_no: c.no });
+        // 当初予定日は取り込み時の予定日。以後シートで日付が動いても、ここは保持され日程変更として検出できる。
+        toInsert.push({ ...desc, status: '予定', sheet_no: c.no, original_delivery_date: desc.delivery_date });
       }
     }
 
@@ -139,7 +140,10 @@ export async function POST(req: NextRequest) {
       for (const [k, list] of groups) {
         const have = dbCount.get(k) ?? 0;
         const need = list.length - have;
-        for (let i = 0; i < need; i++) toInsert.push({ ...descOf(list[i]), status: '予定' });
+          for (let i = 0; i < need; i++) {
+          const d = descOf(list[i]);
+          toInsert.push({ ...d, status: '予定', original_delivery_date: d.delivery_date });
+        }
       }
     }
 
@@ -152,10 +156,16 @@ export async function POST(req: NextRequest) {
 
     // 5) 追加を適用（sheet_no 列が無ければ外して再挿入）
     if (toInsert.length > 0) {
-      let { error: insertError } = await supabase.from('deliveries').insert(toInsert);
-      if (insertError && isMissingColumnError(insertError)) {
-        const stripped = toInsert.map(r => { const c = { ...r }; delete c.sheet_no; return c; });
-        ({ error: insertError } = await supabase.from('deliveries').insert(stripped));
+      // 任意列（sheet_no / original_delivery_date など）がまだ無いDBでも取り込めるよう、
+      // 列欠落エラーのときは“実際に無い列だけ”を外して再試行する。
+      let rows: Record<string, unknown>[] = toInsert;
+      let { error: insertError } = await supabase.from('deliveries').insert(rows);
+      let guard = 0;
+      while (insertError && isMissingColumnError(insertError) && guard++ < OPTIONAL_COLUMNS.length + 1) {
+        const col = missingColumnName(insertError);
+        if (!col) break;
+        rows = rows.map(r => { const c = { ...r }; delete c[col]; return c; });
+        ({ error: insertError } = await supabase.from('deliveries').insert(rows));
       }
       if (insertError) throw insertError;
     }

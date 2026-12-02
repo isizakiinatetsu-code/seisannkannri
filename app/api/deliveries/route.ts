@@ -110,6 +110,8 @@ export async function POST(req: NextRequest) {
 
     const insertPayload: Record<string, unknown> = {
       delivery_date: body.delivery_date,
+      // 当初の予定日。作成時は現在の予定日と同じ。以後の編集・同期では変えない（日程変更の判定用）。
+      original_delivery_date: body.delivery_date,
       delivery_time: body.delivery_time ?? null,
       project_name: projectName,
       item: itemName,

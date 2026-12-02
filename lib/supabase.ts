@@ -31,6 +31,7 @@ export interface Delivery {
   order_number: string | null;
   notes: string | null;
   status: '予定' | '納入済み';
+  original_delivery_date?: string | null; // 当初の予定日（初回登録時の delivery_date）。以後の変更では保持する
   delivered_at: string | null;
   slip_image_path: string | null;
   created_by: string | null; // 追加者（部署）: 購買課 / 総務部
