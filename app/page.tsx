@@ -84,12 +84,14 @@ export default function HomePage() {
   // CSV書き出し。<a href>で直接遷移するとスマホ（特にホーム画面追加のPWA）では
   // アプリ画面から離れて戻れなくなるため、Blobでダウンロードして画面はそのまま保つ。
   // 物件・日付で絞って書き出す。opts 未指定なら全件。
-  async function handleExport(opts?: { project_name?: string; date_from?: string; date_to?: string }) {
+  async function handleExport(opts?: { project_name?: string; date_from?: string; date_to?: string; format?: 'xlsx' | 'csv' }) {
     try {
+      const format = opts?.format === 'csv' ? 'csv' : 'xlsx'; // 既定は Excel
       const params = new URLSearchParams();
       if (opts?.project_name) params.set('project_name', opts.project_name);
       if (opts?.date_from) params.set('date_from', opts.date_from);
       if (opts?.date_to) params.set('date_to', opts.date_to);
+      if (format === 'xlsx') params.set('format', 'xlsx');
       const qs = params.toString();
       const res = await fetch(`/api/deliveries/export${qs ? `?${qs}` : ''}`);
       if (!res.ok) throw new Error('export failed');
@@ -108,7 +110,7 @@ export default function HomePage() {
       }
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${nameParts.join('_')}.csv`;
+      a.download = `${nameParts.join('_')}.${format === 'xlsx' ? 'xlsx' : 'csv'}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1195,11 +1197,12 @@ function ExportDialog({
 }: {
   projects: string[];
   onClose: () => void;
-  onExport: (opts: { project_name?: string; date_from?: string; date_to?: string }) => void;
+  onExport: (opts: { project_name?: string; date_from?: string; date_to?: string; format?: 'xlsx' | 'csv' }) => void;
 }) {
   const [project, setProject] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [format, setFormat] = useState<'xlsx' | 'csv'>('xlsx'); // 既定は見やすい Excel
   const invalidRange = from !== '' && to !== '' && from > to;
 
   return (
@@ -1237,11 +1240,33 @@ function ExportDialog({
             </div>
           </div>
           {invalidRange && <p className="text-sm text-red-600">開始日は終了日より前にしてください。</p>}
+          <div>
+            <label className="block text-sm text-gray-600 mb-1">ファイル形式</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setFormat('xlsx')}
+                className={`py-2 rounded-lg border text-sm font-bold ${format === 'xlsx' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-300 text-gray-600'}`}
+              >
+                Excel（.xlsx）
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormat('csv')}
+                className={`py-2 rounded-lg border text-sm font-bold ${format === 'csv' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-300 text-gray-600'}`}
+              >
+                CSV
+              </button>
+            </div>
+            <p className="text-xs text-gray-400 mt-1">
+              {format === 'xlsx' ? '見出しの固定・列幅つきで、そのまま印刷しやすい形式です。' : '他のソフトに取り込むときや、軽いファイルが欲しいときに。'}
+            </p>
+          </div>
         </div>
         <div className="p-4 border-t sticky bottom-0 bg-white flex gap-2">
           <button onClick={onClose} className="flex-1 py-3 rounded-xl border border-gray-300 text-gray-600 font-bold">キャンセル</button>
           <button
-            onClick={() => onExport({ project_name: project || undefined, date_from: from || undefined, date_to: to || undefined })}
+            onClick={() => onExport({ project_name: project || undefined, date_from: from || undefined, date_to: to || undefined, format })}
             disabled={invalidRange}
             className="flex-1 py-3 rounded-xl text-white font-bold disabled:opacity-50"
             style={{ background: '#0d2c66' }}
