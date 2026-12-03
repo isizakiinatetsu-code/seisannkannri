@@ -539,21 +539,21 @@ export default function HomePage() {
     <div className="flex h-dvh bg-gray-100 overflow-hidden">
 
       {/* ============ PC: 左サイドバー (lg以上) ============ */}
-      <aside className="hidden lg:flex flex-col w-64 xl:w-72 flex-shrink-0 text-white" style={{ background: '#0d2c66' }}>
-        <div className="flex items-center gap-2 px-5 py-5 border-b border-white/10">
+      <aside className="hidden lg:flex flex-col w-52 xl:w-56 flex-shrink-0 text-white" style={{ background: '#0d2c66' }}>
+        <div className="flex items-center gap-2 px-3 py-4 border-b border-white/10">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-8 h-8 object-contain rounded bg-white p-0.5" />
-          <div>
-            <div className="font-bold text-xs leading-tight whitespace-nowrap">INATETSU納入管理カレンダー</div>
+          <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-8 h-8 object-contain rounded bg-white p-0.5 flex-shrink-0" />
+          <div className="min-w-0">
+            <div className="font-bold text-xs leading-tight">INATETSU納入管理カレンダー</div>
             <div className="text-xs text-white/50">Delivery Management</div>
           </div>
         </div>
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="flex-1 p-2 space-y-1">
           {tabItems.map(t => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className="flex items-center gap-3 w-full px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+              className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
               style={tab === t.id
                 ? { background: 'rgba(255,255,255,0.15)', color: 'white' }
                 : { color: 'rgba(255,255,255,0.6)' }
@@ -567,7 +567,7 @@ export default function HomePage() {
           {/* 荷下ろし連絡先（その日の連絡担当）。検索の下に配置。 */}
           <button
             onClick={() => setShowContact(true)}
-            className="flex items-center gap-3 w-full px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
             style={{ color: 'rgba(255,255,255,0.6)' }}
           >
             <span className="text-lg">📞</span>
@@ -581,7 +581,7 @@ export default function HomePage() {
           {/* 納入日が過ぎたのに未納入/一部納入のままの予定を一覧表示 */}
           <button
             onClick={() => { setShowOverdue(true); loadOverdue(); }}
-            className="flex items-center gap-3 w-full px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
             style={{ color: 'rgba(255,255,255,0.6)' }}
           >
             <span className="text-lg">⏰</span>
@@ -595,7 +595,7 @@ export default function HomePage() {
           {/* 当初の予定日から早まった/遅くなった予定を一覧表示 */}
           <button
             onClick={() => { setShowReschedule(true); loadReschedules(); }}
-            className="flex items-center gap-3 w-full px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
             style={{ color: 'rgba(255,255,255,0.6)' }}
           >
             <span className="text-lg">📆</span>
@@ -607,10 +607,10 @@ export default function HomePage() {
             )}
           </button>
         </nav>
-        <div className="p-3 space-y-2 border-t border-white/10">
+        <div className="p-2 space-y-2 border-t border-white/10">
           <button
             onClick={openNotifications}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
+            className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
           >
             <span>🔔</span>
             <span>お知らせ</span>
@@ -624,7 +624,7 @@ export default function HomePage() {
             <button
               onClick={handleGsSync}
               disabled={gsSyncing}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
+              className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
             >
               <span>{gsSyncing ? '⏳' : '🔄'}</span>
               <span>{gsSyncing ? '同期中...' : 'Sheets 同期'}</span>
@@ -633,7 +633,7 @@ export default function HomePage() {
           {canEdit && (
             <button
               onClick={() => setShowDuplicates(true)}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
+              className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
             >
               <span>🔁</span>
               <span>重複チェック</span>
@@ -641,7 +641,7 @@ export default function HomePage() {
           )}
           <button
             onClick={() => setShowExport(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
+            className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
           >
             <span>📥</span>
             <span>Excel/CSVで書き出し</span>
@@ -649,7 +649,7 @@ export default function HomePage() {
           {canEdit && (
             <button
               onClick={() => { setShowAddForm(true); setAddDefaultDate(undefined); }}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold w-full transition-colors"
+              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-bold w-full transition-colors"
               style={{ background: '#f5c000', color: '#0d2c66' }}
             >
               ＋ 予定を追加
