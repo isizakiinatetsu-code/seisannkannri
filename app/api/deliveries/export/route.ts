@@ -49,7 +49,18 @@ export async function GET(req: Request) {
     if (error && isMissingColumnError(error)) ({ rows, error } = await fetchAll(false));
     if (error) throw error;
 
-    const headers = ['納入予定日', '納入予定時刻', '物件名', '品目', '内容・規格', '業者名', '降し場所', '保管場所', '数量', '単位', '発注番号', '備考', 'ステータス', '一部納入', '納入確認時刻', '追加者', '荷下ろし者'];
+    // 納入予定日を「〇月〇日(〇)」で表す。new Date(文字列)はUTC扱いで曜日が
+    // 1日ずれることがあるため、年月日の成分から組み立てる。
+    const WDAYS = ['日', '月', '火', '水', '木', '金', '土'];
+    const formatDeliveryDate = (dateStr: unknown) => {
+      if (!dateStr) return '';
+      const [y, m, day] = String(dateStr).split('-').map(Number);
+      if (!y || !m || !day) return String(dateStr); // 想定外の形式はそのまま
+      const d = new Date(y, m - 1, day);
+      return `${m}月${day}日(${WDAYS[d.getDay()]})`;
+    };
+
+    const headers = ['納入予定日', '納入予定時刻', '物件名', '品目', '内容・規格', '業者名', '降し場所', '数量', '備考', 'ステータス', '一部納入', '納入確認時刻', '追加者', '荷下ろし者'];
     // 改行(CR/LF)・カンマ・引用符を含む値は必ずクォートする（Excelで行がずれるのを防ぐ）。
     const esc = (v: unknown) => {
       const s = v == null ? '' : String(v);
@@ -58,8 +69,8 @@ export async function GET(req: Request) {
     const lines = [headers.join(',')];
     for (const d of rows) {
       lines.push([
-        d.delivery_date, d.delivery_time, d.project_name, d.item, d.specification,
-        d.vendor, d.unload_location, d.storage_location, d.quantity, d.unit, d.order_number,
+        formatDeliveryDate(d.delivery_date), d.delivery_time, d.project_name, d.item, d.specification,
+        d.vendor, d.unload_location, d.quantity,
         d.notes, d.status, d.is_partial ? '一部納入' : '', d.delivered_at, d.created_by, d.unloaded_by,
       ].map(esc).join(','));
     }
