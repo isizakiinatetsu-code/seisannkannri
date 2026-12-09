@@ -1,7 +1,7 @@
 'use client';
 import { useState, useRef, useCallback, useLayoutEffect, useEffect } from 'react';
 import { Delivery } from '@/lib/supabase';
-import { getCategoryColor } from '@/lib/constants';
+import { getCategoryColor, ITEM_CATEGORIES } from '@/lib/constants';
 import { unloadLocationRank } from '@/lib/textNormalize';
 
 type CalViewMode = '月' | '週' | '日';
@@ -375,16 +375,15 @@ function WeekView({ current, deliveriesForDate, today, onSelectDelivery, fmt, ge
   );
 }
 
-type DaySortMode = 'project' | 'item' | 'vendor' | 'unloader' | 'unload' | 'time' | 'status';
-const DAY_SORT_OPTIONS: { value: DaySortMode; label: string }[] = [
-  { value: 'project', label: '物件名順' },
-  { value: 'item', label: '品目順' },
-  { value: 'vendor', label: '業者名順' },
-  { value: 'unloader', label: '荷下ろし者順' },
-  { value: 'unload', label: '降し場所順' },
-  { value: 'time', label: '時刻順' },
-  { value: 'status', label: '未納入→納入済み' },
+// 日別表示のグループ化キー。既定は「場所（降し場所）」。
+type DayGroupMode = 'unload' | 'item' | 'project';
+const DAY_GROUP_OPTIONS: { value: DayGroupMode; label: string }[] = [
+  { value: 'unload', label: '🏭 場所ごと' },
+  { value: 'item', label: '🏷 種別ごと' },
+  { value: 'project', label: '🏢 物件ごと' },
 ];
+// 種別（品目）グループの並び順はカテゴリ定義の順に合わせる。
+const ITEM_CATEGORY_RANK = new Map<string, number>(ITEM_CATEGORIES.map((c, i) => [c, i]));
 
 function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
   current: Date;
@@ -392,30 +391,52 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
   onSelectDelivery: (d: Delivery) => void;
   canEdit?: boolean;
 }) {
-  const [sortMode, setSortMode] = useState<DaySortMode>('project');
+  const [groupMode, setGroupMode] = useState<DayGroupMode>('unload');
   const [savingImg, setSavingImg] = useState(false);
 
-  const cmp = (a: Delivery, b: Delivery): number => {
-    const s = (v: string | null | undefined) => (v ?? '');
-    const byProjectItem = a.project_name.localeCompare(b.project_name, 'ja') || a.item.localeCompare(b.item, 'ja');
-    switch (sortMode) {
-      case 'project': return byProjectItem || a.id - b.id;
-      case 'item': return a.item.localeCompare(b.item, 'ja') || byProjectItem || a.id - b.id;
-      case 'vendor': return s(a.vendor).localeCompare(s(b.vendor), 'ja') || byProjectItem || a.id - b.id;
-      case 'unloader': return s(a.unloaded_by).localeCompare(s(b.unloaded_by), 'ja') || byProjectItem || a.id - b.id;
-      case 'unload': return (unloadLocationRank(a.unload_location) - unloadLocationRank(b.unload_location)) || byProjectItem || a.id - b.id;
-      case 'time': return (timeKey(a.delivery_time) ?? '99').localeCompare(timeKey(b.delivery_time) ?? '99') || byProjectItem || a.id - b.id;
-      case 'status': return (a.status === '納入済み' ? 1 : 0) - (b.status === '納入済み' ? 1 : 0) || byProjectItem || a.id - b.id;
-      default: return byProjectItem || a.id - b.id;
+  // グループの見出しキー（選んだ軸でまとめる）。
+  const groupKeyOf = (d: Delivery): string => {
+    switch (groupMode) {
+      case 'unload': return d.unload_location?.trim() || '（降し場所なし）';
+      case 'item': return d.item?.trim() || '（種別なし）';
+      case 'project': return d.project_name?.trim() || '（物件なし）';
+      default: return '';
     }
   };
 
-  const timed = deliveries.filter(d => timeKey(d.delivery_time)).sort(cmp);
-  const allDay = deliveries.filter(d => !timeKey(d.delivery_time)).sort(cmp);
+  // グループ内の並び：時刻ありを時刻順で先頭、時刻なしは後ろ。次に物件名・品目。
+  const within = (a: Delivery, b: Delivery): number => {
+    const ta = timeKey(a.delivery_time);
+    const tb = timeKey(b.delivery_time);
+    if (ta && tb && ta !== tb) return ta.localeCompare(tb);
+    if (!!ta !== !!tb) return ta ? -1 : 1;
+    return a.project_name.localeCompare(b.project_name, 'ja') || a.item.localeCompare(b.item, 'ja') || a.id - b.id;
+  };
+
+  // グループ化して見出しの並び順を決める。
+  const groupRank = (k: string): number => {
+    if (groupMode === 'unload') return k === '（降し場所なし）' ? 9999 : unloadLocationRank(k);
+    if (groupMode === 'item') return ITEM_CATEGORY_RANK.has(k) ? (ITEM_CATEGORY_RANK.get(k) as number) : 9999;
+    return 9999; // 物件は名前順のみ
+  };
+  const groupMap = new Map<string, Delivery[]>();
+  for (const d of deliveries) {
+    const k = groupKeyOf(d);
+    const a = groupMap.get(k);
+    if (a) a.push(d); else groupMap.set(k, [d]);
+  }
+  const groups = Array.from(groupMap.entries());
+  for (const [, list] of groups) list.sort(within);
+  groups.sort((a, b) => (groupRank(a[0]) - groupRank(b[0])) || a[0].localeCompare(b[0], 'ja'));
+
+  // 画像保存は従来レイアウト（時刻あり/なしで分割）。表示のグループ化とは独立。
+  const forImage = [...deliveries].sort(within);
+  const timedImg = forImage.filter(d => timeKey(d.delivery_time));
+  const allDayImg = forImage.filter(d => !timeKey(d.delivery_time));
 
   async function handleSaveImage() {
     setSavingImg(true);
-    try { await saveDayAsImage(current, allDay, timed); }
+    try { await saveDayAsImage(current, allDayImg, timedImg); }
     catch (e) { console.error(e); alert('画像の作成に失敗しました'); }
     finally { setSavingImg(false); }
   }
@@ -424,13 +445,13 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
     <div className="p-3 md:p-6 space-y-4 max-w-2xl mx-auto">
       {deliveries.length > 0 && (
         <div className="flex items-center gap-2 flex-wrap">
-          <label className="text-xs text-gray-500">並び替え</label>
+          <label className="text-xs text-gray-500">表示</label>
           <select
-            value={sortMode}
-            onChange={e => setSortMode(e.target.value as DaySortMode)}
+            value={groupMode}
+            onChange={e => setGroupMode(e.target.value as DayGroupMode)}
             className="text-sm border border-gray-300 rounded-lg px-2 py-1.5 outline-none bg-white"
           >
-            {DAY_SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            {DAY_GROUP_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
           {canEdit && (
             <button
@@ -444,60 +465,58 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
           )}
         </div>
       )}
-      {allDay.length > 0 && (
-        <div>
-          <div className="text-xs text-gray-500 mb-2 font-semibold uppercase tracking-wide">終日・時刻未定</div>
+      {groups.map(([label, list]) => (
+        <div key={label}>
+          {/* グループ見出し（場所＝🏭 / 種別＝色ドット / 物件＝🏢） */}
+          <div className="flex items-center gap-2 mb-2">
+            {groupMode === 'item'
+              ? <span className="w-3 h-3 rounded flex-shrink-0" style={{ background: getCategoryColor(label) }} />
+              : <span className="text-base leading-none">{groupMode === 'unload' ? '🏭' : '🏢'}</span>}
+            <span className="text-sm font-bold text-gray-800 truncate">{label}</span>
+            <span className="text-xs text-gray-400 flex-shrink-0">{list.length}件</span>
+          </div>
           <div className="space-y-2">
-            {allDay.map(item => {
+            {list.map(item => {
               const done = item.status === '納入済み';
+              const barColor = done ? '#9ca3af' : getCategoryColor(item.item);
+              const time = timeKey(item.delivery_time) ? item.delivery_time : null;
               return (
-              <button
-                key={item.id}
-                onClick={() => onSelectDelivery(item)}
-                className={`w-full text-left px-4 py-2.5 rounded-xl flex items-center gap-3 ${done ? 'bg-gray-100 border border-gray-200' : 'text-white'}`}
-                style={done ? undefined : { background: getCategoryColor(item.item) }}
-              >
-                {done && <span className="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-white text-sm font-bold" style={{ background: '#16a34a' }}>✓</span>}
-                <div className="flex-1 min-w-0 leading-tight">
-                  <div className={`font-bold text-lg truncate ${done ? 'text-gray-500 line-through' : ''}`}>{item.project_name}</div>
-                  {item.specification && <div className={`text-sm truncate ${done ? 'text-gray-400' : 'opacity-95'}`}>{item.specification}</div>}
-                  <div className={`text-sm truncate ${done ? 'text-gray-400' : 'opacity-90'}`}>{item.item} · {item.vendor} · {item.unload_location}{item.created_by ? ` · 🧑‍💼${item.created_by}` : ''}</div>
-                  {item.unloaded_by && <div className={`text-sm truncate font-semibold ${done ? 'text-gray-400' : 'opacity-95'}`}>🧑‍🔧 荷下ろし者：{item.unloaded_by}</div>}
-                </div>
-                <span className={`text-sm px-2.5 py-1 rounded-full flex-shrink-0 font-bold ${done || (!done && item.is_partial) ? 'text-white' : 'bg-white/20 font-medium'}`} style={done ? { background: '#16a34a' } : (item.is_partial ? { background: '#dc2626' } : undefined)}>{done ? '✓ 納入済み' : (item.is_partial ? '⚠️ 一部納入' : item.status)}</span>
-              </button>
+                <button
+                  key={item.id}
+                  onClick={() => onSelectDelivery(item)}
+                  className="w-full text-left bg-white border border-gray-200 rounded-xl overflow-hidden flex hover:bg-gray-50 transition-colors"
+                  style={done ? { opacity: 0.85 } : undefined}
+                >
+                  {/* 左の色帯＝種別色（納入済みはグレー） */}
+                  <div className="w-1.5 flex-shrink-0" style={{ background: barColor }} />
+                  <div className="flex-1 min-w-0 px-3 py-2.5 leading-tight">
+                    <div className="flex items-center gap-2">
+                      {time && <span className="font-mono font-bold text-sm text-gray-700 flex-shrink-0">{time}</span>}
+                      <span className={`font-bold text-base truncate ${done ? 'text-gray-500 line-through' : 'text-gray-900'}`}>{item.project_name}</span>
+                      <span
+                        className="ml-auto flex-shrink-0 text-xs font-bold px-2 py-0.5 rounded-full"
+                        style={done ? { background: '#16a34a', color: '#fff' } : item.is_partial ? { background: '#dc2626', color: '#fff' } : { background: '#faeeda', color: '#854f0b' }}
+                      >
+                        {done ? '✓ 納入済み' : item.is_partial ? '⚠️ 一部納入' : '予定'}
+                      </span>
+                    </div>
+                    {item.specification && <div className="text-sm text-gray-500 truncate mt-0.5">{item.specification}</div>}
+                    <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                      <span className="text-xs font-bold text-white px-2 py-0.5 rounded flex-shrink-0" style={{ background: barColor }}>{item.item}</span>
+                      {item.vendor && <span className="text-xs text-gray-600">{item.vendor}</span>}
+                      {groupMode !== 'unload' && item.unload_location && (
+                        <span className="text-xs text-gray-500 border border-gray-300 px-1.5 py-0.5 rounded">📍{item.unload_location}</span>
+                      )}
+                      {item.created_by && <span className="text-xs text-gray-400">🧑‍💼{item.created_by}</span>}
+                    </div>
+                    {item.unloaded_by && <div className="text-xs text-gray-600 font-semibold mt-1">🧑‍🔧 荷下ろし者：{item.unloaded_by}</div>}
+                  </div>
+                </button>
               );
             })}
           </div>
         </div>
-      )}
-      {timed.length > 0 && (
-        <div>
-          <div className="text-xs text-gray-500 mb-2 font-semibold uppercase tracking-wide">時刻指定</div>
-          <div className="space-y-2">
-            {timed.map(item => {
-              const done = item.status === '納入済み';
-              return (
-              <button
-                key={item.id}
-                onClick={() => onSelectDelivery(item)}
-                className={`w-full text-left px-4 py-2.5 rounded-xl flex items-center gap-3 ${done ? 'bg-gray-100 border border-gray-200' : 'text-white'}`}
-                style={done ? undefined : { background: getCategoryColor(item.item) }}
-              >
-                <span className={`font-mono font-bold text-base w-12 flex-shrink-0 ${done ? 'text-gray-400' : ''}`}>{item.delivery_time}</span>
-                <div className="flex-1 min-w-0 leading-tight">
-                  <div className={`font-bold text-lg truncate ${done ? 'text-gray-500 line-through' : ''}`}>{item.project_name}</div>
-                  {item.specification && <div className={`text-sm truncate ${done ? 'text-gray-400' : 'opacity-95'}`}>{item.specification}</div>}
-                  <div className={`text-sm truncate ${done ? 'text-gray-400' : 'opacity-90'}`}>{item.item} · {item.vendor}{item.created_by ? ` · 🧑‍💼${item.created_by}` : ''}</div>
-                  {item.unloaded_by && <div className={`text-sm truncate font-semibold ${done ? 'text-gray-400' : 'opacity-95'}`}>🧑‍🔧 荷下ろし者：{item.unloaded_by}</div>}
-                </div>
-                <span className={`text-sm px-2.5 py-1 rounded-full flex-shrink-0 font-bold ${done || (!done && item.is_partial) ? 'text-white' : 'bg-white/20 font-medium'}`} style={done ? { background: '#16a34a' } : (item.is_partial ? { background: '#dc2626' } : undefined)}>{done ? '✓ 納入済み' : (item.is_partial ? '⚠️ 一部納入' : item.status)}</span>
-              </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      ))}
       {deliveries.length === 0 && (
         <div className="text-center py-16 text-gray-400">
           <div className="text-4xl mb-3">📭</div>
