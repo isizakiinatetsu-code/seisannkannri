@@ -37,9 +37,13 @@ interface SlipRow {
   deliveries: EmbeddedDelivery | null;
 }
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
   try {
     const supabase = getSupabase();
+    // kind=receipt のときは「荷下ろし確認写真(recv_)」だけを返す（荷下ろし写真一覧用）。
+    // 指定なし（従来）は発注書・荷下ろし写真を除いた「納入伝票」だけを返す。
+    const kind = new URL(req.url).searchParams.get('kind');
+    const wantReceipt = kind === 'receipt';
 
     const columns =
       'id, delivery_id, slip_image_path, created_at, ' +
@@ -58,8 +62,12 @@ export async function GET(_req: NextRequest) {
     if (error) throw error;
 
     const slips = (data ?? [])
-      // 発注書・荷下ろし確認写真を除外し、納入伝票だけを残す
-      .filter((s) => !isOrderFile(s.slip_image_path) && !isReceiptPhoto(s.slip_image_path))
+      // kind=receipt: 荷下ろし確認写真だけ。指定なし: 発注書・荷下ろし写真を除いた納入伝票だけ。
+      .filter((s) =>
+        wantReceipt
+          ? isReceiptPhoto(s.slip_image_path)
+          : !isOrderFile(s.slip_image_path) && !isReceiptPhoto(s.slip_image_path),
+      )
       // 紐づく予定が無い/削除済みのものは出さない
       .filter((s) => s.deliveries && s.deliveries.deleted !== true)
       .map((s) => {

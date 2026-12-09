@@ -10,10 +10,11 @@ import SearchPanel from '@/components/SearchPanel';
 import NotificationPanel from '@/components/NotificationPanel';
 import ContactPanel, { formatContact } from '@/components/ContactPanel';
 import SlipGallery from '@/components/SlipGallery';
+import ReceiptGallery from '@/components/ReceiptGallery';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
 import { normalizeName } from '@/lib/textNormalize';
 
-type Tab = 'calendar' | 'list' | 'slips';
+type Tab = 'calendar' | 'list' | 'slips' | 'receipts';
 
 interface SearchFilters {
   q: string;
@@ -292,11 +293,21 @@ export default function HomePage() {
   }
 
   useEffect(() => {
-    // 初回は「今」を基準にし、過去の全予定を新着扱いしない
+    // 新着お知らせは「1日分」。日付が変わったらリセットし、前日の通知を翌日に持ち越さない。
+    // JSTの「今日の0時」より前の既読時刻は、今日の0時まで引き上げる（＝昨日以前の新着は消える）。
+    const jstTodayStartISO = () => {
+      const ymd = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).format(new Date());
+      return new Date(`${ymd}T00:00:00+09:00`).toISOString();
+    };
+    const todayStart = jstTodayStartISO();
     const stored = typeof window !== 'undefined' ? localStorage.getItem('inatetsu_last_seen') : null;
-    const base = stored || new Date().toISOString();
+    // 初回は「今」を基準にし、過去の全予定を新着扱いしない。保存済みでも今日の0時より前なら今日の0時に。
+    let base = stored || new Date().toISOString();
+    if (base < todayStart) base = todayStart;
     lastSeenRef.current = base;
-    if (!stored && typeof window !== 'undefined') localStorage.setItem('inatetsu_last_seen', base);
+    if (typeof window !== 'undefined') localStorage.setItem('inatetsu_last_seen', base);
     fetchNotifications();
   }, [fetchNotifications]);
 
@@ -533,6 +544,7 @@ export default function HomePage() {
     { id: 'calendar', icon: '📅', label: 'カレンダー' },
     { id: 'list',     icon: '🔍', label: '検索' },
     { id: 'slips',    icon: '🧾', label: '伝票' },
+    { id: 'receipts', icon: '📷', label: '荷下ろし写真' },
   ];
 
   return (
@@ -564,20 +576,6 @@ export default function HomePage() {
               {tab === t.id && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-white" />}
             </button>
           ))}
-          {/* 荷下ろし連絡先（その日の連絡担当）。検索の下に配置。 */}
-          <button
-            onClick={() => setShowContact(true)}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
-            style={{ color: 'rgba(255,255,255,0.6)' }}
-          >
-            <span className="text-lg">📞</span>
-            <span className="flex-1 text-left">荷下ろし者</span>
-            {formatContact(todayContact) && (
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#f5c000', color: '#0d2c66' }}>
-                {formatContact(todayContact)}
-              </span>
-            )}
-          </button>
           {/* 納入日が過ぎたのに未納入/一部納入のままの予定を一覧表示 */}
           <button
             onClick={() => { setShowOverdue(true); loadOverdue(); }}
@@ -603,6 +601,20 @@ export default function HomePage() {
             {reschedules && reschedules.length > 0 && (
               <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#2563eb', color: 'white' }}>
                 {reschedules.length}
+              </span>
+            )}
+          </button>
+          {/* 荷下ろし連絡先（その日の連絡担当）。メニューの一番下に配置。 */}
+          <button
+            onClick={() => setShowContact(true)}
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
+            style={{ color: 'rgba(255,255,255,0.6)' }}
+          >
+            <span className="text-lg">📞</span>
+            <span className="flex-1 text-left">荷下ろし者</span>
+            {formatContact(todayContact) && (
+              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#f5c000', color: '#0d2c66' }}>
+                {formatContact(todayContact)}
               </span>
             )}
           </button>
@@ -896,6 +908,10 @@ export default function HomePage() {
                 {/* 納入伝票ギャラリー（納入日の新しい順・伝票だけ） */}
                 {tab === 'slips' && (
                   <SlipGallery onOpenDelivery={openDeliveryById} />
+                )}
+                {/* 荷下ろし写真ギャラリー（降し場所＝工場ごと） */}
+                {tab === 'receipts' && (
+                  <ReceiptGallery onOpenDelivery={openDeliveryById} />
                 )}
                 {/* PC/iPad: 検索結果（検索パネルは右側に常時表示） */}
                 {tab === 'list' && (
