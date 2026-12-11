@@ -1,15 +1,11 @@
 import { jstYmd } from '@/lib/selectAll';
 import { NextResponse } from 'next/server';
-import { getSupabase, Delivery } from '@/lib/supabase';
-import { isMissingColumnError } from '@/lib/dbErrors';
+import { Delivery } from '@/lib/supabase';
+import { query } from '@/lib/db';
 
 // 全予定をCSVで書き出す（バックアップ・引き継ぎ用）。
 // ExcelでそのままひらけるようUTF-8 BOM付き。
-//
-// 注意点（過去に件数が合わなかった原因への対策）:
-//  - 取得は既定で最大1000件で打ち切られるため、削除済みが大量に溜まっていると
-//    新しい行がこぼれ落ちる。→ ページングで全件取得する。
-//  - 論理削除済み（deleted=true）は画面に出ないので、CSVでも除外して件数を一致させる。
+// 論理削除済み（deleted=true）は画面に出ないので、CSVでも除外して件数を一致させる。
 export async function GET(req: Request) {
   try {
     // 物件名・納入日の範囲で絞り込める（未指定の条件は無視＝全件）。
@@ -18,36 +14,27 @@ export async function GET(req: Request) {
     const dateFrom = searchParams.get('date_from')?.trim() || '';
     const dateTo = searchParams.get('date_to')?.trim() || '';
 
-    const supabase = getSupabase();
-    const PAGE = 1000;
-
-    // 削除済みを除外して全件をページングで取得。deleted 列が無い環境では条件を外す。
-    async function fetchAll(excludeDeleted: boolean): Promise<{ rows: Delivery[]; error: { code?: string; message?: string } | null }> {
-      const rows: Delivery[] = [];
-      for (let from = 0; ; from += PAGE) {
-        let q = supabase
-          .from('deliveries')
-          .select('*')
-          .order('delivery_date', { ascending: true })
-          .order('delivery_time', { ascending: true, nullsFirst: false })
-          .order('id', { ascending: true }) // ページ跨ぎで並びを安定させる
-          .range(from, from + PAGE - 1);
-        if (excludeDeleted) q = q.eq('deleted', false);
-        if (projectName) q = q.eq('project_name', projectName);
-        if (dateFrom) q = q.gte('delivery_date', dateFrom);
-        if (dateTo) q = q.lte('delivery_date', dateTo);
-        const { data, error } = await q as { data: Delivery[] | null; error: { code?: string; message?: string } | null };
-        if (error) return { rows, error };
-        const batch = data ?? [];
-        rows.push(...batch);
-        if (batch.length < PAGE) break;
-      }
-      return { rows, error: null };
+    const where: string[] = ['deleted = false'];
+    const values: unknown[] = [];
+    if (projectName) {
+      values.push(projectName);
+      where.push(`project_name = $${values.length}`);
+    }
+    if (dateFrom) {
+      values.push(dateFrom);
+      where.push(`delivery_date >= $${values.length}`);
+    }
+    if (dateTo) {
+      values.push(dateTo);
+      where.push(`delivery_date <= $${values.length}`);
     }
 
-    let { rows, error } = await fetchAll(true);
-    if (error && isMissingColumnError(error)) ({ rows, error } = await fetchAll(false));
-    if (error) throw error;
+    const rows = (await query(
+      `select * from deliveries
+       where ${where.join(' and ')}
+       order by delivery_date asc, delivery_time asc nulls last, id asc`,
+      values,
+    )) as unknown as Delivery[];
 
     const headers = ['納入予定日', '納入予定時刻', '物件名', '品目', '内容・規格', '業者名', '降し場所', '保管場所', '数量', '単位', '発注番号', '備考', 'ステータス', '一部納入', '納入確認時刻', '追加者', '荷下ろし者'];
     // 改行(CR/LF)・カンマ・引用符を含む値は必ずクォートする（Excelで行がずれるのを防ぐ）。

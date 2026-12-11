@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSupabase } from '@/lib/supabase';
-import { isMissingColumnError } from '@/lib/dbErrors';
+import { query } from '@/lib/db';
 
 // 追加された予定を返す。
 // - since 指定あり: その時刻より後に追加された分だけ（新着バナーの件数用・作成日時の新しい順）
@@ -8,35 +7,46 @@ import { isMissingColumnError } from '@/lib/dbErrors';
 //   納入日の早い順で返す。
 export async function GET(req: NextRequest) {
   try {
-    const supabase = getSupabase();
     const params = new URL(req.url).searchParams;
     const since = params.get('since');
     const dateFrom = params.get('date_from');
     const dateTo = params.get('date_to');
 
-    const run = (cols: string, excludeDeleted: boolean) => {
-      let q = supabase.from('deliveries').select(cols);
-      if (since) {
-        // 新着バナー用：追加時刻の新しい順
-        q = q.gt('created_at', since).order('created_at', { ascending: false }).limit(100);
-      } else {
-        // お知らせ一覧用：指定期間（当日含め4日間）の予定を納入日の早い順で
-        if (dateFrom) q = q.gte('delivery_date', dateFrom);
-        if (dateTo) q = q.lte('delivery_date', dateTo);
-        q = q.order('delivery_date', { ascending: true }).order('delivery_time', { ascending: true, nullsFirst: false }).limit(200);
+    const cols =
+      'id, delivery_date, project_name, item, created_by, created_at';
+
+    let data;
+    if (since) {
+      // 新着バナー用：追加時刻の新しい順
+      data = await query(
+        `select ${cols} from deliveries
+         where deleted = false and created_at > $1
+         order by created_at desc
+         limit 100`,
+        [since],
+      );
+    } else {
+      // お知らせ一覧用：指定期間の予定を納入日の早い順で
+      const where: string[] = ['deleted = false'];
+      const values: unknown[] = [];
+      if (dateFrom) {
+        values.push(dateFrom);
+        where.push(`delivery_date >= $${values.length}`);
       }
-      if (excludeDeleted) q = q.eq('deleted', false);
-      return q;
-    };
-
-    // created_by / deleted 列がまだ無いDBでも動くよう、失敗したら外して再取得する。
-    let { data, error } = await run('id, delivery_date, project_name, item, created_by, created_at', true);
-    if (error && isMissingColumnError(error)) {
-      ({ data, error } = await run('id, delivery_date, project_name, item, created_at', false));
+      if (dateTo) {
+        values.push(dateTo);
+        where.push(`delivery_date <= $${values.length}`);
+      }
+      data = await query(
+        `select ${cols} from deliveries
+         where ${where.join(' and ')}
+         order by delivery_date asc, delivery_time asc nulls last
+         limit 200`,
+        values,
+      );
     }
-    if (error) throw error;
 
-    return NextResponse.json(data ?? [], { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: 'Database error' }, { status: 500 });

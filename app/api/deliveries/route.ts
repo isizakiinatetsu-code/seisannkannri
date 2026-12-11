@@ -1,60 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabase, DeliveryInput } from '@/lib/supabase';
+import { query } from '@/lib/db';
+import { buildDeliveriesQuery } from '@/lib/deliveriesQuery';
 import { requireEditRole } from '@/lib/auth';
 import { isMissingColumnError, insertWithMissingColumnFallback } from '@/lib/dbErrors';
 import { appendDeliveryToSheet } from '@/lib/gsheetsWrite';
 import { IMPL_START_DATE } from '@/lib/constants';
 import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
-import { selectAll } from '@/lib/selectAll';
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = getSupabase();
     const { searchParams } = new URL(req.url);
-    const q = searchParams.get('q'); // フリー検索（複数列を横断）
-    // 物件名・業者名は正規化して照合（半角/全角・空白差を無視）
-    const projectName = normalizeName(searchParams.get('project_name')) || null;
-    const item = searchParams.get('item');
-    const vendor = normalizeName(searchParams.get('vendor')) || null;
-    const unloadLocation = normalizeUnloadLocation(searchParams.get('unload_location')) || null;
-    const status = searchParams.get('status');
-    const dateFrom = searchParams.get('date_from');
-    const dateTo = searchParams.get('date_to');
-    const month = searchParams.get('month'); // YYYY-MM
-
-    // excludeDeleted=true で削除済み(deleted=true)を除外。deleted列が無いDBでは
-    // その条件を外して再取得する。
-    // フリー検索：主要な文字列列を横断してキーワードを含むものを探す。
-    // or() の区切り文字(, ())やワイルドカードになる文字は空白に置換して安全にする。
-    const qSafe = q ? q.replace(/[,()*%]/g, ' ').trim() : '';
-    const FREE_COLS = ['project_name', 'item', 'specification', 'vendor', 'unload_location', 'notes', 'order_number', 'storage_location'];
-
-    const build = (excludeDeleted: boolean) => {
-      let query = supabase.from('deliveries').select('*');
-      if (qSafe) query = query.or(FREE_COLS.map(c => `${c}.ilike.*${qSafe}*`).join(','));
-      if (projectName) query = query.ilike('project_name', `%${projectName}%`);
-      if (item) query = query.ilike('item', `%${item}%`);
-      if (vendor) query = query.ilike('vendor', `%${vendor}%`);
-      if (unloadLocation) query = query.ilike('unload_location', `%${unloadLocation}%`);
-      if (status) query = query.eq('status', status);
-      // 運用開始日(2026-07-01)より前は表示しない。個別に date_from が指定されても、
-      // 開始日より前には遡らない（大きい方＝新しい方を下限にする）。
-      const floor = dateFrom && dateFrom > IMPL_START_DATE ? dateFrom : IMPL_START_DATE;
-      query = query.gte('delivery_date', floor);
-      if (dateTo) query = query.lte('delivery_date', dateTo);
-      if (month) query = query.like('delivery_date', `${month}%`);
-      if (excludeDeleted) query = query.eq('deleted', false);
-      return query
-        .order('delivery_date', { ascending: true })
-        .order('delivery_time', { ascending: true, nullsFirst: false })
-        .order('id', { ascending: true });
-    };
-    // 1000行で打ち切られないよう、ページを分けて全件取得する
-    const fetchAll = (excludeDeleted: boolean) => selectAll((from, to) => build(excludeDeleted).range(from, to));
-
-    let { data, error } = await fetchAll(true);
-    if (error && isMissingColumnError(error)) ({ data, error } = await fetchAll(false));
-    if (error) throw error;
+    // フィルタ条件を1本のSQLへ。raw pg は1000行上限が無いので全件返る。
+    const { sql, values } = buildDeliveriesQuery({
+      q: searchParams.get('q'),
+      // 物件名・業者名は正規化して照合（半角/全角・空白差を無視）
+      project_name: normalizeName(searchParams.get('project_name')) || null,
+      item: searchParams.get('item'),
+      vendor: normalizeName(searchParams.get('vendor')) || null,
+      unload_location: normalizeUnloadLocation(searchParams.get('unload_location')) || null,
+      status: searchParams.get('status'),
+      date_from: searchParams.get('date_from'),
+      date_to: searchParams.get('date_to'),
+      month: searchParams.get('month'), // YYYY-MM
+      excludeDeleted: true,
+      implStartDate: IMPL_START_DATE,
+    });
+    const data = await query(sql, values);
     return NextResponse.json(data, {
       headers: { 'Cache-Control': 'no-store, max-age=0' },
     });
