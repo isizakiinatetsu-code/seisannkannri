@@ -52,6 +52,28 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "5" }   # ログが肥大化しないよう自動ローテーション
 
+  # 一度きりのデータ移行用（本番Supabase → このPCのPostgres+画像）。
+  # 通常の up では起動しない（profiles: migrate）。移行時だけ次で実行:
+  #   docker compose -f docker-compose.lan.yml --profile migrate run --rm migrate
+  # ※ .env に SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY を入れておくこと。
+  migrate:
+    profiles: ["migrate"]
+    image: node:22-alpine
+    working_dir: /repo
+    volumes:
+      - .:/repo                       # リポジトリをそのまま持ち込む
+      - /repo/node_modules            # ホスト(Windows)のnode_modulesを隠し、Linux用に入れ直す
+      - slips-data:/data/slips        # 画像の保存先（appと同じボリューム）
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-nouhin}:${POSTGRES_PASSWORD:-nouhin}@db:5432/${POSTGRES_DB:-nouhin}
+      IMAGE_DIR: /data/slips
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "npm ci && node scripts/migrate-from-supabase.mjs"
+
 volumes:
   db-data:
   slips-data:
