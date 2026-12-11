@@ -1,8 +1,30 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDeliveriesQuery } from '../lib/deliveriesQuery.ts';
+import { buildDeliveriesQuery, buildDuplicateQuery } from '../lib/deliveriesQuery.ts';
 
 const IMPL = '2026-07-01';
+
+const DUP_BASE = {
+  delivery_date: '2026-12-11',
+  project_name: 'A物件',
+  item: 'H鋼',
+  vendor: '山田鋼業',
+};
+
+test('重複判定: 規格が空なら specification is null を使い、規格値は積まない', () => {
+  const { sql, values } = buildDuplicateQuery({ ...DUP_BASE, specification: null });
+  assert.match(sql, /specification is null/);
+  assert.match(sql, /deleted is not true/);
+  assert.equal(values.length, 4); // date/project/item/vendor のみ
+  assert.ok(!values.includes(''));
+});
+
+test('重複判定: 規格があれば = で突き合わせ、値を積む', () => {
+  const { sql, values } = buildDuplicateQuery({ ...DUP_BASE, specification: 'SS400' });
+  assert.match(sql, /specification = \$\d+/);
+  assert.ok(values.includes('SS400'));
+  assert.equal(values.length, 5);
+});
 
 test('フリー検索は % と _ をエスケープし各列 ILIKE の OR を作る', () => {
   const { sql, values } = buildDeliveriesQuery({ q: 'A%B_C', implStartDate: IMPL });

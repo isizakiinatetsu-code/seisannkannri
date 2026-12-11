@@ -79,3 +79,30 @@ export function buildDeliveriesQuery(p: DeliveriesQueryParams): {
     ' order by delivery_date asc, delivery_time asc nulls last, id asc';
   return { sql, values };
 }
+
+// 二重登録の判定SQL。キー=納入予定日＋物件名＋品目＋業者名＋内容・規格。
+// 削除済み(deleted=true)は数えない（削除した予定と同じ内容の再登録を誤警告しない）。
+export function buildDuplicateQuery(p: {
+  delivery_date: string;
+  project_name: string;
+  item: string;
+  vendor: string;
+  specification: string | null | undefined;
+}): { sql: string; values: unknown[] } {
+  const values: unknown[] = [];
+  const bind = (v: unknown): string => {
+    values.push(v);
+    return `$${values.length}`;
+  };
+  const specEmpty = p.specification == null || p.specification === '';
+  const where = [
+    `delivery_date = ${bind(p.delivery_date)}`,
+    `project_name = ${bind(p.project_name)}`,
+    `item = ${bind(p.item)}`,
+    `vendor = ${bind(p.vendor)}`,
+    specEmpty ? 'specification is null' : `specification = ${bind(p.specification)}`,
+    'deleted is not true',
+  ];
+  const sql = `select id, status from deliveries where ${where.join(' and ')} limit 1`;
+  return { sql, values };
+}
