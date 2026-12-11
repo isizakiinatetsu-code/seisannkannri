@@ -429,14 +429,13 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
   for (const [, list] of groups) list.sort(within);
   groups.sort((a, b) => (groupRank(a[0]) - groupRank(b[0])) || a[0].localeCompare(b[0], 'ja'));
 
-  // 画像保存は従来レイアウト（時刻あり/なしで分割）。表示のグループ化とは独立。
-  const forImage = [...deliveries].sort(within);
-  const timedImg = forImage.filter(d => timeKey(d.delivery_time));
-  const allDayImg = forImage.filter(d => !timeKey(d.delivery_time));
-
+  // 画像保存は画面と同じグループ化（場所/種別/物件ごと）で書き出す。
   async function handleSaveImage() {
     setSavingImg(true);
-    try { await saveDayAsImage(current, allDayImg, timedImg); }
+    try {
+      const done = deliveries.filter(d => d.status === '納入済み').length;
+      await saveDayAsImage(current, groups, groupMode, deliveries.length, done);
+    }
     catch (e) { console.error(e); alert('画像の作成に失敗しました'); }
     finally { setSavingImg(false); }
   }
@@ -580,26 +579,37 @@ function CategoryLegend() {
 }
 
 // 日表示の予定を1枚の画像(PNG)に描き出して保存する。
-// 用紙はA4横（297:210）固定。件数に応じて自動で複数列に振り分け、毎回A4横いっぱいに収める（社内掲示用）。
-async function saveDayAsImage(current: Date, allDay: Delivery[], timed: Delivery[]) {
+// 用紙はA4横（297:210）固定。画面と同じグループ化・カード見た目（白カード＋左色帯＋種別バッジ）で、
+// 件数に応じて自動で複数列に振り分け、毎回A4横いっぱいに収める（社内掲示用）。
+async function saveDayAsImage(
+  current: Date,
+  groups: [string, Delivery[]][],
+  groupMode: DayGroupMode,
+  total: number,
+  done: number,
+) {
   // A4横の論理サイズ（297:210）。描画はrenderScale倍で行い印刷してもくっきりさせる。
   const W = 1400, H = Math.round(W * 210 / 297); // = 990
-  const pad = 28, headH = 80, colGap = 22, gapMin = 12, secH = 36;
+  const pad = 28, headH = 80, colGap = 22, gapMin = 10, secH = 34;
   const renderScale = 2;
-  const itemBaseH = (it: Delivery) => (it.unloaded_by ? 96 : 78);
+  // カードの高さは行数（仕様・荷下ろし者の有無）で変わる。画面のカードと同じ段構成。
+  const itemBaseH = (it: Delivery) => {
+    let h = 12 + 24;                 // 上余白 + 物件名
+    if (it.specification) h += 20;   // 仕様
+    h += 28;                         // 種別バッジ行
+    if (it.unloaded_by) h += 20;     // 荷下ろし者
+    h += 12;                         // 下余白
+    return h;
+  };
   const capVy = 1.6; // 件数が少ない日に拡大しすぎない上限
-
-  const sections: { label: string; items: Delivery[] }[] = [];
-  if (allDay.length) sections.push({ label: '終日・時刻未定', items: allDay });
-  if (timed.length) sections.push({ label: '時刻指定', items: timed });
-  const total = allDay.length + timed.length;
+  const showLoc = groupMode !== 'unload'; // 場所ごとは見出しに場所が出るのでカードでは省く
 
   // 見出し／予定を順番どおりの「ブロック」に並べる（列への振り分け単位）。
-  type Block = { kind: 'head'; h: number; label: string } | { kind: 'item'; h: number; item: Delivery };
+  type Block = { kind: 'head'; h: number; label: string; count: number } | { kind: 'item'; h: number; item: Delivery };
   const blocks: Block[] = [];
-  for (const sec of sections) {
-    blocks.push({ kind: 'head', h: secH, label: sec.label });
-    for (const it of sec.items) blocks.push({ kind: 'item', h: itemBaseH(it), item: it });
+  for (const [label, list] of groups) {
+    blocks.push({ kind: 'head', h: secH, label, count: list.length });
+    for (const it of list) blocks.push({ kind: 'item', h: itemBaseH(it), item: it });
   }
   const sumH = blocks.reduce((a, b) => a + b.h, 0) + Math.max(0, blocks.length - 1) * gapMin;
 
@@ -666,40 +676,99 @@ async function saveDayAsImage(current: Date, allDay: Delivery[], timed: Delivery
   // 見出し（日付・件数）
   const days = ['日', '月', '火', '水', '木', '金', '土'];
   const dateLabel = `${current.getFullYear()}年${current.getMonth() + 1}月${current.getDate()}日（${days[current.getDay()]}）`;
-  const done = allDay.concat(timed).filter(d => d.status === '納入済み').length;
   ctx.fillStyle = '#0d2c66'; ctx.font = 'bold 30px sans-serif';
   ctx.fillText(dateLabel, pad, pad + 28);
   ctx.fillStyle = '#6b7280'; ctx.font = '17px sans-serif';
   ctx.fillText(`納入予定 ${total}件（納入済み ${done}件）`, pad, pad + 56);
 
-  // 1枚のカードを(x,y,w,h)に描く。fs=文字・余白の倍率（縦倍率vyに合わせる）。
+  // 文字を縦中央に置いて描く小物（ピル・バッジ用）。
+  const textMid = (text: string, cx: number, midY: number) => {
+    ctx.textBaseline = 'middle'; ctx.fillText(text, cx, midY); ctx.textBaseline = 'alphabetic';
+  };
+
+  // 1枚のカードを(x,y,w,h)に描く。画面のカードと同じ：白地＋左の色帯＋種別バッジ＋右上ステータス。
+  // fs=文字・余白の倍率（縦倍率vyに合わせる）。
   const drawCard = (it: Delivery, x: number, y: number, w: number, h: number, fs: number) => {
     const isDone = it.status === '納入済み';
-    const bg = isDone ? '#f3f4f6' : getCategoryColor(it.item);
-    rr(x, y, w, h, 12 * fs); ctx.fillStyle = bg; ctx.fill();
-    const ipad = 16 * fs;
-    // ステータスのラベル（右上）。画像では絵文字が環境依存で崩れるため文字のみにする。
-    const st = isDone ? '納入済み' : (it.is_partial ? '一部納入' : '予定');
-    ctx.font = `bold ${14 * fs}px sans-serif`;
-    const stW = ctx.measureText(st).width + 20 * fs;
-    rr(x + w - stW - 12 * fs, y + 12 * fs, stW, 24 * fs, 12 * fs);
-    ctx.fillStyle = isDone ? '#16a34a' : (it.is_partial ? '#dc2626' : 'rgba(255,255,255,0.25)');
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(st, x + w - stW - 2 * fs, y + 28 * fs);
+    const barColor = isDone ? '#9ca3af' : getCategoryColor(it.item);
+    const radius = 12 * fs;
+    // 白いカード本体＋枠線
+    rr(x, y, w, h, radius); ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.lineWidth = 1 * fs; ctx.strokeStyle = '#e5e7eb'; ctx.stroke();
+    // 左の色帯（角丸にそろえる）
+    ctx.save(); rr(x, y, w, h, radius); ctx.clip();
+    ctx.fillStyle = barColor; ctx.fillRect(x, y, 6 * fs, h); ctx.restore();
 
-    const tcol = isDone ? '#6b7280' : '#ffffff';
-    const time = timeKey(it.delivery_time) ? `${it.delivery_time}  ` : '';
-    const firstW = w - ipad - (stW + 24 * fs); // 1行目は右上ラベルを避ける
-    ctx.fillStyle = tcol;
-    ctx.font = `bold ${20 * fs}px sans-serif`;
-    ctx.fillText(clip(`${time}${it.project_name}`, firstW), x + ipad, y + 28 * fs);
-    ctx.font = `${15 * fs}px sans-serif`;
-    const line2 = [it.specification, [it.item, it.vendor, it.unload_location].filter(Boolean).join('・')].filter(Boolean).join('　');
-    ctx.fillText(clip(line2, w - ipad * 2), x + ipad, y + 50 * fs);
+    const innerX = x + 6 * fs + 12 * fs;    // 色帯＋左余白
+    const innerR = x + w - 12 * fs;         // 右端（内側）
+    let cy = y + 12 * fs;
+
+    // 右上ステータス（画像では絵文字が崩れるため文字のみ）
+    const st = isDone ? '納入済み' : (it.is_partial ? '一部納入' : '予定');
+    ctx.font = `bold ${13 * fs}px sans-serif`;
+    const stPillW = ctx.measureText(st).width + 16 * fs;
+    const stPillH = 22 * fs;
+    rr(innerR - stPillW, cy, stPillW, stPillH, stPillH / 2);
+    ctx.fillStyle = isDone ? '#16a34a' : (it.is_partial ? '#dc2626' : '#faeeda'); ctx.fill();
+    ctx.fillStyle = isDone ? '#ffffff' : (it.is_partial ? '#ffffff' : '#854f0b');
+    textMid(st, innerR - stPillW + 8 * fs, cy + stPillH / 2);
+
+    // 1行目：時刻＋物件名
+    let tx = innerX;
+    const titleBase = cy + 19 * fs;
+    const time = timeKey(it.delivery_time) ? it.delivery_time : null;
+    if (time) {
+      ctx.font = `bold ${15 * fs}px monospace`; ctx.fillStyle = '#374151';
+      ctx.fillText(time as string, tx, titleBase); tx += ctx.measureText(time as string).width + 8 * fs;
+    }
+    ctx.font = `bold ${18 * fs}px sans-serif`;
+    ctx.fillStyle = isDone ? '#6b7280' : '#111827';
+    const titleMaxW = (innerR - stPillW - 8 * fs) - tx;
+    const title = clip(it.project_name, Math.max(10 * fs, titleMaxW));
+    ctx.fillText(title, tx, titleBase);
+    if (isDone) {
+      const tw = ctx.measureText(title).width;
+      ctx.strokeStyle = '#6b7280'; ctx.lineWidth = 1.5 * fs;
+      ctx.beginPath(); ctx.moveTo(tx, titleBase - 6 * fs); ctx.lineTo(tx + tw, titleBase - 6 * fs); ctx.stroke();
+    }
+    cy += 24 * fs;
+
+    // 仕様
+    if (it.specification) {
+      ctx.font = `${14 * fs}px sans-serif`; ctx.fillStyle = '#6b7280';
+      ctx.fillText(clip(it.specification, innerR - innerX), innerX, cy + 14 * fs);
+      cy += 20 * fs;
+    }
+
+    // 種別バッジ行：種別（塗り）＋取引先＋（場所ごと以外は）場所
+    const badgeTop = cy + 2 * fs;
+    const badgeH = 20 * fs;
+    let bx = innerX;
+    ctx.font = `bold ${13 * fs}px sans-serif`;
+    const catText = it.item || 'その他';
+    const catW = ctx.measureText(catText).width + 14 * fs;
+    rr(bx, badgeTop, catW, badgeH, 4 * fs); ctx.fillStyle = barColor; ctx.fill();
+    ctx.fillStyle = '#ffffff'; textMid(catText, bx + 7 * fs, badgeTop + badgeH / 2);
+    bx += catW + 8 * fs;
+    if (it.vendor && bx < innerR) {
+      ctx.font = `${13 * fs}px sans-serif`; ctx.fillStyle = '#4b5563';
+      const v = clip(it.vendor, innerR - bx);
+      textMid(v, bx, badgeTop + badgeH / 2); bx += ctx.measureText(v).width + 8 * fs;
+    }
+    if (showLoc && it.unload_location) {
+      ctx.font = `${12 * fs}px sans-serif`;
+      const locW = ctx.measureText(it.unload_location).width + 12 * fs;
+      if (bx + locW <= innerR) {
+        rr(bx, badgeTop, locW, badgeH, 4 * fs); ctx.strokeStyle = '#d1d5db'; ctx.lineWidth = 1 * fs; ctx.stroke();
+        ctx.fillStyle = '#6b7280'; textMid(it.unload_location, bx + 6 * fs, badgeTop + badgeH / 2);
+      }
+    }
+    cy += 28 * fs;
+
+    // 荷下ろし者
     if (it.unloaded_by) {
-      ctx.font = `bold ${15 * fs}px sans-serif`;
-      ctx.fillText(clip(`荷下ろし者：${it.unloaded_by}`, w - ipad * 2), x + ipad, y + 72 * fs);
+      ctx.font = `bold ${13 * fs}px sans-serif`; ctx.fillStyle = '#4b5563';
+      ctx.fillText(clip(`荷下ろし者：${it.unloaded_by}`, innerR - innerX), innerX, cy + 12 * fs);
     }
   };
 
@@ -711,8 +780,19 @@ async function saveDayAsImage(current: Date, allDay: Delivery[], timed: Delivery
       if (bi > 0) y += gapMin * vy;
       const h = b.h * vy;
       if (b.kind === 'head') {
-        ctx.fillStyle = '#6b7280'; ctx.font = `bold ${15 * vy}px sans-serif`;
-        ctx.fillText(b.label, x, y + 18 * vy);
+        let hx = x;
+        // 種別ごとは色の四角、それ以外は見出し文字のみ（絵文字は画像で崩れるため省く）
+        if (groupMode === 'item') {
+          const sq = 12 * vy;
+          rr(x, y + 18 * vy - sq, sq, sq, 3 * vy);
+          ctx.fillStyle = getCategoryColor(b.label); ctx.fill();
+          hx = x + sq + 8 * vy;
+        }
+        ctx.fillStyle = '#374151'; ctx.font = `bold ${16 * vy}px sans-serif`;
+        ctx.fillText(b.label, hx, y + 18 * vy);
+        const lw = ctx.measureText(b.label).width;
+        ctx.fillStyle = '#9ca3af'; ctx.font = `${13 * vy}px sans-serif`;
+        ctx.fillText(`${b.count}件`, hx + lw + 8 * vy, y + 18 * vy);
       } else {
         drawCard(b.item, x, y, layout.colW, h, vy);
       }
