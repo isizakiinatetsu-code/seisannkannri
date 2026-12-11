@@ -70,3 +70,30 @@ export async function listFiles(): Promise<string[]> {
     return [];
   }
 }
+
+/** IMAGE_DIR 配下のファイル名とサイズ(byte)の一覧。容量確認・再圧縮ツール用。 */
+export async function listFileStats(): Promise<{ name: string; size: number }[]> {
+  try {
+    const entries = await fs.readdir(IMAGE_DIR, { withFileTypes: true });
+    const out: { name: string; size: number }[] = [];
+    for (const e of entries) {
+      if (!e.isFile()) continue;
+      const st = await fs.stat(path.join(IMAGE_DIR, e.name));
+      out.push({ name: e.name, size: st.size });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** 画像を削除する。存在しなくてもエラーにしない。 */
+export async function deleteFile(filename: string): Promise<void> {
+  const name = safeName(filename);
+  if (!name) return;
+  try {
+    await fs.unlink(path.join(IMAGE_DIR, name));
+  } catch {
+    // 既に無い場合などは無視
+  }
+}

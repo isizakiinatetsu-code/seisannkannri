@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSupabase } from '@/lib/supabase';
 import { requireEditRole } from '@/lib/auth';
+import { saveFile, publicPath } from '@/lib/storage';
 
-const BUCKET = 'slips';
 const MAX_SIZE = 15 * 1024 * 1024; // 15MB
-// 拡張子から安全なContent-Typeを決める（公開バケットでのHTML/スクリプト混入を防ぐ）
+// 拡張子から安全なContent-Typeを決める（HTML/スクリプト混入を防ぐ）
 const CONTENT_TYPE: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf',
 };
@@ -26,18 +25,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '対応形式: JPG, PNG, PDF, WEBP' }, { status: 400 });
     }
 
-    const supabase = getSupabase();
     const filename = `slip_${Date.now()}.${ext}`;
     const buffer = Buffer.from(await file.arrayBuffer());
+    await saveFile(filename, buffer);
 
-    const { error: uploadError } = await supabase.storage
-      .from(BUCKET)
-      .upload(filename, buffer, { contentType: CONTENT_TYPE[ext], upsert: false });
-    if (uploadError) throw uploadError;
-
-    const { data } = supabase.storage.from(BUCKET).getPublicUrl(filename);
-
-    return NextResponse.json({ path: data.publicUrl, filename });
+    // DBには相対パス(/slips/<filename>)を保存する。
+    return NextResponse.json({ path: publicPath(filename), filename });
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: 'Upload failed' }, { status: 500 });
