@@ -1,0 +1,72 @@
+import { promises as fs } from 'fs';
+import path from 'path';
+
+// 伝票画像のローカル保存・配信。Supabase Storage の置き換え。
+// 画像の保存先。既定は ./data/slips（.gitignore 済み）。Dockerでは IMAGE_DIR=/data/slips。
+const IMAGE_DIR = process.env.IMAGE_DIR || path.join(process.cwd(), 'data', 'slips');
+
+// 拡張子→Content-Type（upload/route.ts の既存表を流用。公開配信でのHTML/スクリプト混入を防ぐ）。
+const CONTENT_TYPE: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+};
+
+// ファイル名規則: order_/slip_/recv_ で始まり、英数と . _ - のみ。
+const NAME_RE = /^(order_|slip_|recv_)[A-Za-z0-9._-]+$/;
+
+/**
+ * 画像ファイル名を検証する。規則に合えばそのまま返し、合わなければ null。
+ * パストラバーサル（..）・スラッシュ・バックスラッシュ・空文字は拒否。
+ */
+export function safeName(name: string): string | null {
+  if (!name) return null;
+  if (name.includes('..')) return null;
+  if (name.includes('/') || name.includes('\\')) return null;
+  if (!NAME_RE.test(name)) return null;
+  return name;
+}
+
+/** 配信URL（/slips/<filename>）を返す。DB保存用の相対パス。 */
+export function publicPath(filename: string): string {
+  return `/slips/${filename}`;
+}
+
+function contentTypeOf(filename: string): string {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  return CONTENT_TYPE[ext] ?? 'application/octet-stream';
+}
+
+/** 画像を IMAGE_DIR 配下に保存する。ディレクトリが無ければ作成。 */
+export async function saveFile(filename: string, data: Buffer): Promise<void> {
+  const name = safeName(filename);
+  if (!name) throw new Error('不正なファイル名です');
+  await fs.mkdir(IMAGE_DIR, { recursive: true });
+  await fs.writeFile(path.join(IMAGE_DIR, name), data);
+}
+
+/** 画像を読み出す。存在しなければ null。 */
+export async function readFile(
+  filename: string,
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const name = safeName(filename);
+  if (!name) return null;
+  try {
+    const buffer = await fs.readFile(path.join(IMAGE_DIR, name));
+    return { buffer, contentType: contentTypeOf(name) };
+  } catch {
+    return null;
+  }
+}
+
+/** IMAGE_DIR 配下のファイル名一覧。ディレクトリが無ければ空配列。 */
+export async function listFiles(): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(IMAGE_DIR, { withFileTypes: true });
+    return entries.filter((e) => e.isFile()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
