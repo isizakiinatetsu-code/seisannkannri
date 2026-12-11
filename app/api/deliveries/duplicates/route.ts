@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { Delivery } from '@/lib/supabase';
+import { Delivery } from '@/lib/types';
 import { query } from '@/lib/db';
-import { jstYmd } from '@/lib/selectAll';
+import { jstYmd } from '@/lib/dates';
 
 // 重複候補を返す。判定キー = 納入予定日＋物件名＋品目＋業者名＋内容・規格。
 // （内容・規格が違う別便は別物とみなし、重複扱いしない）

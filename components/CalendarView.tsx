@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef, useCallback, useLayoutEffect, useEffect } from 'react';
-import { Delivery } from '@/lib/supabase';
+import { Delivery } from '@/lib/types';
 import { getCategoryColor, ITEM_CATEGORIES } from '@/lib/constants';
 import { unloadLocationRank } from '@/lib/textNormalize';
 

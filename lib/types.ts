@@ -1,5 +1,5 @@
 // アプリ共通のデータ型。以前は lib/supabase.ts にあったが、Supabase 依存をなくす移行で
-// ここへ集約した。lib/supabase.ts はこの型を再エクスポートして既存の import 経路を保つ。
+// ここへ集約した（import は @/lib/types から行う）。
 
 export interface Delivery {
   id: number;

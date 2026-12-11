@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Delivery } from '@/lib/supabase';
+import { Delivery } from '@/lib/types';
 import CalendarView from '@/components/CalendarView';
 import ListView from '@/components/ListView';
 import DeliveryModal from '@/components/DeliveryModal';

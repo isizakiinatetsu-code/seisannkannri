@@ -1,5 +1,5 @@
 'use client';
-import { Delivery } from '@/lib/supabase';
+import { Delivery } from '@/lib/types';
 import { getCategoryColor } from '@/lib/constants';
 import { formatDateTimeJst } from '@/lib/format';
 
