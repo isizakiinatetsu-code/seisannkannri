@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { Delivery } from '@/lib/supabase';
+import { Delivery } from '@/lib/types';
 
 interface DupGroup {
   date: string;

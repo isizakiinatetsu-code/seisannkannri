@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Delivery } from '@/lib/supabase';
+import { Delivery } from '@/lib/types';
 import { ITEM_CATEGORIES, UNLOADER_NAMES } from '@/lib/constants';
 import { normalizeUnloadLocation } from '@/lib/textNormalize';
 

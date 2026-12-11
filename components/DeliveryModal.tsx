@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { Delivery, DeliverySlip } from '@/lib/supabase';
+import { Delivery, DeliverySlip } from '@/lib/types';
 import { getCategoryColor } from '@/lib/constants';
 import { processToScanStyle, compressImage } from '@/lib/scanImage';
 import { formatDateTimeJst } from '@/lib/format';

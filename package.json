@@ -6,21 +6,24 @@
     "dev": "next dev --port 8080",
     "build": "next build",
     "start": "next start --port 8080",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.107.0",
     "@types/multer": "^2.1.0",
     "googleapis": "^173.0.0",
     "jspdf": "^4.2.1",
     "multer": "^2.1.1",
     "next": "16.2.6",
+    "pg": "^8.23.1",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@supabase/supabase-js": "^2.107.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

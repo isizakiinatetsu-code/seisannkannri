@@ -1,26 +1,28 @@
 # 納入管理システム Docker 本番運用手順（Vercel → 自社サーバー）
 
-この手順で、Vercel をやめて自社で用意したサーバーに移せます。
-**データ（Supabase の DB・伝票画像）は今のまま**で、アプリ部分だけを移します。移行してもデータは消えません。
+この手順で、Vercel をやめて自社の常駐PCへ移せます。
+**この版（社内LAN版）では、DB と伝票画像も常駐PCの中に持ちます（Supabase 不使用）。**
+一度だけ、今の Supabase からデータと画像を常駐PCへ移します。移行後は Supabase を止めてかまいません。
 
 運用方法は2通りあります。環境に合わせてどちらかを選んでください。
 
-| 方式 | 置き場所 | アクセス | HTTPS | 手順 |
-|---|---|---|---|---|
-| **社内LAN版** | 社内の常駐PC | 社内LANのみ | 不要（HTTP） | 下の「★社内LAN版」 |
-| インターネット公開版 | VPS 等 | 外出先・現場からも | 必須（Caddyが自動取得） | 「0. 全体像」以降 |
+| 方式 | 置き場所 | データ | アクセス | HTTPS | 手順 |
+|---|---|---|---|---|---|
+| **社内LAN版（完全自己ホスト）** | 社内の常駐PC | 常駐PC内(Postgres+画像) | 社内LANのみ | 不要（HTTP） | 下の「★社内LAN版」 |
+| インターネット公開版（旧） | VPS 等 | Supabase | 外出先・現場からも | 必須（Caddyが自動取得） | 「0. 全体像」以降 |
 
-> このプロジェクトの既定の移行先は **社内LAN版（常駐PC・HTTP）** です。
-> まずそちらを読んでください。VPS/公開版は将来インターネット公開したくなった時用に残しています。
+> このプロジェクトの既定の移行先は **社内LAN版（常駐PC・HTTP・完全自己ホスト）** です。
+> まずそちらを読んでください。VPS/公開版は Supabase を使う旧構成で、将来インターネット公開したくなった時用に残しています。
 
 ---
 
-## ★社内LAN版（Windows常駐PC・HTTP）
+## ★社内LAN版（Windows常駐PC・HTTP・完全自己ホスト）
 
 社内LANの中だけで使う構成です。**インターネット公開・固定グローバルIP・ドメイン・証明書はすべて不要**。
 各端末（PC・スマホ）からは `http://（常駐PCの固定ローカルIP）` でアクセスします（例: `http://192.168.1.252`）。
+**DB（Postgres）と伝票画像も常駐PCの中（Dockerボリューム）に保存され、Supabase は使いません。**
 
-使うファイル: [`docker-compose.lan.yml`](../docker-compose.lan.yml)（Caddyなし・HTTP直結）。
+使うファイル: [`docker-compose.lan.yml`](../docker-compose.lan.yml)（app + Postgres 同梱・HTTP直結）。
 
 ### 前提
 - 常駐PC（Windows 10/11）を1台用意し、**電源を入れっぱなし**にできること。
@@ -31,53 +33,78 @@
 
 ### 1. Docker Desktop を入れる（常駐PC）
 1. [Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/) をインストール（WSL2 バックエンドの既定でOK）。
-2. インストール後に Docker Desktop を起動し、タスクトレイのクジラが安定（緑）になるまで待つ。
+2. インストール後に Docker Desktop を起動し、左下が **「Engine running」（緑）** になるまで待つ。
 3. Docker Desktop の設定 → General で **「Start Docker Desktop when you sign in to your computer」にチェック**（PC再起動後も自動で立ち上がる）。
    - ※ Windows は「サインイン後」に Docker が起動します。常駐運用では、PC起動時に自動サインインする設定にしておくと、停電復帰後なども無人で復旧します。
 
-### 2. プログラムと設定を置く（常駐PC）
+### 2. プログラムを置く（常駐PC）
 1. このリポジトリを常駐PCに取得（`git clone` か、ZIPをダウンロードして展開）。
-   - 取得後、**いま Vercel で動いているのと同じブランチ**に切り替える（`docker-compose.lan.yml` や最新機能はこのブランチに入っている）:
-     ```powershell
-     git checkout claude/inventory-management-system-1XOWY
-     git pull
-     ```
-2. フォルダ内に `.env` を用意する。方法は2通り。どちらでも結果は同じ。
-
-   **方法A：Vercel CLI で一括取得（おすすめ・写し間違いが無い）**
-   Node が入っている端末で、リポジトリのフォルダに移動して:
+2. 取得後、自己ホスト版のブランチに切り替える:
    ```powershell
-   npx vercel login            # ブラウザで Vercel にログイン
-   npx vercel link             # 対象の Vercel プロジェクトを選ぶ（.vercel フォルダができる）
-   npx vercel env pull .env --environment=production   # 本番の値を .env に書き出す
+   git checkout claude/self-host-migration
+   git pull
    ```
-   - 常駐PCに Node を入れたくない場合は、**普段の作業PCで上記を実行して `.env` を作り、できた `.env` を常駐PCのフォルダへコピー**してもよい（.env は秘密情報なのでUSBや社内共有など安全な経路で）。
-   - 取得後、`.env` を開いて **`COOKIE_SECURE=false` の行を追加/確認**する（Vercel 側には無い値のため、ここで必ず入れる）。
 
-   **方法B：手で写す**
-   `.env.example` を `.env` という名前でコピーし、`SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `EDIT_PASSWORD` / `VIEW_PASSWORD` / `SESSION_SECRET` / Google 連携の値を、**今の Vercel の Settings → Environment Variables からそのまま写す**。
+### 3. `.env` を用意する（常駐PC）
+`.env.example` を `.env` という名前でコピーし、次を入れる:
+- `EDIT_PASSWORD` / `VIEW_PASSWORD` / `SESSION_SECRET` … ログイン用（今の Vercel の値でよい）
+- `GOOGLE_*` … スプレッドシート/ドライブ連携（今の Vercel の値）
+- **`COOKIE_SECURE=false`** … HTTP でログインするため（社内LAN版では必須）
+- `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` … **次の「5. データ移行」の時だけ**必要。移行後は空でよい
+- `POSTGRES_PASSWORD` … DBのパスワードを変えたいときだけ（既定のままでも可）
 
-   いずれの方法でも、仕上げに次を確認:
-   - **`COOKIE_SECURE=false`**（HTTPでログインできるようにするため。社内LAN版では必須）。
-   - `DOMAIN` は社内LAN版では使わないので空のままでよい。
+> `DATABASE_URL` と `IMAGE_DIR` は compose が自動で設定するので、`.env` には**書かない**。
+> ⚠ `.env` にはパスワードや鍵が入ります。他人に渡さない・Git に入れない（.gitignore 済み）。
 
-   > ⚠ `.env` にはパスワードや鍵が入ります。他人に渡さない・Git に入れない（.gitignore 済み）。
-
-### 3. 起動する（常駐PC）
-PowerShell かコマンドプロンプトでフォルダに移動して:
+### 4. 起動する（常駐PC）
+PowerShell でリポジトリのフォルダに移動して:
 ```powershell
 docker compose -f docker-compose.lan.yml up -d --build
-docker compose -f docker-compose.lan.yml ps      # app が Up / healthy ならOK
+docker compose -f docker-compose.lan.yml ps      # db と app が healthy ならOK
 ```
-
+初回は Postgres が自動でスキーマを作ります（空のDBができる）。
 初回の起動時、Windows Defender ファイアウォールが通信許可を聞いてきたら、
 **「プライベートネットワーク」にチェックを入れて許可**（社内LANの他端末から届くようにするため）。
 
-### 4. 各端末からアクセス
-ブラウザで `http://192.168.1.252`（= 常駐PCの固定IP）を開き、パスワードでログインできれば完了です。
+### 5. 【一度だけ】今のデータと画像を移す（Supabase → 常駐PC）
+`.env` に `SUPABASE_URL` と `SUPABASE_SERVICE_ROLE_KEY` が入っていることを確認してから:
+```powershell
+docker compose -f docker-compose.lan.yml --profile migrate run --rm migrate
+```
+- 予定データ（deliveries / delivery_slips / daily_contacts）と伝票画像（約600MB）が常駐PCに入ります。
+- ログの「deliveries: N 件」が、Supabase の予定件数と一致すればOK。
+- このコマンドは**何度流しても重複しません**（既存はスキップ）。途中で止まったら、もう一度流せば続きから入ります。
+- 移行が終わったら、`.env` の `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` は空にしてもかまいません。
+
+### 6. 各端末からアクセス
+ブラウザで `http://192.168.1.252`（= 常駐PCの固定IP）を開き、ログイン → **一覧・カレンダー・画像表示・予定追加**を確認。
 よく使う人はホーム画面に追加しておくと便利です。
 
-### 5. 日常の操作（社内LAN版）
+### 7. バックアップ（毎日・自動）
+データが常駐PC内になったので、**自分でバックアップを取ります**。付属スクリプトで DB と画像を一度に保存:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\backup.ps1
+```
+→ `backups\<日時>\` に `db.sql`（DB）と `slips.tgz`（画像）ができます。
+
+**毎日自動で取る（タスクスケジューラ）**:
+1. 「タスク スケジューラ」→「基本タスクの作成」→ 名前「納入管理バックアップ」。
+2. トリガー「毎日」→ 時刻（例: 深夜1:00）。
+3. 操作「プログラムの開始」→
+   - プログラム: `powershell.exe`
+   - 引数: `-ExecutionPolicy Bypass -File "C:\...\seisannkannri\scripts\backup.ps1"`
+   - 開始(作業フォルダ): リポジトリのパス（例: `C:\...\seisannkannri`）
+4. 完了。古いバックアップは時々手動で消してください。
+
+**復元のしかた**:
+```powershell
+# DB を戻す
+Get-Content backups\<日時>\db.sql | docker compose -f docker-compose.lan.yml exec -T db psql -U nouhin -d nouhin
+# 画像を戻す（slips-data ボリューム名は docker volume ls で確認）
+docker run --rm -v (docker volume ls --format "{{.Name}}" | Select-String "slips-data").ToString().Trim():/data -v "C:\...\backups\<日時>:/backup" alpine sh -c "tar xzf /backup/slips.tgz -C /data"
+```
+
+### 8. 日常の操作（社内LAN版）
 | やりたいこと | コマンド（フォルダ内で実行） |
 |---|---|
 | 状態を見る | `docker compose -f docker-compose.lan.yml ps` |
@@ -86,12 +113,16 @@ docker compose -f docker-compose.lan.yml ps      # app が Up / healthy ならOK
 | 停止 / 起動 | `docker compose -f docker-compose.lan.yml down` / `... up -d` |
 | 更新（改修を反映） | `git pull` の後 `docker compose -f docker-compose.lan.yml up -d --build` |
 
-### 6. 切り替え（Vercel から）
-1. 上記で社内LAN版を起動し、**ログイン・カレンダー表示・予定追加・画像アップロード・Sheets同期**を確認。
-2. 問題なければ利用者に新URL `http://192.168.1.252` を案内。
-3. 1〜2週間ほど並行運用し、問題が無ければ Vercel を停止。DBは共通なので、どちらで入力しても同じデータが見えます。
+> `down` ではデータは消えません（DB・画像は名前付きボリュームに残る）。ボリュームごと消す `down -v` は使わないこと。
 
-> **補足**: データ（DB・伝票画像）は引き続き Supabase にあります。常駐PC が壊れても、`.env` さえ控えておけば別PCで上記をやり直すだけで復旧できます。`.env` は安全な場所に控えを保管してください。
+### 9. 切り替え（Vercel から）
+1. 上記で起動・データ移行し、**ログイン・カレンダー表示・予定追加・画像アップロード・Sheets同期**を確認。
+2. 利用者に新URL `http://192.168.1.252` を案内。
+3. **注意**: 自己ホスト版は、移行した時点の**データのコピー**を持ちます。Vercel(Supabase)版とは以後データが別々になります。
+   二重入力を避けるため、**切替日を決めて、その日以降はどちらか一方だけに入力**してください。
+   問題が無ければ Vercel と Supabase を停止します（Supabase を止めれば容量・通信量の課金リスクも無くなります）。
+
+> **バックアップの控え**: `.env` と `backups\` の中身（db.sql / slips.tgz）を、別の場所（別ドライブ・NAS等）にも定期的にコピーしておくと、常駐PCごと壊れても復旧できます。
 
 ---
 

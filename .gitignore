@@ -46,3 +46,6 @@ next-env.d.ts
 
 # Uploaded files
 /public/uploads/
+
+# superpowers 実行の作業記録（ledger など。スクラッチ扱い）
+.superpowers/

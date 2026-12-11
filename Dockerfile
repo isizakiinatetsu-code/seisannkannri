@@ -26,6 +26,10 @@ ENV NODE_ENV=production \
 # 日本時間は Node 同梱の ICU で TZ を解釈するため tzdata パッケージは不要
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001 -G nodejs
 
+# 伝票画像の保存先。名前付きボリュームを初回マウントすると、このディレクトリの
+# 所有者(nextjs)が引き継がれるため、アプリ(非root)が書き込める。
+RUN mkdir -p /data/slips && chown -R nextjs:nodejs /data
+
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static

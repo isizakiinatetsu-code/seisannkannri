@@ -1,20 +1,5 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
-
-let client: SupabaseClient | null = null;
-
-export function getSupabase(): SupabaseClient {
-  if (!client) {
-    const url = process.env.SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url || !key) {
-      throw new Error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY が設定されていません');
-    }
-    client = createClient(url, key, {
-      auth: { persistSession: false },
-    });
-  }
-  return client;
-}
+// アプリ共通のデータ型。以前は lib/supabase.ts にあったが、Supabase 依存をなくす移行で
+// ここへ集約した（import は @/lib/types から行う）。
 
 export interface Delivery {
   id: number;
