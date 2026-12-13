@@ -80,6 +80,8 @@ export default function SlipGallery({
   }
 
   useEffect(() => {
+    // マウント時に一度だけ取得する。load 内の setState は非同期取得の完了後なので同期的ではない。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, []);
 
