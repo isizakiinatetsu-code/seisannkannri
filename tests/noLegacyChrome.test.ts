@@ -1,0 +1,30 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// 刷新後に絵文字アイコンや旧アクセント黄色が画面へ再混入するのを防ぐガード。
+// 対象は「アイコンとして使っていた絵文字」と、廃止したアクセント黄 #f5c000。
+// × ‹ › ▲ ▼ は対象外（builder が任意で SVG 化してよい、ただの約物のため）。
+export const BANNED_GLYPHS: string[] = [
+  '📅', '🔍', '🧾', '📷', '⏰', '📆', '📞', '🔔', '🔁', '📥', '🔄', '⏳',
+  '🎉', '📦', '📋', '🕐', '📄', '📎', '🏭', '🏷', '🏢', '📍', '🧑‍💼', '🧑‍🔧',
+  '📭', '🎨', '✏️', '↩', '✓', '⚠️',
+];
+
+const BANNED_YELLOW = /#f5c000/i;
+
+// relPath（リポジトリルート相対）のソースに禁止グリフ・黄色が無いことを検証する。
+// 見つかったら、ファイル名と最初に見つかった文字を添えて失敗させる。
+export function assertNoLegacyChrome(relPath: string): void {
+  const src = readFileSync(join(process.cwd(), relPath), 'utf8');
+  const hit = BANNED_GLYPHS.find(g => src.includes(g));
+  if (hit) assert.fail(`${relPath}: 禁止グリフ「${hit}」が残っています（<Icon> に置き換えてください）`);
+  if (BANNED_YELLOW.test(src)) assert.fail(`${relPath}: 旧アクセント黄 #f5c000 が残っています（青へ）`);
+}
+
+// Task 1 の健全性チェック：ガードが現状の絵文字を実際に検出できること。
+// （Task 2 で app/page.tsx を刷新した後、この行は本番の緑テストに置き換える）
+test('guard sanity: detects legacy emoji in current app/page.tsx (replaced in Task 2)', () => {
+  assert.throws(() => assertNoLegacyChrome('app/page.tsx'));
+});
