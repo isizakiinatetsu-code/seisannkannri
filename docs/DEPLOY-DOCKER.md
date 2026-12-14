@@ -47,14 +47,34 @@
 
 ### 3. `.env` を用意する（常駐PC）
 `.env.example` を `.env` という名前でコピーし、次を入れる:
-- `EDIT_PASSWORD` / `VIEW_PASSWORD` / `SESSION_SECRET` … ログイン用（今の Vercel の値でよい）
-- `GOOGLE_*` … スプレッドシート/ドライブ連携（今の Vercel の値）
+- **`SESSION_SECRET`** … ログインCookie署名の秘密鍵（**必須**）。十分に長いランダム文字列。
+  PowerShell で生成する例:
+  ```powershell
+  [Convert]::ToBase64String((1..48 | % { Get-Random -Maximum 256 }))
+  ```
+  ※この値を後で変えると全員が再ログインになります。
+- **`ADMIN_INIT_ID` / `ADMIN_INIT_PASSWORD`** … 最初の管理者。初回起動時だけ使われ、
+  この1人が自動作成されます（既に管理者がいれば無視）。起動後にこのIDでログインし、
+  `ユーザー管理` から社員を招待します。
+- `GOOGLE_*` … スプレッドシート/ドライブ連携（今の Vercel の値）。
+  `GOOGLE_OAUTH_*` は**招待メールの自動送信**にも使われます（無くてもQR/リンクで招待可）。
 - **`COOKIE_SECURE=false`** … HTTP でログインするため（社内LAN版では必須）
 - `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` … **次の「5. データ移行」の時だけ**必要。移行後は空でよい
 - `POSTGRES_PASSWORD` … DBのパスワードを変えたいときだけ（既定のままでも可）
 
+> 旧方式の共通パスワード（`EDIT_PASSWORD` / `VIEW_PASSWORD`）は**廃止**しました。設定不要です。
 > `DATABASE_URL` と `IMAGE_DIR` は compose が自動で設定するので、`.env` には**書かない**。
 > ⚠ `.env` にはパスワードや鍵が入ります。他人に渡さない・Git に入れない（.gitignore 済み）。
+
+#### 初回の切り替え手順（共通パスワード → 各自アカウント）
+1. 上記の `.env` を用意（特に `SESSION_SECRET` と `ADMIN_INIT_*`）。
+2. `docker compose -f docker-compose.lan.yml up -d --build` で起動。
+3. 各端末のブラウザで `http://192.168.1.252` を開くとログイン画面。`ADMIN_INIT_ID` / `ADMIN_INIT_PASSWORD` でログイン。
+4. 右下（PCの左サイドバー）の `ユーザー管理` を開き、社員を1人ずつ招待:
+   - メールがある人 … メール自動送信（設定があれば）。届かない場合は表示される設定用リンク/QRを渡す。
+   - メールがない人（工場など） … 表示される**QRコード**を本人のスマホで読み取ってもらう。
+5. 各自が設定用リンクから自分のパスワードを作成すると、そのままログインされ、以後はそのIDで使えます。
+6. 全員の移行が済んだら、`ADMIN_INIT_PASSWORD` は（必要なら）本人のパスワード変更で変えておくと安全です。
 
 ### 4. 起動する（常駐PC）
 PowerShell でリポジトリのフォルダに移動して:
