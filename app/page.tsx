@@ -1004,7 +1004,7 @@ export default function HomePage() {
               className="flex-1 flex flex-col items-center py-2 gap-0.5 transition-colors"
               style={tab === t.id ? {color: '#0d2c66'} : {color: '#9ca3af'}}
             >
-              <span className="text-xl">{t.icon}</span>
+              <Icon name={t.icon} size={22} />
               <span className="text-xs font-medium">{t.label}</span>
               {tab === t.id && <div className="w-4 h-0.5 rounded-full" style={{background:'#0d2c66'}} />}
             </button>

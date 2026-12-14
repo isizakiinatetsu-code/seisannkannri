@@ -27,6 +27,17 @@ test('app/page.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('app/page.tsx');
 });
 
+// tabItems[].icon は IconName（'calendar' 等）なので、必ず <Icon name={t.icon}> で
+// 描画する。生の {t.icon} を JSX の子にすると画面に "calendar" 等の文字が出る
+// （スマホのボトムナビで実際に発生していた回帰）。全ナビ描画でこれを禁止する。
+test('app/page.tsx: tab icons are rendered via <Icon>, not as raw text', () => {
+  const src = readFileSync(join(process.cwd(), 'app/page.tsx'), 'utf8');
+  assert.ok(
+    !/>\s*\{t\.icon\}\s*</.test(src),
+    'app/page.tsx: {t.icon} を JSX の子として直接描画している箇所があります（<Icon name={t.icon} .../> を使ってください）',
+  );
+});
+
 test('components/CalendarView.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('components/CalendarView.tsx');
 });
