@@ -640,9 +640,8 @@ async function saveDayAsImage(
   // 収まる最小の列数を採用（＝カードが自然なサイズに最も近い）。6列でも溢れる場合は6列で縮小。
   const maxCols = 6;
   let layout = distribute(1);
-  let cols = 1;
   for (let c = 1; c <= maxCols; c++) {
-    layout = distribute(c); cols = c;
+    layout = distribute(c);
     if (layout.maxColH <= Hc) break;
   }
   // 縦方向の倍率：列を高さいっぱいまで引き伸ばす（溢れる場合は1未満に縮小）。

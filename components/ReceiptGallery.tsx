@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { normalizeName } from '@/lib/textNormalize';
-import { UNLOAD_LOCATIONS } from '@/lib/constants';
+import { UNLOAD_LOCATIONS, ITEM_CATEGORIES, getCategoryColor } from '@/lib/constants';
 import Icon from '@/components/Icon';
 
 // 荷下ろし確認写真ギャラリー。/api/slips?kind=receipt から「荷下ろし写真だけ」を取得し、
@@ -48,6 +48,28 @@ function formatMonthLabel(ym: string): string {
 const LOCATION_ORDER = new Map<string, number>(UNLOAD_LOCATIONS.map((l, i) => [l, i]));
 function locationRank(loc: string): number {
   return LOCATION_ORDER.has(loc) ? (LOCATION_ORDER.get(loc) as number) : 1000;
+}
+
+// 種別（品目）の並び順。カテゴリ定義の順に合わせ、無いものは後ろ・名前順。
+const CATEGORY_ORDER = new Map<string, number>(ITEM_CATEGORIES.map((c, i) => [c, i]));
+function categoryRank(item: string): number {
+  if (CATEGORY_ORDER.has(item)) return CATEGORY_ORDER.get(item) as number;
+  // 部分一致（長いキー優先）でカテゴリ色と並びをそろえる
+  let best = 1000;
+  for (const [k, r] of CATEGORY_ORDER) if (item.includes(k) && r < best) best = r;
+  return best === 1000 ? 1000 : best;
+}
+
+// その工場（降し場所）に「何が入るか」を種別ごとに集計する。色は本体の種別色と同じ。
+function summarizeCategories(list: { item: string }[]): { item: string; count: number }[] {
+  const map = new Map<string, number>();
+  for (const s of list) {
+    const key = (s.item && s.item.trim()) || 'その他';
+    map.set(key, (map.get(key) ?? 0) + 1);
+  }
+  return Array.from(map.entries())
+    .map(([item, count]) => ({ item, count }))
+    .sort((a, b) => categoryRank(a.item) - categoryRank(b.item) || a.item.localeCompare(b.item, 'ja'));
 }
 
 const norm = (v: string | null | undefined) => normalizeName(v).toLowerCase();
@@ -283,20 +305,36 @@ export default function ReceiptGallery({
           <div className="px-3 md:px-5 py-3">
             {groups.map(([location, list]) => (
               <section key={location} className="mb-5">
-                {/* 降し場所（工場）の見出し */}
-                <div className="sticky top-0 z-10 -mx-3 md:-mx-5 px-3 md:px-5 py-1.5 bg-gray-100/95 backdrop-blur border-b border-gray-200 flex items-center gap-2">
+                {/* 降し場所（工場）の見出し＋「何が入るか」（種別ごと・システムと同じ色） */}
+                <div className="sticky top-0 z-10 -mx-3 md:-mx-5 px-3 md:px-5 py-1.5 bg-gray-100/95 backdrop-blur border-b border-gray-200 flex items-center gap-x-2 gap-y-1 flex-wrap">
                   <Icon name="factory" size={16} className="text-gray-500" />
                   <span className="text-sm font-bold text-gray-800">{location}</span>
                   <span className="text-xs text-gray-400">{list.length}枚</span>
+                  <span className="flex items-center gap-1 flex-wrap ml-1">
+                    {summarizeCategories(list).map((c) => (
+                      <span
+                        key={c.item}
+                        className="text-[11px] font-bold text-white px-1.5 py-0.5 rounded"
+                        style={{ background: getCategoryColor(c.item) }}
+                      >
+                        {c.item} {c.count}
+                      </span>
+                    ))}
+                  </span>
                 </div>
 
                 {/* サムネイル */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 mt-2">
-                  {list.map((s) => (
+                  {list.map((s) => {
+                    const catColor = getCategoryColor(s.item);
+                    return (
                     <div
                       key={s.id}
-                      className="border border-gray-200 rounded-xl overflow-hidden bg-white flex flex-col"
+                      className="border border-gray-200 rounded-xl overflow-hidden bg-white flex"
                     >
+                      {/* 左の色帯＝種別色（システム表示と同じ） */}
+                      <div className="w-1.5 flex-shrink-0" style={{ background: catColor }} />
+                      <div className="flex-1 min-w-0 flex flex-col">
                       <a
                         href={s.slip_image_path}
                         target="_blank"
@@ -327,9 +365,19 @@ export default function ReceiptGallery({
                         <div className="text-xs font-bold text-gray-800 truncate mt-0.5" title={s.project_name}>
                           {s.project_name}
                         </div>
-                        <div className="text-[11px] text-gray-500 truncate" title={s.item}>
-                          {s.item}
-                          {s.specification ? `・${s.specification}` : ''}
+                        {/* 種別バッジ＝種別色（システム表示と同じ） */}
+                        <div className="flex items-center gap-1 mt-0.5 min-w-0">
+                          <span
+                            className="text-[11px] font-bold text-white px-1.5 py-0.5 rounded flex-shrink-0"
+                            style={{ background: catColor }}
+                          >
+                            {s.item || 'その他'}
+                          </span>
+                          {s.specification && (
+                            <span className="text-[11px] text-gray-500 truncate" title={s.specification}>
+                              {s.specification}
+                            </span>
+                          )}
                         </div>
                         <button
                           onClick={() => onOpenDelivery(s.delivery_id)}
@@ -338,8 +386,10 @@ export default function ReceiptGallery({
                           詳細を開く →
                         </button>
                       </div>
+                      </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             ))}
