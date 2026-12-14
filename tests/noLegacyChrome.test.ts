@@ -54,3 +54,15 @@ test('components/DeliveryModal.tsx: no legacy chrome', () => {
 test('components/DeliveryForm.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('components/DeliveryForm.tsx');
 });
+
+test('components/ContactPanel.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/ContactPanel.tsx');
+});
+
+test('components/NotificationPanel.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/NotificationPanel.tsx');
+});
+
+test('components/DuplicateCheck.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/DuplicateCheck.tsx');
+});
