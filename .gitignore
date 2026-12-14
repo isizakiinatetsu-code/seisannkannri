@@ -49,3 +49,6 @@ next-env.d.ts
 
 # superpowers 実行の作業記録（ledger など。スクラッチ扱い）
 .superpowers/
+
+# Claude Code local tooling config
+.claude/
