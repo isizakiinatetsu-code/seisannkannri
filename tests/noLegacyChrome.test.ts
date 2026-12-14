@@ -26,3 +26,7 @@ export function assertNoLegacyChrome(relPath: string): void {
 test('app/page.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('app/page.tsx');
 });
+
+test('components/CalendarView.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/CalendarView.tsx');
+});
