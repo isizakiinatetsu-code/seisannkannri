@@ -1,18 +1,46 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifySession, type Role } from './session';
+import { verifyToken } from './session';
+import { getSessionUser } from './users';
+import { ensureAuthSchema } from './authSchema';
+import { canEdit, canManageUsers } from './authz';
+import type { AppRole, AppUser } from './authTypes';
 
-export const AUTH_COOKIE = 'inatetsu_role';
-export type { Role };
+export { AUTH_COOKIE } from './authCookie';
+export type Role = AppRole;
+export type { AppUser };
 
-// 署名付きCookieを検証してロールを返す（改ざん・期限切れは null）。
-export async function getRoleFromRequest(req: NextRequest): Promise<Role | null> {
-  return verifySession(req.cookies.get(AUTH_COOKIE)?.value);
+// Cookie の署名付きセッションIDを検証し、DBから現在のユーザーを返す。
+// セッションが消えている/ユーザーが無効化・削除されていれば null（＝即ログアウト）。
+export async function getCurrentUser(req: NextRequest): Promise<AppUser | null> {
+  await ensureAuthSchema();
+  const sid = await verifyToken(req.cookies.get('inatetsu_session')?.value);
+  if (!sid) return null;
+  return getSessionUser(sid);
 }
 
+export async function getRoleFromRequest(req: NextRequest): Promise<Role | null> {
+  const u = await getCurrentUser(req);
+  return u ? u.role : null;
+}
+
+function unauthorized(): NextResponse {
+  return NextResponse.json({ error: 'ログインが必要です' }, { status: 401 });
+}
+function forbidden(message: string): NextResponse {
+  return NextResponse.json({ error: message }, { status: 403 });
+}
+
+// 互換API: 既存の書き込みルートは `const denied = await requireEditRole(req); if (denied) return denied;`
 export async function requireEditRole(req: NextRequest): Promise<NextResponse | null> {
-  const role = await getRoleFromRequest(req);
-  if (role !== 'edit') {
-    return NextResponse.json({ error: '編集権限がありません（購買課・総務のみ操作できます）' }, { status: 403 });
-  }
+  const u = await getCurrentUser(req);
+  if (!u) return unauthorized();
+  if (!canEdit(u.role)) return forbidden('編集権限がありません（購買課・総務のみ操作できます）');
+  return null;
+}
+
+export async function requireAdmin(req: NextRequest): Promise<NextResponse | null> {
+  const u = await getCurrentUser(req);
+  if (!u) return unauthorized();
+  if (!canManageUsers(u.role)) return forbidden('管理者権限がありません');
   return null;
 }

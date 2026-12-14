@@ -13,6 +13,16 @@ export function roleRank(role: AppRole): number {
   return RANK[role];
 }
 
+// 編集できるか（edit 以上）。
+export function canEdit(role: AppRole): boolean {
+  return roleRank(role) >= roleRank('edit');
+}
+
+// ユーザー管理ができるか（admin のみ）。
+export function canManageUsers(role: AppRole): boolean {
+  return role === 'admin';
+}
+
 export interface ModifyChange {
   /** true=無効化 / false=再有効化 */
   disable?: boolean;
