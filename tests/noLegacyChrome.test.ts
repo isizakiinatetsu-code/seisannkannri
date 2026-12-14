@@ -46,3 +46,7 @@ test('components/SlipGallery.tsx: no legacy chrome', () => {
 test('components/ReceiptGallery.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('components/ReceiptGallery.tsx');
 });
+
+test('components/DeliveryModal.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/DeliveryModal.tsx');
+});
