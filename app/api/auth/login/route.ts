@@ -1,35 +1,43 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { AUTH_COOKIE } from '@/lib/auth';
-import { signSession, timingSafeEqual } from '@/lib/session';
-
-const MAX_AGE = 60 * 60 * 24 * 30; // 30日
+import { AUTH_COOKIE } from '@/lib/authCookie';
+import { getUserByLoginId, createSession, touchLastLogin } from '@/lib/users';
+import { verifyPassword } from '@/lib/password';
+import { signToken } from '@/lib/session';
+import { ensureAuthSchema } from '@/lib/authSchema';
+import { SESSION_MAX_AGE_SEC } from '@/lib/authConfig';
 
 export async function POST(req: NextRequest) {
-  const { password } = await req.json().catch(() => ({ password: undefined }));
+  await ensureAuthSchema();
+  const { loginId, password } = await req
+    .json()
+    .catch(() => ({ loginId: undefined, password: undefined }));
 
-  const editPassword = process.env.EDIT_PASSWORD;
-  const viewPassword = process.env.VIEW_PASSWORD;
-
-  let role: 'edit' | 'view' | null = null;
-  if (typeof password === 'string') {
-    if (editPassword && timingSafeEqual(password, editPassword)) role = 'edit';
-    else if (viewPassword && timingSafeEqual(password, viewPassword)) role = 'view';
+  if (typeof loginId !== 'string' || typeof password !== 'string') {
+    return NextResponse.json({ error: 'ログインIDとパスワードを入力してください' }, { status: 400 });
   }
 
-  if (!role) {
-    return NextResponse.json({ error: 'パスワードが正しくありません' }, { status: 401 });
+  const user = await getUserByLoginId(loginId.trim());
+  // 存在しない・無効化済み・招待中(パスワード未設定) はまとめて同じ失敗応答にする。
+  if (!user || user.disabled || !user.passwordHash) {
+    return NextResponse.json({ error: 'ログインIDまたはパスワードが正しくありません' }, { status: 401 });
+  }
+  const ok = await verifyPassword(password, user.passwordHash);
+  if (!ok) {
+    return NextResponse.json({ error: 'ログインIDまたはパスワードが正しくありません' }, { status: 401 });
   }
 
-  const token = await signSession(role, MAX_AGE);
-  const res = NextResponse.json({ role });
+  const { id: sid } = await createSession(user.id, SESSION_MAX_AGE_SEC);
+  await touchLastLogin(user.id);
+  const token = await signToken(sid, SESSION_MAX_AGE_SEC);
+
+  const res = NextResponse.json({ role: user.role, displayName: user.displayName });
   res.cookies.set(AUTH_COOKIE, token, {
     httpOnly: true,
-    // 既定は true（HTTPS必須）。社内LANなどHTTPで運用する場合のみ
-    // .env に COOKIE_SECURE=false を設定するとHTTPでもログインできる。
+    // 既定は true（HTTPS必須）。社内LANなどHTTPで運用する場合のみ .env で COOKIE_SECURE=false。
     secure: process.env.COOKIE_SECURE !== 'false',
     sameSite: 'lax',
     path: '/',
-    maxAge: MAX_AGE,
+    maxAge: SESSION_MAX_AGE_SEC,
   });
   return res;
 }
