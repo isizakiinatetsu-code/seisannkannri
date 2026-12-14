@@ -50,6 +50,27 @@ export async function signSession(role: Role, maxAgeSec: number): Promise<string
   return `${payload}.${sig}`;
 }
 
+// 汎用の署名付きトークン。payload は任意文字列（セッションID・招待トークン等。ドットを含めない）。
+// 形式: "payload.exp.signature"。改ざん・期限切れは null。
+export async function signToken(payload: string, maxAgeSec: number): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + maxAgeSec;
+  const body = `${payload}.${exp}`;
+  const sig = await hmac(body);
+  return `${body}.${sig}`;
+}
+
+export async function verifyToken(token: string | undefined | null): Promise<string | null> {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [payload, expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp * 1000 < Date.now()) return null;
+  const expected = await hmac(`${payload}.${expStr}`);
+  if (!timingSafeEqual(sig, expected)) return null;
+  return payload;
+}
+
 // トークンを検証し、正当ならロールを返す。改ざん・期限切れは null。
 export async function verifySession(token: string | undefined | null): Promise<Role | null> {
   if (!token) return null;
