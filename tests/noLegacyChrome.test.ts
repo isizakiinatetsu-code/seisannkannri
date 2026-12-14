@@ -30,3 +30,11 @@ test('app/page.tsx: no legacy chrome', () => {
 test('components/CalendarView.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('components/CalendarView.tsx');
 });
+
+test('components/ListView.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/ListView.tsx');
+});
+
+test('components/SearchPanel.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/SearchPanel.tsx');
+});
