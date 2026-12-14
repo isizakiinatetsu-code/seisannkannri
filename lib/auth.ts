@@ -38,6 +38,15 @@ export async function requireEditRole(req: NextRequest): Promise<NextResponse | 
   return null;
 }
 
+// 参照系ルート用: ログイン中（＝有効なセッションが DB にある）ことだけを要求する。
+// proxy は Cookie 署名しか見ないため、削除/無効化されたユーザーの残存Cookieを
+// ここ（Node 側の DB 参照）で弾く。これが無いと GET は最大90日間読めてしまう。
+export async function requireUser(req: NextRequest): Promise<NextResponse | null> {
+  const u = await getCurrentUser(req);
+  if (!u) return unauthorized();
+  return null;
+}
+
 export async function requireAdmin(req: NextRequest): Promise<NextResponse | null> {
   const u = await getCurrentUser(req);
   if (!u) return unauthorized();

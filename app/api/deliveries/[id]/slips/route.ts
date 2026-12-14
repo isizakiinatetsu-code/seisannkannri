@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { one, query } from '@/lib/db';
 import { saveFile, publicPath, deleteFile } from '@/lib/storage';
-import { requireEditRole } from '@/lib/auth';
+import { requireEditRole, requireUser } from '@/lib/auth';
 import { uploadToDrive } from '@/lib/googleDrive';
 
 const MAX_SIZE = 15 * 1024 * 1024; // 15MB
@@ -10,7 +10,9 @@ const CONTENT_TYPE: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf',
 };
 
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await requireUser(req);
+  if (denied) return denied;
   const { id } = await params;
   try {
     const data = await query(

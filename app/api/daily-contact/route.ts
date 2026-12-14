@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { one, run } from '@/lib/db';
-import { requireEditRole } from '@/lib/auth';
+import { requireEditRole, requireUser } from '@/lib/auth';
 
 // その日の荷下ろし連絡先を取得
 export async function GET(req: NextRequest) {
   try {
+    const denied = await requireUser(req);
+    if (denied) return denied;
     const date = new URL(req.url).searchParams.get('date');
     if (!date) return NextResponse.json({ date: null, contact: null });
     const row = await one('select contact from daily_contacts where contact_date = $1', [date]);

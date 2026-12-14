@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { DeliveryInput } from '@/lib/types';
 import { query, one } from '@/lib/db';
 import { buildDeliveriesQuery, buildDuplicateQuery } from '@/lib/deliveriesQuery';
-import { requireEditRole } from '@/lib/auth';
+import { requireEditRole, requireUser } from '@/lib/auth';
 import { appendDeliveryToSheet } from '@/lib/gsheetsWrite';
 import { IMPL_START_DATE } from '@/lib/constants';
 import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
 
 export async function GET(req: NextRequest) {
   try {
+    const denied = await requireUser(req);
+    if (denied) return denied;
     const { searchParams } = new URL(req.url);
     // フィルタ条件を1本のSQLへ。raw pg は1000行上限が無いので全件返る。
     const { sql, values } = buildDeliveriesQuery({

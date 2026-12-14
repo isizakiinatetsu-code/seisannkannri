@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { requireUser } from '@/lib/auth';
 
 // 納入伝票ギャラリー用の一覧API。
 // delivery_slips（予定ごとの添付）を deliveries と結合して、
@@ -33,6 +34,8 @@ interface SlipJoinRow {
 
 export async function GET(req: NextRequest) {
   try {
+    const denied = await requireUser(req);
+    if (denied) return denied;
     // kind=receipt のときは「荷下ろし確認写真(recv_)」だけを返す。
     // 指定なし（従来）は発注書・荷下ろし写真を除いた「納入伝票」だけを返す。
     const kind = new URL(req.url).searchParams.get('kind');
