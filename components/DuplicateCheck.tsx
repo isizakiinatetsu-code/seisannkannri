@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { Delivery } from '@/lib/supabase';
+import { Delivery } from '@/lib/types';
+import Icon from '@/components/Icon';
 
 interface DupGroup {
   date: string;
@@ -35,7 +36,7 @@ export default function DuplicateCheck({ onClose, onSelectDelivery }: Props) {
       <div className="relative bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-lg max-h-[90vh] overflow-y-auto md:shadow-2xl">
         <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl">
           <div className="flex items-center gap-2">
-            <span className="text-lg">🔁</span>
+            <Icon name="repeat" size={18} className="text-gray-600" />
             <h2 className="font-bold text-gray-800">重複チェック</h2>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl font-bold w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100">×</button>
@@ -51,7 +52,7 @@ export default function DuplicateCheck({ onClose, onSelectDelivery }: Props) {
             <div className="text-center py-10 text-gray-400 text-sm">読み込み中...</div>
           ) : groups.length === 0 ? (
             <div className="text-center py-10 text-gray-500">
-              <div className="text-4xl mb-2">✅</div>
+              <div className="mb-2 flex justify-center" style={{ color: 'var(--success)' }}><Icon name="check" size={36} /></div>
               <div className="font-medium">重複はありません</div>
             </div>
           ) : (
@@ -75,8 +76,8 @@ export default function DuplicateCheck({ onClose, onSelectDelivery }: Props) {
                           <span className="text-gray-400">降し場所：</span>{it.unload_location}
                         </div>
                         <span
-                          className="text-xs px-2 py-0.5 rounded-full text-white font-medium flex-shrink-0"
-                          style={{ background: it.status === '納入済み' ? '#16a34a' : '#d97706' }}
+                          className="text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0"
+                          style={it.status === '納入済み' ? { background: 'var(--ok-bg)', color: 'var(--ok-tx)' } : { background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
                         >
                           {it.status}
                         </span>

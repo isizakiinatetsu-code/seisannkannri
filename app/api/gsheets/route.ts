@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { selectAll } from '@/lib/selectAll';
+import { query, run } from '@/lib/db';
 import { google } from 'googleapis';
-import { getSupabase } from '@/lib/supabase';
 import { requireEditRole } from '@/lib/auth';
-import { isMissingColumnError, missingColumnName, OPTIONAL_COLUMNS } from '@/lib/dbErrors';
 import { prepareAndCollectSheet, SheetCandidate, colorTabsData, markSheetRowDeletedByNo } from '@/lib/gsheetsWrite';
 import { IMPL_START_DATE } from '@/lib/constants';
 
@@ -30,8 +28,6 @@ export async function POST(req: NextRequest) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   try {
-    const supabase = getSupabase();
-
     // 運用開始日(2026-07-01)以降のみインポート（それより前の過去データは取り込まない）
     const minDate = IMPL_START_DATE;
 
@@ -56,30 +52,21 @@ export async function POST(req: NextRequest) {
 
     const toInsert: Record<string, unknown>[] = [];
     let updated = 0;
-    let withNo = candidates.filter(c => c.no);
-    let withoutNo = candidates.filter(c => !c.no);
+    const withNo = candidates.filter(c => c.no);
+    const withoutNo = candidates.filter(c => !c.no);
     const toUpdate: { id: number; fields: Record<string, unknown> }[] = [];
 
     // 既存行を1回だけ取得（No照合・採用・件数の全てに使う）。
     type ExRow = { id: number; sheet_no?: string | null; deleted?: boolean | null; status?: string;
       delivery_date: string; delivery_time: string | null; project_name: string; item: string;
       specification: string | null; vendor: string; unload_location: string; notes: string | null; };
-    const fullSel = 'id, sheet_no, deleted, status, delivery_date, delivery_time, project_name, item, specification, vendor, unload_location, notes';
-    const minSel = 'id, delivery_date, delivery_time, project_name, item, specification, vendor, unload_location, notes';
-    type SelResult = { data: unknown; error: { code?: string; message?: string } | null };
-    let existing: ExRow[] = [];
-    {
-      // 1000行で打ち切られると、既存の予定を「新規」と誤認して二重登録してしまうため全件取得する
-      const all = (sel: string) => selectAll((f, t) =>
-        supabase.from('deliveries').select(sel).gte('delivery_date', minDate).order('id', { ascending: true }).range(f, t)) as Promise<SelResult>;
-      let r = await all(fullSel);
-      if (r.error && isMissingColumnError(r.error)) {
-        withoutNo = candidates; withNo = [];
-        r = await all(minSel);
-      }
-      if (r.error) throw r.error;
-      existing = (r.data ?? []) as ExRow[];
-    }
+    // 既存の予定を全件取得（raw pg は1000行上限が無い）。
+    const existing = (await query(
+      `select id, sheet_no, deleted, status, delivery_date, delivery_time, project_name,
+              item, specification, vendor, unload_location, notes
+       from deliveries where delivery_date >= $1 order by id asc`,
+      [minDate],
+    )) as unknown as ExRow[];
 
     const bySheetNo = new Map<string, ExRow>();
     const byContentFree = new Map<string, ExRow[]>();
@@ -147,27 +134,41 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 4) 更新を適用（編集の反映）
+    // 4) 更新を適用（編集の反映）。fields のキーはコード側で決まる既知列のみ。
     for (const u of toUpdate) {
-      const { error: upErr } = await supabase.from('deliveries').update(u.fields).eq('id', u.id);
-      if (upErr) throw upErr;
+      const vals: unknown[] = [];
+      const sets = Object.keys(u.fields).map((c) => {
+        vals.push(u.fields[c]);
+        return `${c} = $${vals.length}`;
+      });
+      vals.push(u.id);
+      await run(
+        `update deliveries set ${sets.join(', ')}, updated_at = now() where id = $${vals.length}`,
+        vals,
+      );
       updated++;
     }
 
-    // 5) 追加を適用（sheet_no 列が無ければ外して再挿入）
-    if (toInsert.length > 0) {
-      // 任意列（sheet_no / original_delivery_date など）がまだ無いDBでも取り込めるよう、
-      // 列欠落エラーのときは“実際に無い列だけ”を外して再試行する。
-      let rows: Record<string, unknown>[] = toInsert;
-      let { error: insertError } = await supabase.from('deliveries').insert(rows);
-      let guard = 0;
-      while (insertError && isMissingColumnError(insertError) && guard++ < OPTIONAL_COLUMNS.length + 1) {
-        const col = missingColumnName(insertError);
-        if (!col) break;
-        rows = rows.map(r => { const c = { ...r }; delete c[col]; return c; });
-        ({ error: insertError } = await supabase.from('deliveries').insert(rows));
-      }
-      if (insertError) throw insertError;
+    // 5) 追加を適用。行ごとに列が違う（sheet_noの有無）ので固定列へ正規化し、
+    //    パラメータ上限を避けるため500行ずつに分けて一括INSERTする。
+    const INSERT_COLS = [
+      'delivery_date', 'delivery_time', 'project_name', 'item', 'specification',
+      'vendor', 'unload_location', 'notes', 'status', 'sheet_no', 'original_delivery_date',
+    ];
+    for (let i = 0; i < toInsert.length; i += 500) {
+      const chunk = toInsert.slice(i, i + 500);
+      const vals: unknown[] = [];
+      const rowsSql = chunk.map((r) => {
+        const ph = INSERT_COLS.map((c) => {
+          vals.push(r[c] ?? null);
+          return `$${vals.length}`;
+        });
+        return `(${ph.join(', ')})`;
+      });
+      await run(
+        `insert into deliveries (${INSERT_COLS.join(', ')}) values ${rowsSql.join(', ')}`,
+        vals,
+      );
     }
     const imported = toInsert.length;
     const skipped = candidates.length - imported - updated;

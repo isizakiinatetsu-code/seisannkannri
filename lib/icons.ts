@@ -1,0 +1,72 @@
+// 刷新デザインの共通アイコン。絵文字を廃し、全画面でこの線画SVGに統一する。
+// 値は <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"> の「内側」マークアップ。
+// 表示は components/Icon.tsx が行う（この辞書は純データなのでテストから import できる）。
+
+export type IconName =
+  | 'calendar'
+  | 'search'
+  | 'receipt'
+  | 'camera'
+  | 'clock'
+  | 'calendar-repeat'
+  | 'phone'
+  | 'bell'
+  | 'repeat'
+  | 'download'
+  | 'refresh'
+  | 'spinner'
+  | 'plus'
+  | 'check'
+  | 'warning'
+  | 'edit'
+  | 'undo'
+  | 'document'
+  | 'paperclip'
+  | 'factory'
+  | 'tag'
+  | 'building'
+  | 'pin'
+  | 'user'
+  | 'worker'
+  | 'inbox'
+  | 'palette'
+  | 'close'
+  | 'chevron-left'
+  | 'chevron-right';
+
+export const ICON_PATHS: Record<IconName, string> = {
+  calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+  receipt: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
+  camera: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7l2-3h4l2 3"/><circle cx="12" cy="13" r="3.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  'calendar-repeat':
+    '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M8.5 16h5M8.5 16l1.5-1.5M8.5 16l1.5 1.5M15.5 13h-5M15.5 13l-1.5-1.5M15.5 13l-1.5 1.5"/>',
+  phone: '<path d="M6 3h3l2 5-2 1a9 9 0 0 0 4 4l1-2 5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z"/>',
+  bell: '<path d="M6 9a6 6 0 0 1 12 0c0 5 2 7 2 7H4s2-2 2-7z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  spinner: '<path d="M12 3a9 9 0 1 0 9 9"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  check: '<path d="M5 12l4.5 4.5L19 7"/>',
+  warning: '<path d="M12 3l9.5 17H2.5z"/><path d="M12 9v5M12 17.3v.2"/>',
+  edit: '<path d="M4 20h4L20 8l-4-4L4 16z"/><path d="M14 6l4 4"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a6 6 0 0 1 0 12H9"/>',
+  document: '<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4"/><path d="M9 13h6M9 17h6"/>',
+  paperclip: '<path d="M21 11l-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/>',
+  factory: '<path d="M3 21V10l6 4V10l6 4V7l6 4v10z"/><path d="M3 21h18"/>',
+  tag: '<path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  building: '<rect x="5" y="3" width="14" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M10 21v-3h4v3"/>',
+  pin: '<path d="M12 22s7-7.5 7-13a7 7 0 1 0-14 0c0 5.5 7 13 7 13z"/><circle cx="12" cy="9" r="2.5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  worker: '<circle cx="12" cy="10" r="3.5"/><path d="M5 21a7 7 0 0 1 14 0"/><path d="M7 7a5 5 0 0 1 10 0z"/>',
+  inbox: '<path d="M3 13l3-9h12l3 9v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/>',
+  palette:
+    '<path d="M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2s-1-2-1-3 1-2 2-2h2a4 4 0 0 0 4-4c0-3.8-4-5-9-5z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16.5" cy="10.5" r="1"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  'chevron-left': '<path d="M15 6l-6 6 6 6"/>',
+  'chevron-right': '<path d="M9 6l6 6-6 6"/>',
+};
+
+export const ICON_NAMES = Object.keys(ICON_PATHS) as IconName[];

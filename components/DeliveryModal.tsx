@@ -1,9 +1,10 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { Delivery, DeliverySlip } from '@/lib/supabase';
+import { Delivery, DeliverySlip } from '@/lib/types';
 import { getCategoryColor } from '@/lib/constants';
 import { processToScanStyle, compressImage } from '@/lib/scanImage';
 import { formatDateTimeJst } from '@/lib/format';
+import Icon from '@/components/Icon';
 
 interface Props {
   delivery: Delivery;
@@ -15,6 +16,14 @@ interface Props {
   onSlipUploaded: (id: number, path: string) => void;
   canEdit: boolean;
 }
+
+// 左の伝票ビューアのタブ。発注書／納入伝票／荷下ろし写真を切り替える。
+type ViewerTab = 'order' | 'receipt' | 'photo';
+const VIEWER_TABS: { key: ViewerTab; label: string }[] = [
+  { key: 'order', label: '発注書' },
+  { key: 'receipt', label: '納入伝票' },
+  { key: 'photo', label: '荷下ろし写真' },
+];
 
 export default function DeliveryModal({
   delivery,
@@ -37,11 +46,13 @@ export default function DeliveryModal({
   const [slipDragOver, setSlipDragOver] = useState(false);
   const [photoDragOver, setPhotoDragOver] = useState(false);
   const [previewId, setPreviewId] = useState<number | null>(null);
+  const [viewerTab, setViewerTab] = useState<ViewerTab>('receipt');
   const color = getCategoryColor(delivery.item);
   // 発注書(PDF)・荷下ろし確認写真・納入伝票は同じ表に入っており、ファイル名の頭で区別する。
   const orders = slips.filter(isOrderFile);
   const photos = slips.filter(isReceiptPhoto);
   const receipts = slips.filter(sl => !isOrderFile(sl) && !isReceiptPhoto(sl));
+  const tabCount = (k: ViewerTab) => (k === 'order' ? orders.length : k === 'receipt' ? receipts.length : photos.length);
 
   useEffect(() => {
     fetch(`/api/deliveries/${delivery.id}/slips`, { cache: 'no-store' })
@@ -218,298 +229,298 @@ export default function DeliveryModal({
     }
   }
 
+  // 左ビューア：発注書アップロード欄
+  const orderDropzone = (
+    <label
+      onDragOver={e => { e.preventDefault(); setOrderDragOver(true); }}
+      onDragLeave={() => setOrderDragOver(false)}
+      onDrop={handleOrderDrop}
+      className={`border-2 border-dashed rounded-lg p-4 flex flex-col items-center justify-center gap-1 cursor-pointer bg-white transition-colors ${orderDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-400'}`}
+    >
+      <Icon name={uploadingOrder ? 'spinner' : orderDragOver ? 'download' : 'paperclip'} size={22} className={uploadingOrder ? 'animate-spin text-gray-400' : 'text-gray-400'} />
+      <span className="text-sm text-gray-600">
+        {uploadingOrder ? 'アップロード中...' : orderDragOver ? 'ここにドロップ' : orders.length > 0 ? '発注書を追加 (PDF)' : '発注書を添付 (PDF)'}
+      </span>
+      <span className="text-xs text-gray-400">タップで選択、またはPDFをここにドラッグ＆ドロップ</span>
+      <input type="file" accept=".pdf,application/pdf" multiple className="hidden" onChange={handleOrderUpload} disabled={uploadingOrder} />
+    </label>
+  );
+
+  // 左ビューア：納入伝票アップロード欄
+  const slipDropzone = (
+    <label
+      onDragOver={e => { e.preventDefault(); setSlipDragOver(true); }}
+      onDragLeave={() => setSlipDragOver(false)}
+      onDrop={handleSlipDrop}
+      className={`border-2 border-dashed rounded-lg p-4 flex flex-col items-center gap-1 cursor-pointer bg-white transition-colors ${slipDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-400'}`}
+    >
+      <Icon name={uploading ? 'spinner' : slipDragOver ? 'download' : 'paperclip'} size={22} className={uploading ? 'animate-spin text-gray-400' : 'text-gray-400'} />
+      <span className="text-sm text-gray-600">
+        {scanning ? 'スキャン処理中...' : uploading ? 'アップロード中...' : slipDragOver ? 'ここにドロップ' : receipts.length > 0 ? '伝票を追加 (JPG/PNG/PDF)' : '伝票を添付 (JPG/PNG/PDF)'}
+      </span>
+      <span className="text-xs text-gray-400">タップで選択、または画像・PDFをここにドラッグ＆ドロップ</span>
+      <input type="file" accept=".jpg,.jpeg,.png,.pdf,.webp" multiple className="hidden" onChange={handleSlipUpload} disabled={uploading} />
+    </label>
+  );
+
+  // 左ビューア：荷下ろし写真アップロード欄
+  const photoDropzone = (
+    <label
+      onDragOver={e => { e.preventDefault(); setPhotoDragOver(true); }}
+      onDragLeave={() => setPhotoDragOver(false)}
+      onDrop={handlePhotoDrop}
+      className={`border-2 border-dashed rounded-lg p-4 flex flex-col items-center justify-center gap-1 cursor-pointer bg-white transition-colors ${photoDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-400'}`}
+    >
+      <Icon name={uploadingPhoto ? 'spinner' : photoDragOver ? 'download' : 'camera'} size={22} className={uploadingPhoto ? 'animate-spin text-gray-400' : 'text-gray-400'} />
+      <span className="text-sm text-gray-600">
+        {uploadingPhoto ? 'アップロード中...' : photoDragOver ? 'ここにドロップ' : photos.length > 0 ? '写真を追加（カメラで撮影）' : '写真を撮る（荷受けの証拠）'}
+      </span>
+      <span className="text-xs text-gray-400">タップでカメラが起動。写真を選ぶこともできます</span>
+      <input type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={handlePhotoUpload} disabled={uploadingPhoto} />
+    </label>
+  );
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-lg animate-slide-up max-h-[92vh] md:max-h-[85vh] overflow-y-auto md:shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl">
-          <div className="flex items-center gap-2">
-            <span className="text-lg">📋</span>
-            <h2 className="font-bold text-gray-800">納入予定詳細</h2>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl font-bold w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100">×</button>
-        </div>
-
-        {/* Content */}
-        <div className="p-4 space-y-3">
-          <Row label="物件名">
-            <span className="font-bold text-gray-900">{delivery.project_name}</span>
-          </Row>
-          <Row label="品目">
-            <span
-              className="px-2 py-0.5 rounded-full text-white text-sm font-medium"
-              style={{ background: color }}
-            >
-              {delivery.item}
-            </span>
-          </Row>
-          {delivery.specification && (
-            <Row label="内容・規格">
-              <span className="text-gray-700">{delivery.specification}</span>
-            </Row>
-          )}
-          <Row label="業者名">
-            <span className="text-gray-700">{delivery.vendor}</span>
-          </Row>
-          <Row label="降し場所">
-            <span className="text-gray-700">{delivery.unload_location}</span>
-          </Row>
-          {delivery.unloaded_by && (
-            <Row label="荷下ろし者">
-              <span className="text-gray-700">{delivery.unloaded_by}</span>
-            </Row>
-          )}
-          {delivery.storage_location && (
-            <Row label="保管場所">
-              <span className="text-gray-700">{delivery.storage_location}</span>
-            </Row>
-          )}
-          <Row label="日程">
-            <span className="flex items-center gap-1 text-gray-700">
-              <span>📅</span>
-              {delivery.delivery_date}
-            </span>
-          </Row>
-          <Row label="時間帯">
-            <span className="flex items-center gap-1 text-gray-700">
-              <span>🕐</span>
-              {delivery.delivery_time ?? '未定'}
-            </span>
-          </Row>
-          {delivery.quantity && (
-            <Row label="数量">
-              <span className="text-gray-700">{delivery.quantity} {delivery.unit ?? ''}</span>
-            </Row>
-          )}
-          {delivery.order_number && (
-            <Row label="発注番号">
-              <span className="text-gray-700 font-mono text-sm">{delivery.order_number}</span>
-            </Row>
-          )}
-          {delivery.notes && (
-            <Row label="備考">
-              <span className="text-gray-700">{delivery.notes}</span>
-            </Row>
-          )}
-          <Row label="ステータス">
-            <span className="flex items-center gap-2">
-              <StatusBadge status={delivery.status} />
-              {delivery.status !== '納入済み' && delivery.is_partial && (
-                <span className="text-xs px-2 py-0.5 rounded-full text-white font-bold" style={{ background: '#dc2626' }}>
-                  ⚠️ 一部納入（全納ではありません）
-                </span>
-              )}
-            </span>
-          </Row>
-          {delivery.status === '納入済み' && delivery.delivered_at && (
-            <Row label="納入確認時刻">
-              <span className="text-sm text-gray-600">{formatDateTimeJst(delivery.delivered_at)}</span>
-            </Row>
-          )}
-          <Row label="追加者">
-            {delivery.created_by
-              ? <span className="text-gray-700">🧑‍💼 {delivery.created_by}</span>
-              : <span className="text-gray-400">未登録（「編集する」から設定できます）</span>}
-          </Row>
-
-          {/* 発注書（PDF）：工場の人が納入内容を把握するためのもの */}
-          {(orders.length > 0 || canEdit) && !loadingSlips && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3">
-              <div className="text-xs font-bold text-blue-900 mb-2">
-                📄 発注書 {orders.length > 0 && `(${orders.length}件)`}
-                <span className="font-normal text-blue-900/60 ml-1">納入内容の確認用</span>
-              </div>
-              {orders.length > 0 && (
-                <div className="space-y-2 mb-2">
-                  {orders.map((o, i) => (
-                    <AttachmentCard
-                      key={o.id}
-                      slip={o}
-                      index={i}
-                      label="発注書"
-                      canEdit={canEdit}
-                      isOpen={previewId === o.id}
-                      onToggle={() => setPreviewId(previewId === o.id ? null : o.id)}
-                      onDelete={() => handleDeleteSlip(o.id, 'この発注書')}
-                    />
-                  ))}
-                </div>
-              )}
-              {canEdit && (
-                <label
-                  onDragOver={e => { e.preventDefault(); setOrderDragOver(true); }}
-                  onDragLeave={() => setOrderDragOver(false)}
-                  onDrop={handleOrderDrop}
-                  className={`border-2 border-dashed rounded-lg p-3 flex flex-col items-center justify-center gap-0.5 cursor-pointer bg-white transition-colors ${orderDragOver ? 'border-blue-500 bg-blue-50' : 'border-blue-300 hover:border-blue-500'}`}
-                >
-                  <span className="text-lg">{uploadingOrder ? '⏳' : orderDragOver ? '📥' : '📎'}</span>
-                  <span className="text-sm text-blue-900/80">
-                    {uploadingOrder ? 'アップロード中...' : orderDragOver ? 'ここにドロップ' : orders.length > 0 ? '発注書を追加 (PDF)' : '発注書を添付 (PDF)'}
-                  </span>
-                  <span className="text-xs text-blue-900/50">タップで選択、またはPDFをここにドラッグ＆ドロップ</span>
-                  <input type="file" accept=".pdf,application/pdf" multiple className="hidden" onChange={handleOrderUpload} disabled={uploadingOrder} />
-                </label>
-              )}
-            </div>
-          )}
-
-          {/* 荷下ろし確認写真（荷受けの証拠。グレード審査用）。カメラでその場撮影が基本。 */}
-          {(photos.length > 0 || canEdit) && !loadingSlips && (
-            <div className="rounded-xl border border-green-200 bg-green-50/40 p-3">
-              <div className="text-xs font-bold text-green-900 mb-2">
-                📷 荷下ろし確認写真 {photos.length > 0 && `(${photos.length}枚)`}
-                <span className="font-normal text-green-900/60 ml-1">荷受けの証拠（グレード審査用）</span>
-              </div>
-              {photos.length > 0 && (
-                <div className="space-y-2 mb-2">
-                  {photos.map((p, i) => (
-                    <AttachmentCard
-                      key={p.id}
-                      slip={p}
-                      index={i}
-                      label="写真"
-                      canEdit={canEdit}
-                      isOpen={previewId === p.id}
-                      onToggle={() => setPreviewId(previewId === p.id ? null : p.id)}
-                      onDelete={() => handleDeleteSlip(p.id, 'この写真')}
-                    />
-                  ))}
-                </div>
-              )}
-              {canEdit && (
-                <label
-                  onDragOver={e => { e.preventDefault(); setPhotoDragOver(true); }}
-                  onDragLeave={() => setPhotoDragOver(false)}
-                  onDrop={handlePhotoDrop}
-                  className={`border-2 border-dashed rounded-lg p-3 flex flex-col items-center justify-center gap-0.5 cursor-pointer bg-white transition-colors ${photoDragOver ? 'border-green-500 bg-green-50' : 'border-green-300 hover:border-green-500'}`}
-                >
-                  <span className="text-2xl">{uploadingPhoto ? '⏳' : photoDragOver ? '📥' : '📷'}</span>
-                  <span className="text-sm text-green-900/80">
-                    {uploadingPhoto ? 'アップロード中...' : photoDragOver ? 'ここにドロップ' : photos.length > 0 ? '写真を追加（カメラで撮影）' : '写真を撮る（荷受けの証拠）'}
-                  </span>
-                  <span className="text-xs text-green-900/50">タップでカメラが起動。写真を選ぶこともできます</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    multiple
-                    className="hidden"
-                    onChange={handlePhotoUpload}
-                    disabled={uploadingPhoto}
-                  />
-                </label>
-              )}
-            </div>
-          )}
-
-          {/* Slip images */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <div className="text-xs text-gray-500 font-medium">
-                納入伝票 {!loadingSlips && receipts.length > 0 && `(${receipts.length}枚)`}
-              </div>
-              {!loadingSlips && receipts.some(sl => !isPdfFile(sl)) && (
+    <div className="fixed inset-0 z-50 flex bg-black/50" onClick={onClose}>
+      <div
+        onClick={e => e.stopPropagation()}
+        className="relative m-auto bg-white w-full h-full md:h-[88vh] md:max-w-5xl md:rounded-xl overflow-hidden flex flex-col md:flex-row md:shadow-2xl"
+      >
+        {/* 左：伝票ビューア（発注書 / 納入伝票 / 荷下ろし写真） */}
+        <div className="flex flex-col min-h-0 h-[44vh] md:h-auto md:flex-[1.4] border-b md:border-b-0 md:border-r border-gray-200 bg-gray-50">
+          {/* タブ */}
+          <div className="flex-shrink-0 flex bg-white border-b border-gray-200">
+            {VIEWER_TABS.map(t => {
+              const active = viewerTab === t.key;
+              const n = tabCount(t.key);
+              return (
                 <button
-                  onClick={handleDownloadPdf}
-                  disabled={generatingPdf}
-                  className="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                  key={t.key}
+                  onClick={() => { setViewerTab(t.key); setPreviewId(null); }}
+                  className="relative flex-1 px-2 py-3 text-xs font-bold whitespace-nowrap"
+                  style={{ color: active ? 'var(--navy)' : 'var(--t3)' }}
                 >
-                  {generatingPdf ? '生成中...' : '📄 PDFで保存'}
+                  {t.label}{n > 0 && ` (${n})`}
+                  {active && <span className="absolute left-0 right-0 bottom-0 h-0.5" style={{ background: 'var(--accent-blue)' }} />}
                 </button>
-              )}
-            </div>
+              );
+            })}
+          </div>
 
+          {/* 本体 */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
             {loadingSlips ? (
-              <div className="text-sm text-gray-400 text-center py-2">読み込み中...</div>
+              <div className="text-sm text-gray-400 text-center py-8 flex flex-col items-center gap-2">
+                <Icon name="spinner" size={28} className="animate-spin text-gray-300" />
+                読み込み中...
+              </div>
+            ) : viewerTab === 'order' ? (
+              <>
+                <p className="text-xs text-gray-400">納入内容の確認用（PDF）</p>
+                {orders.length === 0 && !canEdit && <ViewerEmpty text="発注書はありません" />}
+                {orders.map((o, i) => (
+                  <AttachmentCard
+                    key={o.id}
+                    slip={o}
+                    index={i}
+                    label="発注書"
+                    canEdit={canEdit}
+                    isOpen={previewId === o.id}
+                    onToggle={() => setPreviewId(previewId === o.id ? null : o.id)}
+                    onDelete={() => handleDeleteSlip(o.id, 'この発注書')}
+                  />
+                ))}
+                {canEdit && orderDropzone}
+              </>
+            ) : viewerTab === 'receipt' ? (
+              <>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-gray-400">荷受けした伝票</p>
+                  {receipts.some(sl => !isPdfFile(sl)) && (
+                    <button
+                      onClick={handleDownloadPdf}
+                      disabled={generatingPdf}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                      <Icon name="document" size={13} /> {generatingPdf ? '生成中...' : 'PDFで保存'}
+                    </button>
+                  )}
+                </div>
+                {receipts.length === 0 && !canEdit && <ViewerEmpty text="納入伝票はありません" />}
+                {receipts.map((slip, i) => (
+                  <AttachmentCard
+                    key={slip.id}
+                    slip={slip}
+                    index={i}
+                    label="伝票"
+                    canEdit={canEdit}
+                    isOpen={previewId === slip.id}
+                    onToggle={() => setPreviewId(previewId === slip.id ? null : slip.id)}
+                    onDelete={() => handleDeleteSlip(slip.id)}
+                  />
+                ))}
+                {canEdit && slipDropzone}
+              </>
             ) : (
               <>
-                {receipts.length > 0 && (
-                  <div className="space-y-2 mb-2">
-                    {receipts.map((slip, i) => (
-                      <AttachmentCard
-                        key={slip.id}
-                        slip={slip}
-                        index={i}
-                        label="伝票"
-                        canEdit={canEdit}
-                        isOpen={previewId === slip.id}
-                        onToggle={() => setPreviewId(previewId === slip.id ? null : slip.id)}
-                        onDelete={() => handleDeleteSlip(slip.id)}
-                      />
-                    ))}
-                  </div>
-                )}
-
-                {canEdit && (
-                  <label
-                    onDragOver={e => { e.preventDefault(); setSlipDragOver(true); }}
-                    onDragLeave={() => setSlipDragOver(false)}
-                    onDrop={handleSlipDrop}
-                    className={`border-2 border-dashed rounded-lg p-3 flex flex-col items-center gap-0.5 cursor-pointer transition-colors ${slipDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-400'}`}
-                  >
-                    <span className="text-2xl">{uploading ? '⏳' : slipDragOver ? '📥' : '📎'}</span>
-                    <span className="text-sm text-gray-500">
-                      {scanning ? 'スキャン処理中...' : uploading ? 'アップロード中...' : slipDragOver ? 'ここにドロップ' : receipts.length > 0 ? '伝票を追加 (JPG/PNG/PDF)' : '伝票を添付 (JPG/PNG/PDF)'}
-                    </span>
-                    <span className="text-xs text-gray-400">タップで選択、または画像・PDFをここにドラッグ＆ドロップ</span>
-                    <input type="file" accept=".jpg,.jpeg,.png,.pdf,.webp" multiple className="hidden" onChange={handleSlipUpload} disabled={uploading} />
-                  </label>
-                )}
+                <p className="text-xs text-gray-400">荷受けの証拠（グレード審査用）</p>
+                {photos.length === 0 && !canEdit && <ViewerEmpty text="荷下ろし写真はありません" />}
+                {photos.map((p, i) => (
+                  <AttachmentCard
+                    key={p.id}
+                    slip={p}
+                    index={i}
+                    label="写真"
+                    canEdit={canEdit}
+                    isOpen={previewId === p.id}
+                    onToggle={() => setPreviewId(previewId === p.id ? null : p.id)}
+                    onDelete={() => handleDeleteSlip(p.id, 'この写真')}
+                  />
+                ))}
+                {canEdit && photoDropzone}
               </>
             )}
           </div>
         </div>
 
-        {/* Actions */}
-        <div className="p-4 space-y-2 border-t sticky bottom-0 bg-white">
-          {canEdit && (
-            delivery.status !== '納入済み' ? (
-              <>
-                <button
-                  onClick={() => { onMarkDelivered(delivery.id); onClose(); }}
-                  className="w-full py-3 rounded-xl text-white font-bold text-base flex items-center justify-center gap-2"
-                  style={{ background: '#16a34a' }}
-                >
-                  ✓ 納入済みにする（全納）
-                </button>
-                {onMarkPartial && !delivery.is_partial && (
-                  <button
-                    onClick={() => { onMarkPartial(delivery.id); onClose(); }}
-                    className="w-full py-3 rounded-xl text-white font-bold text-base flex items-center justify-center gap-2"
-                    style={{ background: '#dc2626' }}
-                  >
-                    ⚠️ 一部納入にする（まだ全部届いていない）
-                  </button>
-                )}
-                {onMarkPartial && delivery.is_partial && (
-                  <button
-                    onClick={() => { onRevertDelivered(delivery.id); onClose(); }}
-                    className="w-full py-3 rounded-xl font-bold text-base flex items-center justify-center gap-2 border-2"
-                    style={{ borderColor: '#d97706', color: '#d97706' }}
-                  >
-                    ↩ 「一部納入」を解除して通常の予定に戻す
-                  </button>
-                )}
-              </>
-            ) : (
-              <button
-                onClick={() => { if (confirm('納入済みを「予定」に戻しますか？')) { onRevertDelivered(delivery.id); onClose(); } }}
-                className="w-full py-3 rounded-xl text-white font-bold text-base flex items-center justify-center gap-2"
-                style={{ background: '#d97706' }}
-              >
-                ↩ 予定に戻す
-              </button>
-            )
-          )}
-          {canEdit && (
-            <button
-              onClick={() => { onEdit(delivery); onClose(); }}
-              className="w-full py-3 rounded-xl text-white font-bold text-base flex items-center justify-center gap-2"
-              style={{ background: '#2563eb' }}
-            >
-              ✏️ 編集する
+        {/* 右：詳細ドロワー */}
+        <div className="flex flex-col min-h-0 flex-1 md:w-[360px] md:flex-none bg-white">
+          {/* 紺ヘッダー */}
+          <div className="flex-shrink-0 flex items-center justify-between px-4 py-3 text-white" style={{ background: 'var(--navy)' }}>
+            <h2 className="font-bold text-sm">納入予定詳細</h2>
+            <button onClick={onClose} aria-label="閉じる" className="text-white/70 hover:text-white w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10">
+              <Icon name="close" size={20} />
             </button>
+          </div>
+
+          {/* 項目 */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <Row label="物件名">
+              <span className="font-bold text-gray-900">{delivery.project_name}</span>
+            </Row>
+            <Row label="品目">
+              <span className="px-2 py-0.5 rounded-full text-white text-sm font-medium" style={{ background: color }}>
+                {delivery.item}
+              </span>
+            </Row>
+            {delivery.specification && (
+              <Row label="内容・規格">
+                <span className="text-gray-700">{delivery.specification}</span>
+              </Row>
+            )}
+            <Row label="業者名">
+              <span className="text-gray-700">{delivery.vendor}</span>
+            </Row>
+            <Row label="降し場所">
+              <span className="text-gray-700">{delivery.unload_location}</span>
+            </Row>
+            {delivery.unloaded_by && (
+              <Row label="荷下ろし者">
+                <span className="text-gray-700">{delivery.unloaded_by}</span>
+              </Row>
+            )}
+            {delivery.storage_location && (
+              <Row label="保管場所">
+                <span className="text-gray-700">{delivery.storage_location}</span>
+              </Row>
+            )}
+            <Row label="日程">
+              <span className="flex items-center gap-1.5 text-gray-700">
+                <Icon name="calendar" size={14} className="text-gray-400" />
+                {delivery.delivery_date}
+              </span>
+            </Row>
+            <Row label="時間帯">
+              <span className="flex items-center gap-1.5 text-gray-700">
+                <Icon name="clock" size={14} className="text-gray-400" />
+                {delivery.delivery_time ?? '未定'}
+              </span>
+            </Row>
+            {delivery.quantity && (
+              <Row label="数量">
+                <span className="text-gray-700">{delivery.quantity} {delivery.unit ?? ''}</span>
+              </Row>
+            )}
+            {delivery.order_number && (
+              <Row label="発注番号">
+                <span className="text-gray-700 font-mono text-sm">{delivery.order_number}</span>
+              </Row>
+            )}
+            {delivery.notes && (
+              <Row label="備考">
+                <span className="text-gray-700">{delivery.notes}</span>
+              </Row>
+            )}
+            <Row label="ステータス">
+              <span className="flex items-center gap-2 flex-wrap">
+                <StatusBadge status={delivery.status} />
+                {delivery.status !== '納入済み' && delivery.is_partial && (
+                  <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-bold" style={{ background: 'var(--late-bg)', color: 'var(--late-tx)' }}>
+                    <Icon name="warning" size={11} /> 一部納入（全納ではありません）
+                  </span>
+                )}
+              </span>
+            </Row>
+            {delivery.status === '納入済み' && delivery.delivered_at && (
+              <Row label="納入確認時刻">
+                <span className="text-sm text-gray-600">{formatDateTimeJst(delivery.delivered_at)}</span>
+              </Row>
+            )}
+            <Row label="追加者">
+              {delivery.created_by
+                ? <span className="inline-flex items-center gap-1.5 text-gray-700"><Icon name="user" size={14} className="text-gray-400" /> {delivery.created_by}</span>
+                : <span className="text-gray-400">未登録（「編集する」から設定できます）</span>}
+            </Row>
+          </div>
+
+          {/* 操作（下部固定） */}
+          {canEdit && (
+            <div className="flex-shrink-0 p-3 space-y-2 border-t bg-white">
+              {delivery.status !== '納入済み' ? (
+                <>
+                  <button
+                    onClick={() => { onMarkDelivered(delivery.id); onClose(); }}
+                    className="w-full py-3 rounded-lg text-white font-bold text-base inline-flex items-center justify-center gap-2"
+                    style={{ background: 'var(--success)' }}
+                  >
+                    <Icon name="check" size={18} /> 納入済みにする（全納）
+                  </button>
+                  {onMarkPartial && !delivery.is_partial && (
+                    <button
+                      onClick={() => { onMarkPartial(delivery.id); onClose(); }}
+                      className="w-full py-3 rounded-lg text-white font-bold text-base inline-flex items-center justify-center gap-2"
+                      style={{ background: 'var(--danger)' }}
+                    >
+                      <Icon name="warning" size={18} /> 一部納入にする（まだ全部届いていない）
+                    </button>
+                  )}
+                  {onMarkPartial && delivery.is_partial && (
+                    <button
+                      onClick={() => { onRevertDelivered(delivery.id); onClose(); }}
+                      className="w-full py-3 rounded-lg font-bold text-base inline-flex items-center justify-center gap-2 border-2"
+                      style={{ borderColor: 'var(--line)', color: 'var(--t2)' }}
+                    >
+                      <Icon name="undo" size={16} /> 「一部納入」を解除して通常の予定に戻す
+                    </button>
+                  )}
+                </>
+              ) : (
+                <button
+                  onClick={() => { if (confirm('納入済みを「予定」に戻しますか？')) { onRevertDelivered(delivery.id); onClose(); } }}
+                  className="w-full py-3 rounded-lg font-bold text-base inline-flex items-center justify-center gap-2 border-2"
+                  style={{ borderColor: 'var(--line)', color: 'var(--t2)' }}
+                >
+                  <Icon name="undo" size={16} /> 予定に戻す
+                </button>
+              )}
+              <button
+                onClick={() => { onEdit(delivery); onClose(); }}
+                className="w-full py-3 rounded-lg text-white font-bold text-base inline-flex items-center justify-center gap-2"
+                style={{ background: 'var(--accent-blue)' }}
+              >
+                <Icon name="edit" size={16} /> 編集する
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -546,10 +557,17 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+function ViewerEmpty({ text }: { text: string }) {
+  return <div className="text-sm text-gray-400 text-center py-8">{text}</div>;
+}
+
 function StatusBadge({ status }: { status: string }) {
-  const color = status === '納入済み' ? '#9ca3af' : '#d97706';
+  const done = status === '納入済み';
   return (
-    <span className="px-2 py-0.5 rounded-full text-white text-sm font-medium" style={{ background: color }}>
+    <span
+      className="px-2 py-0.5 rounded-full text-sm font-medium"
+      style={done ? { background: '#f3f4f6', color: '#6b7280' } : { background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
+    >
       {status}
     </span>
   );
@@ -576,7 +594,7 @@ function AttachmentCard({
     <div className="bg-white border rounded-lg overflow-hidden">
       <div className="flex items-center gap-2 px-3 py-2">
         {pdf ? (
-          <span className="text-xl flex-shrink-0">📄</span>
+          <Icon name="document" size={20} className="flex-shrink-0 text-gray-500" />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={url} alt="" className="w-9 h-9 rounded object-cover bg-gray-100 flex-shrink-0" />

@@ -1,31 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSupabase } from '@/lib/supabase';
+import { one, run } from '@/lib/db';
+import { deleteFile } from '@/lib/storage';
 import { requireEditRole } from '@/lib/auth';
-
-const BUCKET = 'slips';
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   const { id } = await params;
-  const supabase = getSupabase();
+  try {
+    const slip = await one('select slip_image_path from delivery_slips where id = $1', [id]);
+    if (!slip) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-  const { data: slip, error: fetchError } = await supabase
-    .from('delivery_slips')
-    .select('slip_image_path')
-    .eq('id', id)
-    .single();
-  if (fetchError) return NextResponse.json({ error: fetchError.message }, { status: 404 });
+    // 先にDB行を消す。URL末尾のファイル名からローカル画像も削除する。
+    await run('delete from delivery_slips where id = $1', [id]);
 
-  // Extract filename from URL and delete from storage
-  const url = slip.slip_image_path as string;
-  const filename = url.split('/').pop();
-  if (filename) {
-    await supabase.storage.from(BUCKET).remove([filename]);
+    const url = (slip as { slip_image_path: string }).slip_image_path;
+    const filename = url.split('/').pop();
+    if (filename) await deleteFile(filename);
+
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    console.error(e);
+    return NextResponse.json({ error: `${e}` }, { status: 500 });
   }
-
-  const { error } = await supabase.from('delivery_slips').delete().eq('id', id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  return NextResponse.json({ ok: true });
 }

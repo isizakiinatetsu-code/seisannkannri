@@ -1,7 +1,8 @@
 'use client';
-import { Delivery } from '@/lib/supabase';
+import { Delivery } from '@/lib/types';
 import { getCategoryColor } from '@/lib/constants';
 import { formatDateTimeJst } from '@/lib/format';
+import Icon from '@/components/Icon';
 
 interface Props {
   deliveries: Delivery[];
@@ -22,7 +23,7 @@ export default function ListView({ deliveries, onSelectDelivery }: Props) {
     <div>
       {dates.length === 0 && (
         <div className="text-center py-16 text-gray-400">
-          <div className="text-4xl mb-3">🔍</div>
+          <div className="mb-3 flex justify-center text-gray-300"><Icon name="search" size={40} /></div>
           <div className="font-medium">上の検索条件で絞り込んでください</div>
         </div>
       )}
@@ -60,14 +61,14 @@ export default function ListView({ deliveries, onSelectDelivery }: Props) {
                           {item.item}
                         </span>
                         <span
-                          className="text-xs px-2 py-0.5 rounded-full text-white font-medium"
-                          style={{ background: item.status === '納入済み' ? '#9ca3af' : '#d97706' }}
+                          className="text-xs px-2 py-0.5 rounded-full font-medium"
+                          style={item.status === '納入済み' ? { background: '#f3f4f6', color: '#6b7280' } : { background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
                         >
                           {item.status}
                         </span>
                         {item.status !== '納入済み' && item.is_partial && (
-                          <span className="text-xs px-2 py-0.5 rounded-full text-white font-bold" style={{ background: '#dc2626' }}>
-                            ⚠️一部納入
+                          <span className="inline-flex items-center gap-0.5 text-xs px-2 py-0.5 rounded-full font-bold" style={{ background: 'var(--late-bg)', color: 'var(--late-tx)' }}>
+                            <Icon name="warning" size={11} />一部納入
                           </span>
                         )}
                       </div>
@@ -77,30 +78,30 @@ export default function ListView({ deliveries, onSelectDelivery }: Props) {
                     )}
                     <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500">
                       <span className="flex items-center gap-0.5">
-                        🕐 {item.delivery_time ?? '未定'}
+                        <Icon name="clock" size={12} /> {item.delivery_time ?? '未定'}
                       </span>
                       <span>·</span>
                       <span className="flex items-center gap-0.5">
-                        🏭 {item.unload_location}
+                        <Icon name="factory" size={12} /> {item.unload_location}
                       </span>
                       <span>·</span>
                       <span className="flex items-center gap-0.5">
-                        🏢 {item.vendor}
+                        <Icon name="building" size={12} /> {item.vendor}
                       </span>
                       {item.created_by && (
                         <>
                           <span>·</span>
-                          <span className="flex items-center gap-0.5">🧑‍💼 {item.created_by}</span>
+                          <span className="flex items-center gap-0.5"><Icon name="user" size={12} /> {item.created_by}</span>
                         </>
                       )}
                     </div>
                     {item.status === '納入済み' && item.delivered_at && (
                       <div className="text-xs text-green-600 mt-1 flex items-center gap-1">
-                        ✓ {formatDateTimeJst(item.delivered_at)} 納入確認
+                        <Icon name="check" size={12} /> {formatDateTimeJst(item.delivered_at)} 納入確認
                       </div>
                     )}
                     {item.slip_image_path && (
-                      <div className="text-xs text-blue-500 mt-1">📎 伝票あり</div>
+                      <div className="inline-flex items-center gap-0.5 text-xs text-blue-500 mt-1"><Icon name="paperclip" size={12} /> 伝票あり</div>
                     )}
                   </div>
                 </button>

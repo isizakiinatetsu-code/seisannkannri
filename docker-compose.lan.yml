@@ -1,23 +1,79 @@
-# 納入管理システム 社内LAN運用構成（Caddyなし・HTTP直結）
+# 納入管理システム 社内LAN運用構成（Caddyなし・HTTP直結・Postgres同梱・完全自己ホスト）
 #
 # 社内LANの中だけで使う場合の構成です。インターネット公開・固定グローバルIP・
 # ドメイン・証明書はいずれも不要。各端末からは http://（常駐PCの固定ローカルIP）
 # （例: http://192.168.1.252）でアクセスします。
+# データ（DB）と伝票画像はこのPC内（Dockerボリューム）に保存され、Supabaseは使いません。
 #
 # 使い方:
 #   docker compose -f docker-compose.lan.yml up -d --build
 #   docker compose -f docker-compose.lan.yml ps
 #
 # ※ .env に COOKIE_SECURE=false を設定してください（HTTPでログインするため）。
-# ※ インターネット公開/HTTPS運用に戻す場合は、既存の docker-compose.yml を使います。
+# ※ DATABASE_URL / IMAGE_DIR はこの compose が自動設定するので .env では設定不要です。
 services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nouhin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nouhin}
+      POSTGRES_DB: ${POSTGRES_DB:-nouhin}
+      TZ: Asia/Tokyo
+    volumes:
+      - db-data:/var/lib/postgresql/data              # DB本体（PC内に永続化）
+      - ./db/init:/docker-entrypoint-initdb.d:ro      # 初回起動時にスキーマを自動適用
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nouhin} -d ${POSTGRES_DB:-nouhin}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
   app:
     build: .
     image: seisannkannri:latest
     env_file: .env
-    restart: unless-stopped        # 落ちても・PC再起動後も自動で立ち上がる
+    environment:
+      # DBと画像の接続先はcomposeが固定で渡す（.envの同名値より優先される）
+      DATABASE_URL: postgres://${POSTGRES_USER:-nouhin}:${POSTGRES_PASSWORD:-nouhin}@db:5432/${POSTGRES_DB:-nouhin}
+      IMAGE_DIR: /data/slips
+    depends_on:
+      db:
+        condition: service_healthy   # DBが受け付け可能になってからappを起動
+    restart: unless-stopped          # 落ちても・PC再起動後も自動で立ち上がる
     ports:
-      - "80:3000"                  # 社内LANにHTTPで直接公開（http://サーバーIP でアクセス）
+      - "80:3000"                    # 社内LANにHTTPで直接公開（http://サーバーIP でアクセス）
+    volumes:
+      - slips-data:/data/slips       # 伝票画像（PC内に永続化）
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "5" }   # ログが肥大化しないよう自動ローテーション
+
+  # 一度きりのデータ移行用（本番Supabase → このPCのPostgres+画像）。
+  # 通常の up では起動しない（profiles: migrate）。移行時だけ次で実行:
+  #   docker compose -f docker-compose.lan.yml --profile migrate run --rm migrate
+  # ※ .env に SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY を入れておくこと。
+  migrate:
+    profiles: ["migrate"]
+    image: node:22-alpine
+    working_dir: /repo
+    volumes:
+      - .:/repo                       # リポジトリをそのまま持ち込む
+      - /repo/node_modules            # ホスト(Windows)のnode_modulesを隠し、Linux用に入れ直す
+      - slips-data:/data/slips        # 画像の保存先（appと同じボリューム）
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-nouhin}:${POSTGRES_PASSWORD:-nouhin}@db:5432/${POSTGRES_DB:-nouhin}
+      IMAGE_DIR: /data/slips
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "npm ci && node scripts/migrate-from-supabase.mjs"
+
+volumes:
+  db-data:
+  slips-data:
