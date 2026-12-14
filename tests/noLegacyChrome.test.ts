@@ -50,3 +50,7 @@ test('components/ReceiptGallery.tsx: no legacy chrome', () => {
 test('components/DeliveryModal.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('components/DeliveryModal.tsx');
 });
+
+test('components/DeliveryForm.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/DeliveryForm.tsx');
+});
