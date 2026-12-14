@@ -65,7 +65,7 @@ export default function SearchPanel({ filters, onChange, onClose, total, vendors
   }
 
   return (
-    <div className="bg-white border rounded-2xl shadow-lg p-3.5">
+    <div className="bg-white border rounded-xl shadow-sm p-3.5">
       <div className="flex items-center justify-between mb-2">
         <span className="text-sm text-blue-600 font-normal">{total}件</span>
         <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-sm px-2 py-1 rounded-lg hover:bg-gray-100">
@@ -148,22 +148,22 @@ export default function SearchPanel({ filters, onChange, onClose, total, vendors
 
       <button
         onClick={handleSearch}
-        className="w-full mt-3 py-2.5 text-sm text-white font-bold rounded-xl"
+        className="w-full mt-3 py-2.5 text-sm text-white font-bold rounded-lg"
         style={{ background: '#0d2c66' }}
       >
         検索
       </button>
 
       {(hasDraftFilters || isDirty) && (
-        <button onClick={handleClear} className="w-full mt-2 py-2 text-sm text-gray-500 border border-gray-300 rounded-xl hover:bg-gray-50">
+        <button onClick={handleClear} className="w-full mt-2 py-2 text-sm text-gray-500 border border-gray-300 rounded-lg hover:bg-gray-50">
           フィルターをクリア
         </button>
       )}
 
       <style jsx>{`
         .label { display: block; font-size: 12px; color: #6b7280; font-weight: 500; margin-bottom: 3px; }
-        .input { width: 100%; padding: 7px 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; outline: none; }
-        .input:focus { border-color: #2f8fcf; }
+        .input { width: 100%; padding: 7px 10px; border: 1px solid #e5e7eb; border-radius: 8px; font-size: 14px; outline: none; }
+        .input:focus { border-color: #2563eb; }
       `}</style>
     </div>
   );

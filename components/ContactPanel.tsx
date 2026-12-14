@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { UNLOAD_CONTACT_GROUPS } from '@/lib/constants';
+import Icon from '@/components/Icon';
 
 interface Props {
   date: string;          // 対象日（今日）YYYY-MM-DD
@@ -204,7 +205,7 @@ export default function ContactPanel({ date, canEdit, onClose, onSaved }: Props)
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
       <div className="relative bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-md max-h-[90vh] overflow-y-auto md:shadow-2xl">
         <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl">
-          <h2 className="font-bold text-gray-800 text-lg flex items-center gap-2">📞 荷下ろし連絡先</h2>
+          <h2 className="font-bold text-gray-800 text-lg flex items-center gap-2"><Icon name="phone" size={18} /> 荷下ろし連絡先</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-xl font-bold">×</button>
         </div>
 
@@ -267,7 +268,7 @@ export default function ContactPanel({ date, canEdit, onClose, onSaved }: Props)
               <button
                 onClick={handleSave}
                 disabled={saving || loadFailed}
-                className="w-full py-3 rounded-xl text-white font-bold text-base disabled:opacity-50"
+                className="w-full py-3 rounded-lg text-white font-bold text-base disabled:opacity-50"
                 style={{ background: '#0d2c66' }}
               >
                 {saving ? '保存中...' : '保存する'}

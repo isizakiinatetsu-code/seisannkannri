@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Icon from '@/components/Icon';
 
 interface RecentItem {
   id: number;
@@ -53,7 +54,7 @@ export default function NotificationPanel({ onClose, onSelect }: Props) {
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
       <div className="relative bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-lg max-h-[85vh] flex flex-col md:shadow-2xl">
         <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl">
-          <h2 className="font-bold text-gray-800 text-lg flex items-center gap-2">🔔 お知らせ（今日の納入予定）</h2>
+          <h2 className="font-bold text-gray-800 text-lg flex items-center gap-2"><Icon name="bell" size={18} /> お知らせ（今日の納入予定）</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-xl font-bold">×</button>
         </div>
 
