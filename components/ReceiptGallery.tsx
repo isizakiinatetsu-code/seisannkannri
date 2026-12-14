@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { normalizeName } from '@/lib/textNormalize';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
+import Icon from '@/components/Icon';
 
 // 荷下ろし確認写真ギャラリー。/api/slips?kind=receipt から「荷下ろし写真だけ」を取得し、
 // 降し場所（工場）ごとに見出しを付けてサムネイルを並べる。
@@ -158,7 +159,7 @@ export default function ReceiptGallery({
     return (
       <div className="flex items-center justify-center flex-1 text-gray-400">
         <div className="text-center">
-          <div className="text-4xl mb-3 animate-pulse">📷</div>
+          <div className="mb-3 flex justify-center text-gray-300 animate-pulse"><Icon name="camera" size={40} /></div>
           <div className="text-sm">読み込み中...</div>
         </div>
       </div>
@@ -168,13 +169,13 @@ export default function ReceiptGallery({
   if (error) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center text-gray-400 gap-3">
-        <div className="text-4xl">⚠️</div>
+        <div className="flex justify-center text-gray-300"><Icon name="warning" size={36} /></div>
         <div className="text-sm">読み込みに失敗しました</div>
         <button
           onClick={load}
-          className="text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
+          className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
         >
-          🔄 再読み込み
+          <Icon name="refresh" size={13} /> 再読み込み
         </button>
       </div>
     );
@@ -183,7 +184,7 @@ export default function ReceiptGallery({
   if (total === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center text-gray-400 gap-2">
-        <div className="text-5xl">📷</div>
+        <div className="flex justify-center text-gray-300"><Icon name="camera" size={48} /></div>
         <div className="font-medium text-base">荷下ろし写真はまだありません</div>
         <div className="text-xs">予定の詳細から荷下ろし写真を撮って貼り付けると、ここに並びます</div>
       </div>
@@ -203,7 +204,7 @@ export default function ReceiptGallery({
               placeholder="キーワード（物件・品目・業者など）"
               className="w-full pl-8 pr-7 py-1.5 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-200"
             />
-            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm">🔍</span>
+            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400"><Icon name="search" size={14} /></span>
             {keyword && (
               <button
                 onClick={() => setKeyword('')}
@@ -249,9 +250,9 @@ export default function ReceiptGallery({
           )}
           <button
             onClick={load}
-            className="ml-auto text-xs font-bold px-2.5 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
+            className="ml-auto inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
           >
-            🔄 更新
+            <Icon name="refresh" size={13} /> 更新
           </button>
         </div>
         <div className="mt-1.5 text-xs text-gray-500">
@@ -269,7 +270,7 @@ export default function ReceiptGallery({
       <div className="flex-1 overflow-y-auto min-h-0">
         {shown === 0 ? (
           <div className="flex flex-col items-center justify-center text-gray-400 gap-2 py-16">
-            <div className="text-4xl">🔍</div>
+            <div className="flex justify-center text-gray-300"><Icon name="search" size={36} /></div>
             <div className="text-sm">条件に合う写真がありません</div>
             <button
               onClick={clearFilters}
@@ -284,7 +285,7 @@ export default function ReceiptGallery({
               <section key={location} className="mb-5">
                 {/* 降し場所（工場）の見出し */}
                 <div className="sticky top-0 z-10 -mx-3 md:-mx-5 px-3 md:px-5 py-1.5 bg-gray-100/95 backdrop-blur border-b border-gray-200 flex items-center gap-2">
-                  <span className="text-sm">🏭</span>
+                  <Icon name="factory" size={16} className="text-gray-500" />
                   <span className="text-sm font-bold text-gray-800">{location}</span>
                   <span className="text-xs text-gray-400">{list.length}枚</span>
                 </div>
@@ -305,7 +306,7 @@ export default function ReceiptGallery({
                       >
                         {isPdf(s.slip_image_path) ? (
                           <span className="absolute inset-0 flex flex-col items-center justify-center text-gray-500 gap-1">
-                            <span className="text-3xl">📄</span>
+                            <Icon name="document" size={28} />
                             <span className="text-[10px] font-medium">PDF（タップで開く）</span>
                           </span>
                         ) : (

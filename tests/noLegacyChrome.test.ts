@@ -38,3 +38,11 @@ test('components/ListView.tsx: no legacy chrome', () => {
 test('components/SearchPanel.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('components/SearchPanel.tsx');
 });
+
+test('components/SlipGallery.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/SlipGallery.tsx');
+});
+
+test('components/ReceiptGallery.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('components/ReceiptGallery.tsx');
+});
