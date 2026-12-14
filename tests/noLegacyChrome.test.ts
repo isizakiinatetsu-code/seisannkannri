@@ -66,3 +66,20 @@ test('components/NotificationPanel.tsx: no legacy chrome', () => {
 test('components/DuplicateCheck.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('components/DuplicateCheck.tsx');
 });
+
+// 認証画面（計画Aで新デザイン済み）— 絵文字・黄色の再混入を防ぐ
+test('app/login/page.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('app/login/page.tsx');
+});
+
+test('app/setup/page.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('app/setup/page.tsx');
+});
+
+test('app/admin/users/page.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('app/admin/users/page.tsx');
+});
+
+test('app/account/password/page.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('app/account/password/page.tsx');
+});
