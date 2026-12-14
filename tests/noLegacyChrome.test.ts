@@ -23,8 +23,6 @@ export function assertNoLegacyChrome(relPath: string): void {
   if (BANNED_YELLOW.test(src)) assert.fail(`${relPath}: 旧アクセント黄 #f5c000 が残っています（青へ）`);
 }
 
-// Task 1 の健全性チェック：ガードが現状の絵文字を実際に検出できること。
-// （Task 2 で app/page.tsx を刷新した後、この行は本番の緑テストに置き換える）
-test('guard sanity: detects legacy emoji in current app/page.tsx (replaced in Task 2)', () => {
-  assert.throws(() => assertNoLegacyChrome('app/page.tsx'));
+test('app/page.tsx: no legacy chrome', () => {
+  assertNoLegacyChrome('app/page.tsx');
 });
