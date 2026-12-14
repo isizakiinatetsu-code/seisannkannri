@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>納入管理システム — デザイン刷新案（モック）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#0d2c66; --navy-2:#102f6e; --navy-hi:#1f4a9c;
+    --accent:#2563eb; --accent-weak:#eff4ff;
+    --bg:#f3f4f6; --surface:#ffffff; --line:#e5e7eb; --line-2:#eef0f3;
+    --t1:#111827; --t2:#5b6472; --t3:#9aa1ad;
+    --ok-bg:#ecfdf5; --ok-tx:#047857;
+    --warn-bg:#fff7ed; --warn-tx:#9a3412;
+    --late-bg:#fef2f2; --late-tx:#b91c1c; --late-br:#fecaca;
+    --cat-katagata:#dc2626; --cat-ichiji:#ea7a1b; --cat-niji:#8a6d3b; --cat-fuku:#d4a017;
+    --cat-kozai:#16a34a; --cat-splice:#0d9488; --cat-brace:#2563eb; --cat-bolt:#7c3aed;
+    --cat-high:#db2777; --cat-shikyu:#be185d; --cat-other:#9ca3af;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Noto Sans JP",system-ui,sans-serif;color:var(--t1);background:var(--bg);font-size:13px;line-height:1.5}
+  .app{display:grid;grid-template-columns:232px 1fr;grid-template-rows:48px 1fr;height:100vh}
+  /* top bar */
+  .topbar{grid-column:1/3;background:var(--navy);color:#fff;display:flex;align-items:center;gap:10px;padding:0 16px}
+  .topbar .brandmark{width:22px;height:22px;border-radius:5px;background:#fff2;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px}
+  .topbar h1{font-size:14px;font-weight:500;letter-spacing:.02em}
+  .topbar .spacer{flex:1}
+  .topbar .me{display:flex;align-items:center;gap:8px;font-size:12px;color:#cdd7ea}
+  .topbar .me b{color:#fff;font-weight:500}
+  /* sidebar */
+  .side{background:var(--navy);color:#c7d2e6;display:flex;flex-direction:column;padding:14px 10px;gap:2px;overflow:auto}
+  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 14px}
+  .logo .mk{width:34px;height:34px;border-radius:8px;background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center;font-weight:700}
+  .logo .nm{font-size:12px;font-weight:700;color:#fff;line-height:1.3}
+  .logo .nm span{display:block;font-size:10px;font-weight:400;color:#9fb0cf;letter-spacing:.08em}
+  .navlab{font-size:10px;letter-spacing:.14em;color:#7f93b8;padding:12px 10px 4px}
+  .nav{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;color:#c7d2e6;cursor:pointer;font-size:13px;position:relative}
+  .nav:hover{background:#ffffff14}
+  .nav.active{background:#ffffff1f;color:#fff;font-weight:500}
+  .nav.active::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;background:#8fb4ff}
+  .nav .ic{width:18px;text-align:center;opacity:.9}
+  .nav .ct{margin-left:auto;background:var(--late-tx);color:#fff;border-radius:10px;font-size:11px;padding:0 7px;line-height:18px}
+  .nav .pill{margin-left:auto;background:#ffffff26;color:#fff;border-radius:6px;font-size:11px;padding:1px 8px}
+  .cta{margin-top:10px;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:11px;font-size:13px;font-weight:500;font-family:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+  .cta:hover{background:#1d4ed8}
+  .side .foot{margin-top:auto;padding:12px 10px 2px;border-top:1px solid #ffffff1f;color:#8ea3c6;font-size:11px;display:flex;justify-content:space-between}
+  /* main */
+  .main{overflow:auto;padding:18px 22px 40px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+  .kpi{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .kpi .lb{font-size:12px;color:var(--t2);display:flex;align-items:center;gap:6px}
+  .kpi .vl{font-size:24px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums}
+  .kpi .dot{width:8px;height:8px;border-radius:50%}
+  .kpi.late .vl{color:var(--late-tx)}
+  .kpi.warn .vl{color:var(--warn-tx)}
+  .kpi.ok .vl{color:var(--ok-tx)}
+  /* toolbar */
+  .bar{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  .seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{border:0;background:transparent;font-family:inherit;font-size:13px;padding:7px 16px;cursor:pointer;color:var(--t2)}
+  .seg button.on{background:var(--navy);color:#fff;font-weight:500}
+  .date{font-size:15px;font-weight:700}
+  .navbtn{width:30px;height:30px;border:1px solid var(--line);background:var(--surface);border-radius:8px;cursor:pointer;color:var(--t2)}
+  .today{height:30px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:0 12px;cursor:pointer;font-family:inherit;font-size:12px;color:var(--t1)}
+  .bar .spacer{flex:1}
+  .select,.ghost{height:32px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:0 12px;font-family:inherit;font-size:12px;color:var(--t1);display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+  /* legend */
+  .legend{display:flex;flex-wrap:wrap;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin-bottom:16px}
+  .lg{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--t2)}
+  .lg i{width:9px;height:9px;border-radius:2px;display:inline-block}
+  /* groups */
+  .group{margin-bottom:18px}
+  .ghead{display:flex;align-items:center;gap:9px;margin:4px 0 10px}
+  .ghead .ttl{font-size:13px;font-weight:700;color:var(--t1)}
+  .ghead .cnt{font-size:11px;color:var(--t2);background:var(--line-2);border-radius:20px;padding:1px 9px}
+  .ghead .rule{flex:1;height:1px;background:var(--line)}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px 12px 16px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--cat-katagata)}
+  .card .top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .card .proj{font-size:14px;font-weight:700;color:var(--t1)}
+  .card .item{font-size:12.5px;color:var(--t2);margin-top:2px}
+  .card .meta{display:flex;align-items:center;gap:8px;margin-top:10px}
+  .tag{font-size:11px;font-weight:500;padding:2px 9px;border-radius:6px;background:#fdecec;color:var(--cat-katagata);display:inline-flex;align-items:center;gap:5px}
+  .tag i{width:7px;height:7px;border-radius:50%;background:var(--cat-katagata)}
+  .vendor{font-size:12px;color:var(--t3)}
+  .badge{font-size:11px;font-weight:500;padding:3px 9px;border-radius:999px;white-space:nowrap}
+  .b-ok{background:var(--ok-bg);color:var(--ok-tx)}
+  .b-warn{background:var(--warn-bg);color:var(--warn-tx)}
+  .b-late{background:var(--late-bg);color:var(--late-tx);border:1px solid var(--late-br)}
+  .card.done .proj{color:var(--t2)}
+  .card.done::before{opacity:.5}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- top bar -->
+  <header class="topbar">
+    <div class="brandmark">納</div>
+    <h1>納入管理システム</h1>
+    <div class="spacer"></div>
+    <div class="me"><span>連絡先</span><b>杉本 ／ 岡田</b></div>
+  </header>
+
+  <!-- sidebar -->
+  <aside class="side">
+    <div class="logo">
+      <div class="mk">鉄</div>
+      <div class="nm">INATETSU 納入管理<span>DELIVERY MANAGEMENT</span></div>
+    </div>
+    <div class="navlab">メニュー</div>
+    <div class="nav active"><span class="ic">▦</span>カレンダー</div>
+    <div class="nav"><span class="ic">⌕</span>検索</div>
+    <div class="nav"><span class="ic">▤</span>伝票</div>
+    <div class="nav"><span class="ic">▧</span>荷下ろし写真</div>
+    <div class="nav"><span class="ic">⏱</span>納入遅れ<span class="ct">2</span></div>
+    <div class="nav"><span class="ic">▣</span>日程変更</div>
+    <div class="nav"><span class="ic">☏</span>荷下ろし者<span class="pill">杉本/岡田</span></div>
+    <button class="cta"><span>＋</span>予定を追加</button>
+    <div class="navlab">ツール</div>
+    <div class="nav"><span class="ic">◍</span>お知らせ</div>
+    <div class="nav"><span class="ic">⟳</span>Sheets 同期</div>
+    <div class="nav"><span class="ic">⧉</span>重複チェック</div>
+    <div class="nav"><span class="ic">⭳</span>Excel / CSV 書き出し</div>
+    <div class="foot"><span>編集可</span><span>286 件</span></div>
+  </aside>
+
+  <!-- main -->
+  <main class="main">
+    <div class="kpis">
+      <div class="kpi"><div class="lb">今日の納入</div><div class="vl">10</div></div>
+      <div class="kpi warn"><div class="lb"><span class="dot" style="background:var(--warn-tx)"></span>未納入</div><div class="vl">10</div></div>
+      <div class="kpi ok"><div class="lb"><span class="dot" style="background:var(--ok-tx)"></span>納入済み</div><div class="vl">0</div></div>
+      <div class="kpi late"><div class="lb"><span class="dot" style="background:var(--late-tx)"></span>納入遅れ</div><div class="vl">2</div></div>
+    </div>
+
+    <div class="bar">
+      <div class="seg"><button>月</button><button>週</button><button class="on">日</button></div>
+      <button class="navbtn">‹</button>
+      <div class="date">2026年12月4日(金)</div>
+      <button class="navbtn">›</button>
+      <button class="today">今日</button>
+      <div class="spacer"></div>
+      <span class="select">場所ごと ▾</span>
+      <span class="ghost">⤓ 画像で保存</span>
+    </div>
+
+    <div class="legend">
+      <span class="lg"><i style="background:var(--cat-katagata)"></i>型板</span>
+      <span class="lg"><i style="background:var(--cat-ichiji)"></i>一次加工品</span>
+      <span class="lg"><i style="background:var(--cat-niji)"></i>二次部材</span>
+      <span class="lg"><i style="background:var(--cat-fuku)"></i>副資材</span>
+      <span class="lg"><i style="background:var(--cat-kozai)"></i>鋼材/ロール/市中/注文</span>
+      <span class="lg"><i style="background:var(--cat-splice)"></i>スプライス</span>
+      <span class="lg"><i style="background:var(--cat-brace)"></i>ブレース</span>
+      <span class="lg"><i style="background:var(--cat-bolt)"></i>ボルト</span>
+      <span class="lg"><i style="background:var(--cat-high)"></i>ハイベース</span>
+      <span class="lg"><i style="background:var(--cat-shikyu)"></i>支給材/支給品</span>
+      <span class="lg"><i style="background:var(--cat-other)"></i>その他</span>
+    </div>
+
+    <div class="group">
+      <div class="ghead"><span class="ttl">第一南</span><span class="cnt">3 件</span><span class="rule"></span></div>
+      <div class="cards">
+        <div class="card done">
+          <div class="top"><div><div class="proj">GRAND HOSTEL</div><div class="item">先行めっき間柱付き丸環下地型板</div></div><span class="badge b-ok">✓ 納入済み</span></div>
+          <div class="meta"><span class="tag"><i></i>型板</span><span class="vendor">三重鋼業様</span></div>
+        </div>
+        <div class="card done">
+          <div class="top"><div><div class="proj">GRAND HOSTEL</div><div class="item">各種変更関係型板</div></div><span class="badge b-ok">✓ 納入済み</span></div>
+          <div class="meta"><span class="tag"><i></i>型板</span><span class="vendor">三重鋼業様</span></div>
+        </div>
+        <div class="card">
+          <div class="top"><div><div class="proj">三重信用</div><div class="item">EV部　RFL</div></div><span class="badge b-warn">未納入</span></div>
+          <div class="meta"><span class="tag"><i></i>型板</span><span class="vendor">加藤工業様</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="ghead"><span class="ttl">第二北</span><span class="cnt">6 件</span><span class="rule"></span></div>
+      <div class="cards">
+        <div class="card">
+          <div class="top"><div><div class="proj">GRAND HOSTEL</div><div class="item">大梁付デッキ受け型板(再発注)</div></div><span class="badge b-late">遅延</span></div>
+          <div class="meta"><span class="tag"><i></i>型板</span><span class="vendor">三重鋼業様</span></div>
+        </div>
+        <div class="card done">
+          <div class="top"><div><div class="proj">GRAND HOSTEL</div><div class="item">めっき大梁付き</div></div><span class="badge b-ok">✓ 納入済み</span></div>
+          <div class="meta"><span class="tag"><i></i>型板</span><span class="vendor">三重鋼業様</span></div>
+        </div>
+        <div class="card">
+          <div class="top"><div><div class="proj">GRAND HOSTEL</div><div class="item">各種変更関係型板</div></div><span class="badge b-warn">未納入</span></div>
+          <div class="meta"><span class="tag"><i></i>型板</span><span class="vendor">三重鋼業様</span></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

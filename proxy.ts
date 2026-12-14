@@ -1,22 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { AUTH_COOKIE } from '@/lib/auth';
-import { verifySession } from '@/lib/session';
+import { AUTH_COOKIE } from '@/lib/authCookie';
+import { verifyToken } from '@/lib/session';
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   if (
     pathname.startsWith('/login') ||
+    pathname.startsWith('/setup') ||
     pathname.startsWith('/api/auth') ||
+    pathname.startsWith('/api/invite') ||
     pathname.startsWith('/_next') ||
     pathname.startsWith('/favicon')
   ) {
     return NextResponse.next();
   }
 
-  // 署名付きCookieを検証（偽造・改ざん・期限切れは拒否）
-  const role = await verifySession(req.cookies.get(AUTH_COOKIE)?.value);
-  if (role !== 'edit' && role !== 'view') {
+  // 署名付きCookie（セッションID）を検証。ここはEdgeなのでDBは引かない（偽造・期限切れのみ排除）。
+  // 削除済みユーザーの実排除は Node 側 getCurrentUser が担う（DBでセッションが消えるため弾かれる）。
+  const sid = await verifyToken(req.cookies.get(AUTH_COOKIE)?.value);
+  if (!sid) {
     if (pathname.startsWith('/api')) {
       return NextResponse.json({ error: 'ログインが必要です' }, { status: 401 });
     }
@@ -30,8 +33,6 @@ export async function proxy(req: NextRequest) {
 
 export const config = {
   // 静的アセット（画像・アイコン・manifest・テンプレート等）は認証対象外にする。
-  // これを除外しないと、未ログイン時にログイン画面のロゴ等まで /login にリダイレクト
-  // されて画像が壊れる。
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|manifest.json|robots.txt|.*\\.(?:png|jpg|jpeg|gif|svg|ico|webp|xlsx|webmanifest)$).*)',
   ],

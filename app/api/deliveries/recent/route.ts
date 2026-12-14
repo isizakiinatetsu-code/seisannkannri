@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
+import { requireUser } from '@/lib/auth';
 
 // 追加された予定を返す。
 // - since 指定あり: その時刻より後に追加された分だけ（新着バナーの件数用・作成日時の新しい順）
@@ -7,6 +8,8 @@ import { query } from '@/lib/db';
 //   納入日の早い順で返す。
 export async function GET(req: NextRequest) {
   try {
+    const denied = await requireUser(req);
+    if (denied) return denied;
     const params = new URL(req.url).searchParams;
     const since = params.get('since');
     const dateFrom = params.get('date_from');

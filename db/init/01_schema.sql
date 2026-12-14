@@ -77,3 +77,45 @@ create trigger trg_deliveries_updated_at
   before update on deliveries
   for each row
   execute function set_updated_at();
+
+-- ===== ユーザーアカウント（各自ログイン）=====
+-- 利用者。email は任意（工場勤務者など無い人は NULL。UNIQUE だが NULL は複数可）。
+-- password_hash が NULL の間は「招待中（未設定）」。
+create table if not exists app_users (
+  id            bigint generated always as identity primary key,
+  login_id      text not null unique,
+  email         text unique,
+  display_name  text,
+  department    text,
+  password_hash text,
+  role          text not null check (role in ('admin','edit','view')),
+  disabled      boolean not null default false,
+  last_login_at timestamptz,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
+-- 招待トークン（設定用リンク/QRに載せる一度きりの値）
+create table if not exists user_invites (
+  token      text primary key,
+  user_id    bigint not null references app_users (id) on delete cascade,
+  expires_at timestamptz not null,
+  used_at    timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_user_invites_user_id on user_invites (user_id);
+
+-- ログインセッション（サーバー側で保持。ユーザー削除で cascade＝即ログアウト）
+create table if not exists user_sessions (
+  id         text primary key,
+  user_id    bigint not null references app_users (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists idx_user_sessions_user_id on user_sessions (user_id);
+
+drop trigger if exists trg_app_users_updated_at on app_users;
+create trigger trg_app_users_updated_at
+  before update on app_users
+  for each row
+  execute function set_updated_at();

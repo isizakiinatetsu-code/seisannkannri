@@ -68,13 +68,14 @@ export default function HomePage() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(true);
   const [importMsg, setImportMsg] = useState('');
   const [gsSyncing, setGsSyncing] = useState(false);
-  const [role, setRole] = useState<'edit' | 'view' | null>(null);
+  const [role, setRole] = useState<'edit' | 'view' | 'admin' | null>(null);
   // カレンダーで表示中の月（この前後3か月だけ取得するために使う）
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
-  const canEdit = role === 'edit';
+  const canEdit = role === 'edit' || role === 'admin';
+  const isAdmin = role === 'admin';
 
   useEffect(() => {
-    fetch('/api/auth/me').then(r => r.json()).then(d => setRole(d.role)).catch(() => {});
+    fetch('/api/auth/me').then(r => r.json()).then(d => setRole(d.user?.role ?? null)).catch(() => {});
   }, []);
 
   async function handleLogout() {
@@ -667,6 +668,20 @@ export default function HomePage() {
               ＋ 予定を追加
             </button>
           )}
+          {isAdmin && (
+            <a
+              href="/admin/users"
+              className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-medium w-full text-white/60 hover:text-white/90 transition-colors"
+            >
+              ユーザー管理
+            </a>
+          )}
+          <a
+            href="/account/password"
+            className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-medium w-full text-white/50 hover:text-white/80 transition-colors"
+          >
+            パスワード変更
+          </a>
           <button
             onClick={handleLogout}
             className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-medium w-full text-white/50 hover:text-white/80 transition-colors"

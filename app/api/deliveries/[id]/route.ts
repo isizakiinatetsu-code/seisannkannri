@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { one } from '@/lib/db';
-import { requireEditRole } from '@/lib/auth';
+import { requireEditRole, requireUser } from '@/lib/auth';
 import { pushDeliveryToSheetByNo, markSheetRowDeletedByNo, setSheetRowDeliveredByNo } from '@/lib/gsheetsWrite';
 import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
 
@@ -14,10 +14,12 @@ const EDITABLE_COLS = new Set([
 ]);
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const denied = await requireUser(req);
+    if (denied) return denied;
     const { id } = await params;
     const data = await one('select * from deliveries where id = $1', [id]);
     if (!data) return NextResponse.json({ error: 'Not found' }, { status: 404 });

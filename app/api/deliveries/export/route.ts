@@ -1,13 +1,16 @@
 import { jstYmd } from '@/lib/dates';
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { Delivery } from '@/lib/types';
 import { query } from '@/lib/db';
+import { requireUser } from '@/lib/auth';
 
 // 全予定をCSVで書き出す（バックアップ・引き継ぎ用）。
 // ExcelでそのままひらけるようUTF-8 BOM付き。
 // 論理削除済み（deleted=true）は画面に出ないので、CSVでも除外して件数を一致させる。
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
+    const denied = await requireUser(req);
+    if (denied) return denied;
     // 物件名・納入日の範囲で絞り込める（未指定の条件は無視＝全件）。
     const { searchParams } = new URL(req.url);
     const projectName = searchParams.get('project_name')?.trim() || '';

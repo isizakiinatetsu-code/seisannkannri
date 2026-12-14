@@ -1,12 +1,15 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { Delivery } from '@/lib/types';
 import { query } from '@/lib/db';
 import { jstYmd } from '@/lib/dates';
+import { requireUser } from '@/lib/auth';
 
 // 重複候補を返す。判定キー = 納入予定日＋物件名＋品目＋業者名＋内容・規格。
 // （内容・規格が違う別便は別物とみなし、重複扱いしない）
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const denied = await requireUser(req);
+    if (denied) return denied;
     // 直近3か月〜今後を対象にする（古すぎる履歴まで拾わない）
     // 「今日」は日本時間で数える（サーバーはUTCのことがある）
     const [y, m] = jstYmd().split('-').map(Number);
