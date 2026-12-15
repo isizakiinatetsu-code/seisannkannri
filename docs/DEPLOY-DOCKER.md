@@ -39,11 +39,14 @@
 
 ### 2. プログラムを置く（常駐PC）
 1. このリポジトリを常駐PCに取得（`git clone` か、ZIPをダウンロードして展開）。
-2. 取得後、自己ホスト版のブランチに切り替える:
+2. 取得後、**最新の完全版ブランチ**に切り替える:
    ```powershell
-   git checkout claude/self-host-migration
+   git checkout claude/design-overhaul
    git pull
    ```
+   > `claude/design-overhaul` が、自社サーバー用Docker＋個人ログイン（ID+パスワード）＋
+   > 新デザインをすべて含む最新版です。旧 `claude/self-host-migration` は個人ログイン・新デザインが
+   > 入っていない古い版なので使いません。
 
 ### 3. `.env` を用意する（常駐PC）
 `.env.example` を `.env` という名前でコピーし、次を入れる:
