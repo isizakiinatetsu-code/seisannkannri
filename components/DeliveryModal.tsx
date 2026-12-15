@@ -483,15 +483,15 @@ export default function DeliveryModal({
                     className="w-full py-3 rounded-lg text-white font-bold text-base inline-flex items-center justify-center gap-2"
                     style={{ background: 'var(--success)' }}
                   >
-                    <Icon name="check" size={18} /> 納入済みにする（全納）
+                    <Icon name="check" size={18} /> 納入済みにする
                   </button>
                   {onMarkPartial && !delivery.is_partial && (
                     <button
                       onClick={() => { onMarkPartial(delivery.id); onClose(); }}
-                      className="w-full py-3 rounded-lg text-white font-bold text-base inline-flex items-center justify-center gap-2"
-                      style={{ background: 'var(--danger)' }}
+                      className="w-full py-3 rounded-lg font-bold text-base inline-flex items-center justify-center gap-2 border-2"
+                      style={{ borderColor: 'var(--warn-tx)', color: 'var(--warn-tx)', background: 'var(--warn-bg)' }}
                     >
-                      <Icon name="warning" size={18} /> 一部納入にする（まだ全部届いていない）
+                      <Icon name="warning" size={18} /> 一部納入にする
                     </button>
                   )}
                   {onMarkPartial && delivery.is_partial && (
@@ -515,8 +515,8 @@ export default function DeliveryModal({
               )}
               <button
                 onClick={() => { onEdit(delivery); onClose(); }}
-                className="w-full py-3 rounded-lg text-white font-bold text-base inline-flex items-center justify-center gap-2"
-                style={{ background: 'var(--accent-blue)' }}
+                className="w-full py-3 rounded-lg font-bold text-base inline-flex items-center justify-center gap-2 border-2"
+                style={{ borderColor: 'var(--line)', color: 'var(--t2)' }}
               >
                 <Icon name="edit" size={16} /> 編集する
               </button>
