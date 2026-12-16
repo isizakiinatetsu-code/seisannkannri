@@ -1,6 +1,11 @@
 // 自社サーバー(常駐PC)の PostgreSQL に接続する薄いヘルパ。
 // Supabase(supabase-js) の置き換え。DATABASE_URL で接続する。
-import { Pool, type QueryResultRow } from 'pg';
+import { Pool, types, type QueryResultRow } from 'pg';
+
+// PostgreSQL の DATE 型(OID 1082)は、既定だと pg がローカルタイムゾーンの
+// JS Date に変換してしまい、表示・絞り込みで日付が1日ずれる（例: 12/16 の納入が
+// 12/15 や「予定なし」になる）。'YYYY-MM-DD' の文字列のまま返して防ぐ。
+types.setTypeParser(1082, (v) => v);
 
 let pool: Pool | null = null;
 
