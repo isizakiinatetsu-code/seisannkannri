@@ -11,7 +11,7 @@ import {
   type AppRole,
   type UpdateUserPatch,
 } from '@/lib/users';
-import { inviteLink, inviteQrDataUrl } from '@/lib/invite';
+import { inviteLink, inviteQrDataUrl, resolveOrigin } from '@/lib/invite';
 import { sendInviteEmail } from '@/lib/email';
 import { INVITE_TTL_SEC } from '@/lib/authConfig';
 
@@ -38,7 +38,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // パスワードのリセット＝新しい招待トークンを発行（メールあれば送信、無ければQR返却）。
   if (body.resetPassword === true) {
     const { token } = await createInvite(target.id, INVITE_TTL_SEC);
-    const link = inviteLink(new URL(req.url).origin, token);
+    const link = inviteLink(resolveOrigin(req), token);
     const qrDataUrl = await inviteQrDataUrl(link);
     let emailSent = false;
     if (target.email) emailSent = (await sendInviteEmail(target.email, link)).ok;
