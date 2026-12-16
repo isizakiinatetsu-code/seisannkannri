@@ -138,6 +138,22 @@ docker run --rm -v (docker volume ls --format "{{.Name}}" | Select-String "slips
 
 > `down` ではデータは消えません（DB・画像は名前付きボリュームに残る）。ボリュームごと消す `down -v` は使わないこと。
 
+### 8.5 スプレッドシート自動同期（定期取り込み）
+手動の「取込」ボタンを押さなくても、**スプレッドシートの内容を定期的に自動でカレンダーへ取り込めます**（例: 10分ごと）。
+取り込み処理は「No照合＋件数差分」で二重取り込みを防ぐため、繰り返し実行しても重複は増えません。
+
+1. `.env` に内部トークンを1つ設定する（任意の長いランダム文字列）:
+   ```
+   GSHEETS_SYNC_TOKEN=（例: openssl rand -base64 32 の出力）
+   ```
+   設定して `docker compose -f docker-compose.lan.yml up -d --force-recreate app` で反映（空なら自動同期は無効）。
+2. cron に登録（Linuxの常駐PC。`crontab -e` で10分ごとの1行を追加）:
+   ```
+   */10 * * * * cd /home/user/seisannkannri && /bin/bash scripts/auto-sync.sh >> /home/user/seisannkannri/backups/autosync.log 2>&1
+   ```
+   `scripts/auto-sync.sh` はアプリコンテナの中から内部エンドポイント(`/api/cron/gsheets`)を叩くので、公開ポート設定に依存しません。トークンはコンテナの外に出ません。
+3. ログは `backups/autosync.log` に残ります（`imported`/`updated`/`skipped` の件数）。手動の「取込」ボタンもそのまま使えます。
+
 ### 9. 切り替え（Vercel から）
 1. 上記で起動・データ移行し、**ログイン・カレンダー表示・予定追加・画像アップロード・Sheets同期**を確認。
 2. 利用者に新URL `http://192.168.1.252` を案内。

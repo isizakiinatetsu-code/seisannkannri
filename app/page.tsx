@@ -559,7 +559,7 @@ export default function HomePage() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-8 h-8 object-contain rounded bg-white p-0.5 flex-shrink-0" />
           <div className="min-w-0">
-            <div className="font-bold text-xs leading-tight">INATETSU納入管理カレンダー</div>
+            <div className="font-bold text-xs leading-tight">INATETSU<br />納入管理カレンダー</div>
             <div className="text-xs text-white/50">Delivery Management</div>
           </div>
         </div>
