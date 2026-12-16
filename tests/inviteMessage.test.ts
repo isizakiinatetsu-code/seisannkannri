@@ -18,3 +18,14 @@ test('本文に主要な案内文言が含まれる', () => {
   assert.ok(m.text.includes('アカウントが作成されました'));
   assert.ok(m.text.includes('パスワードを設定'));
 });
+
+test('ログインIDを渡すと本文に「ログインID: 〇〇」が入る', () => {
+  const m = buildInviteMessage('http://x/y', 'tanaka');
+  assert.ok(m.text.includes('ログインID'));
+  assert.ok(m.text.includes('tanaka'));
+});
+
+test('ログインID未指定なら「ログインID」の行は入らない', () => {
+  const m = buildInviteMessage('http://x/y');
+  assert.ok(!m.text.includes('ログインID'));
+});

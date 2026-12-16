@@ -60,8 +60,9 @@ async function sendViaGmailApi(to: string, subject: string, text: string): Promi
 export async function sendInviteEmail(
   to: string,
   link: string,
+  loginId?: string | null,
 ): Promise<{ ok: boolean; reason?: string }> {
-  const { subject, text } = buildInviteMessage(link);
+  const { subject, text } = buildInviteMessage(link, loginId);
 
   // 1) SMTP が設定されていれば優先（アプリパスワード方式）
   if (process.env.SMTP_USER && process.env.SMTP_PASS) {

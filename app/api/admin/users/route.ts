@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
 
     let emailSent = false;
     if (email) {
-      const r = await sendInviteEmail(email, link);
+      const r = await sendInviteEmail(email, link, user.loginId);
       emailSent = r.ok;
     }
     return NextResponse.json({ user, inviteLink: link, qrDataUrl, emailSent }, { status: 201 });

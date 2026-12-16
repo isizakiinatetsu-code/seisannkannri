@@ -263,21 +263,27 @@ export default function DeliveryModal({
     </label>
   );
 
-  // 左ビューア：荷下ろし写真アップロード欄
+  // 左ビューア：荷下ろし写真アップロード欄（カメラ＝1枚ずつ / ギャラリー＝複数まとめて）
   const photoDropzone = (
-    <label
-      onDragOver={e => { e.preventDefault(); setPhotoDragOver(true); }}
-      onDragLeave={() => setPhotoDragOver(false)}
-      onDrop={handlePhotoDrop}
-      className={`border-2 border-dashed rounded-lg p-4 flex flex-col items-center justify-center gap-1 cursor-pointer bg-white transition-colors ${photoDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-400'}`}
-    >
-      <Icon name={uploadingPhoto ? 'spinner' : photoDragOver ? 'download' : 'camera'} size={22} className={uploadingPhoto ? 'animate-spin text-gray-400' : 'text-gray-400'} />
-      <span className="text-sm text-gray-600">
-        {uploadingPhoto ? 'アップロード中...' : photoDragOver ? 'ここにドロップ' : photos.length > 0 ? '写真を追加（カメラで撮影）' : '写真を撮る（荷受けの証拠）'}
-      </span>
-      <span className="text-xs text-gray-400">タップでカメラが起動。写真を選ぶこともできます</span>
-      <input type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={handlePhotoUpload} disabled={uploadingPhoto} />
-    </label>
+    <div className="flex flex-col gap-2">
+      <label
+        onDragOver={e => { e.preventDefault(); setPhotoDragOver(true); }}
+        onDragLeave={() => setPhotoDragOver(false)}
+        onDrop={handlePhotoDrop}
+        className={`border-2 border-dashed rounded-lg p-4 flex flex-col items-center justify-center gap-1 cursor-pointer bg-white transition-colors ${photoDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-400'}`}
+      >
+        <Icon name={uploadingPhoto ? 'spinner' : photoDragOver ? 'download' : 'camera'} size={22} className={uploadingPhoto ? 'animate-spin text-gray-400' : 'text-gray-400'} />
+        <span className="text-sm text-gray-600">
+          {uploadingPhoto ? 'アップロード中...' : photoDragOver ? 'ここにドロップ' : photos.length > 0 ? '写真を追加（カメラで撮影）' : '写真を撮る（荷受けの証拠）'}
+        </span>
+        <span className="text-xs text-gray-400">タップでカメラが起動。何枚でも追加できます</span>
+        <input type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={handlePhotoUpload} disabled={uploadingPhoto} />
+      </label>
+      <label className="text-xs font-bold text-blue-600 hover:underline cursor-pointer text-center py-1">
+        🖼 ギャラリーから選ぶ（複数まとめてOK）
+        <input type="file" accept="image/*" multiple className="hidden" onChange={handlePhotoUpload} disabled={uploadingPhoto} />
+      </label>
+    </div>
   );
 
   return (

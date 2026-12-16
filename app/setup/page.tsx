@@ -1,5 +1,5 @@
 'use client';
-import { Suspense, useState } from 'react';
+import { Suspense, useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { generatePassword } from '@/lib/passwordGen';
 
@@ -23,6 +23,21 @@ function SetupForm() {
   const [loading, setLoading] = useState(false);
   const [generated, setGenerated] = useState('');
   const [copied, setCopied] = useState(false);
+  const [loginId, setLoginId] = useState('');
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    fetch(`/api/invite/info?token=${encodeURIComponent(token)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d && typeof d.loginId === 'string') setLoginId(d.loginId);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   function handleGenerate() {
     const p = generatePassword();
@@ -92,6 +107,23 @@ function SetupForm() {
           </p>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
+            {loginId && (
+              <div
+                style={{
+                  background: 'var(--card, rgba(0,0,0,0.04))',
+                  border: '1px solid var(--line, rgba(0,0,0,0.15))',
+                  borderRadius: 8,
+                  padding: 10,
+                }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--t3)', marginBottom: 2 }}>
+                  あなたのログインID（ログイン時に使います。控えてください）
+                </div>
+                <code style={{ fontSize: 16, fontWeight: 700, color: 'var(--t1)', wordBreak: 'break-all' }}>
+                  {loginId}
+                </code>
+              </div>
+            )}
             <input
               type="password"
               autoComplete="new-password"
