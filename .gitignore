@@ -47,6 +47,9 @@ next-env.d.ts
 # Uploaded files
 /public/uploads/
 
+# バックアップ出力（scripts/backup.sh が作る。サーバー上の実データ）
+/backups/
+
 # superpowers 実行の作業記録（ledger など。スクラッチ扱い）
 .superpowers/
 
