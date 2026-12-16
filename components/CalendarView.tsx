@@ -788,10 +788,10 @@ async function saveDayAsImage(
     }
   };
 
-  // 各列を描画。縦倍率vyを掛け、列の中身を縦方向に中央寄せ（はみ出さない範囲でいっぱいに広がる）。
+  // 各列を描画。縦倍率vyを掛け、列の中身は上そろえ（各工場の見出しが同じ高さから始まる）。
   layout.columns.forEach((col, ci) => {
     const x = pad + ci * (layout.colW + colGap);
-    let y = contentTop + Math.max(0, (Hc - col.h * vy) / 2);
+    let y = contentTop;
     col.blocks.forEach((b, bi) => {
       if (bi > 0) y += gapMin * vy;
       const h = b.h * vy;
