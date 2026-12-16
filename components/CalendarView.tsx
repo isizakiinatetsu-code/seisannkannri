@@ -618,33 +618,48 @@ async function saveDayAsImage(
   const Hc = H - contentTop - pad; // 列エリアの高さ
   const Wc = W - pad * 2;          // 列エリアの幅
 
-  // 指定列数へブロックを縦に振り分ける（見出しが列末に取り残されないようにする）。
-  const distribute = (cols: number) => {
-    const colW = (Wc - colGap * (cols - 1)) / cols;
-    const target = sumH / cols;
-    const columns: { blocks: Block[]; h: number }[] = [];
-    let cur: { blocks: Block[]; h: number } = { blocks: [], h: 0 };
-    for (const b of blocks) {
-      const lastIsHead = cur.blocks.length > 0 && cur.blocks[cur.blocks.length - 1].kind === 'head';
-      if (columns.length < cols - 1 && cur.h >= target && !lastIsHead) {
-        columns.push(cur); cur = { blocks: [], h: 0 };
-      }
-      const g = cur.blocks.length ? gapMin : 0;
-      cur.blocks.push(b); cur.h += g + b.h;
+  // グループ（工場＝降し場所）単位の「セクション」に束ねる。1つの工場の見出し＋カードは必ず
+  // ひとかたまりで扱い、列をまたいで分断しない（＝工場ごとに1列に並ぶ）。
+  const maxCols = 6;
+  type Section = { blocks: Block[]; h: number };
+  const sections: Section[] = [];
+  for (const b of blocks) {
+    if (b.kind === 'head') {
+      sections.push({ blocks: [b], h: b.h });
+    } else {
+      const sec = sections[sections.length - 1];
+      if (sec) { sec.blocks.push(b); sec.h += gapMin + b.h; }
+      else sections.push({ blocks: [b], h: b.h }); // 念のため（先頭が見出しでない場合）
     }
-    columns.push(cur);
+  }
+
+  // セクションを列へ割り当てる。
+  // ・工場数が列上限(6)以内なら「工場ごとに1列」。
+  // ・上限を超える日だけ、工場を分断せずにまとめて列へ詰める（高さがそろうように）。
+  const buildColumns = (): { colW: number; columns: Section[]; maxColH: number } => {
+    let columns: Section[];
+    if (sections.length <= maxCols) {
+      columns = sections.map(s => ({ blocks: s.blocks, h: s.h }));
+    } else {
+      const target = sumH / maxCols;
+      columns = [];
+      let cur: Section = { blocks: [], h: 0 };
+      for (const s of sections) {
+        if (cur.blocks.length > 0 && columns.length < maxCols - 1 && cur.h >= target) {
+          columns.push(cur); cur = { blocks: [], h: 0 };
+        }
+        const g = cur.blocks.length ? gapMin : 0;
+        cur.blocks.push(...s.blocks); cur.h += g + s.h;
+      }
+      columns.push(cur);
+    }
+    const n = Math.max(1, columns.length);
+    const colW = (Wc - colGap * (n - 1)) / n;
     const maxColH = Math.max(1, ...columns.map(c => c.h));
     return { colW, columns, maxColH };
   };
 
-  // 収まる最小の列数を採用（＝カードが自然なサイズに最も近い）。6列でも溢れる場合は6列で縮小。
-  const maxCols = 6;
-  let layout = distribute(1);
-  let cols = 1;
-  for (let c = 1; c <= maxCols; c++) {
-    layout = distribute(c); cols = c;
-    if (layout.maxColH <= Hc) break;
-  }
+  const layout = buildColumns();
   // 縦方向の倍率：列を高さいっぱいまで引き伸ばす（溢れる場合は1未満に縮小）。
   const vy = layout.maxColH <= Hc ? Math.min(capVy, Hc / layout.maxColH) : Hc / layout.maxColH;
 

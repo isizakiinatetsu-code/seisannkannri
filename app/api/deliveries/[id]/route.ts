@@ -71,8 +71,11 @@ export async function PATCH(
     values.push(id);
     let where = `id = $${values.length} and deleted is not true`;
     if (expectedUpdatedAt) {
+      // クライアントが持つ updated_at はミリ秒精度（JSのDate由来）。DBは now() のマイクロ秒精度で
+      // 保存されるため、そのまま等値比較すると末尾の精度差で常に食い違い、誰も編集していなくても
+      // 「競合」と誤判定されてしまう（＝納入済み/編集が保存できない）。ミリ秒に丸めて比較する。
       values.push(expectedUpdatedAt);
-      where += ` and updated_at = $${values.length}`;
+      where += ` and date_trunc('milliseconds', updated_at) = $${values.length}::timestamptz`;
     }
     const data = await one(
       `update deliveries set ${sets.join(', ')} where ${where} returning *`,
