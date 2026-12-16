@@ -1,6 +1,7 @@
 'use client';
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { generatePassword } from '@/lib/passwordGen';
 
 const MIN_LEN = 8;
 
@@ -20,6 +21,26 @@ function SetupForm() {
   const [pw2, setPw2] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [generated, setGenerated] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  function handleGenerate() {
+    const p = generatePassword();
+    setPw(p);
+    setPw2(p);
+    setGenerated(p);
+    setCopied(false);
+    setError('');
+  }
+
+  async function copyGenerated() {
+    try {
+      await navigator.clipboard.writeText(generated);
+      setCopied(true);
+    } catch {
+      /* コピー不可でも画面表示から控えられる */
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -88,6 +109,46 @@ function SetupForm() {
               placeholder="確認のためもう一度"
               className="field"
             />
+            <button
+              type="button"
+              onClick={handleGenerate}
+              className="w-full"
+              style={{
+                border: '1px solid var(--line, rgba(0,0,0,0.15))',
+                borderRadius: 8,
+                padding: '8px 0',
+                fontSize: 13,
+                color: 'var(--t2)',
+              }}
+            >
+              🎲 強力なパスワードを生成
+            </button>
+            {generated && (
+              <div
+                style={{
+                  background: 'var(--card, rgba(0,0,0,0.04))',
+                  border: '1px solid var(--line, rgba(0,0,0,0.15))',
+                  borderRadius: 8,
+                  padding: 10,
+                }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--t3)', marginBottom: 4 }}>
+                  生成したパスワード（控えてから設定してください）
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <code style={{ flex: 1, wordBreak: 'break-all', fontSize: 14, color: 'var(--t1)' }}>
+                    {generated}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={copyGenerated}
+                    style={{ fontSize: 12, color: 'var(--accent, #2563eb)', whiteSpace: 'nowrap' }}
+                  >
+                    {copied ? 'コピー済み' : 'コピー'}
+                  </button>
+                </div>
+              </div>
+            )}
             {error && (
               <p className="text-sm" style={{ color: 'var(--late-tx)' }}>
                 {error}
