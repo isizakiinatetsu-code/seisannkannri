@@ -280,7 +280,7 @@ export default function DeliveryModal({
         <input type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={handlePhotoUpload} disabled={uploadingPhoto} />
       </label>
       <label className="text-xs font-bold text-blue-600 hover:underline cursor-pointer text-center py-1">
-        🖼 ギャラリーから選ぶ（複数まとめてOK）
+        🖼 ファイル／ギャラリーから選ぶ（複数まとめてOK）
         <input type="file" accept="image/*" multiple className="hidden" onChange={handlePhotoUpload} disabled={uploadingPhoto} />
       </label>
     </div>
