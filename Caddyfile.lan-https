@@ -6,8 +6,8 @@
 	auto_https off
 }
 
-# すべてのホスト/IP宛のHTTPS(443)を、自己署名証明書で受けてアプリへ転送する。
-https:// {
+# 443番で、どのホスト/IP宛でも自己署名証明書でHTTPSを受けてアプリへ転送する。
+:443 {
 	encode zstd gzip
 	request_body {
 		max_size 25MB
