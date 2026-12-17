@@ -1,0 +1,42 @@
+# 既存の docker-compose.lan.yml に「HTTPSの入口(Caddy/443)」だけを足す追加ファイル。
+#
+# ねらい: カメラ（QR読み取り・その場撮影）を使う「共用端末」だけHTTPSにしたい。
+#   - 既存のHTTP設定（公開ポート等）はそのまま。全員のURLは変わらない。
+#   - HTTPSの入口(443)を追加し、共用端末だけ https://（サーバーIP） を使う。
+# このファイルは単体では使わず、必ず lan.yml と「2つの -f」で重ねて使う（既存設定を保つため）。
+#
+# 事前準備（常駐PCで一度だけ）:
+#   sh scripts/gen-lan-cert.sh 192.168.1.252        # 証明書を作る（certs/ ）
+#
+# 起動（HTTP据え置き＋HTTPS追加）:
+#   docker compose -f docker-compose.lan.yml -f docker-compose.https-add.yml up -d --build
+#
+# 元に戻す（HTTPSの入口だけ外す。HTTPはそのまま）:
+#   docker compose -f docker-compose.lan.yml -f docker-compose.https-add.yml down
+#   docker compose -f docker-compose.lan.yml up -d
+services:
+  # 既存appに1つだけ足す: HTTPも併用するため secure=false（HTTPSでも動作する）。
+  app:
+    environment:
+      COOKIE_SECURE: "false"
+
+  # HTTPSの入口。443でTLSを終端し、既存のappコンテナ(app:3000)へ転送する。
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile.lan-https:/etc/caddy/Caddyfile:ro   # 443のHTTPS入口の設定
+      - ./certs:/certs:ro                                # 自己署名証明書（gen-lan-cert.sh が作る）
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  caddy_data:
+  caddy_config:
