@@ -27,6 +27,7 @@ interface SearchFilters {
   date_from: string;
   date_to: string;
   status: string;
+  has_slip: string; // '' | 'yes' | 'no'（納入伝票の有無）
 }
 
 const emptyFilters: SearchFilters = {
@@ -38,6 +39,7 @@ const emptyFilters: SearchFilters = {
   date_from: '',
   date_to: '',
   status: '',
+  has_slip: '',
 };
 
 export default function HomePage() {
@@ -132,6 +134,7 @@ export default function HomePage() {
     if (f.date_from) params.set('date_from', f.date_from);
     if (f.date_to) params.set('date_to', f.date_to);
     if (f.status) params.set('status', f.status);
+    if (f.has_slip) params.set('has_slip', f.has_slip);
     return params.toString();
   }, []);
 

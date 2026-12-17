@@ -21,6 +21,7 @@ interface SlipItem {
   specification: string | null;
   vendor: string;
   unload_location: string | null;
+  notes: string | null;
   status: string;
 }
 
@@ -117,7 +118,7 @@ export default function SlipGallery({
       if (vendor && s.vendor !== vendor) return false;
       if (kw) {
         const hay = norm(
-          `${s.project_name} ${s.item} ${s.specification ?? ''} ${s.vendor} ${s.unload_location ?? ''}`,
+          `${s.project_name} ${s.item} ${s.specification ?? ''} ${s.vendor} ${s.unload_location ?? ''} ${s.notes ?? ''}`,
         );
         if (!hay.includes(kw)) return false;
       }
@@ -193,7 +194,7 @@ export default function SlipGallery({
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="キーワード（物件・品目・業者など）"
+              placeholder="キーワード（物件・品目・業者・備考など）"
               className="w-full pl-8 pr-7 py-1.5 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-200"
             />
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400"><Icon name="search" size={14} /></span>

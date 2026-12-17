@@ -28,6 +28,7 @@ interface SlipJoinRow {
   specification: string | null;
   vendor: string;
   unload_location: string | null;
+  notes: string | null;
   status: string;
   deleted: boolean | null;
 }
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
     const rows = (await query(
       `select s.id, s.delivery_id, s.slip_image_path, s.created_at,
               d.delivery_date, d.delivery_time, d.project_name, d.item, d.specification,
-              d.vendor, d.unload_location, d.status, d.deleted
+              d.vendor, d.unload_location, d.notes, d.status, d.deleted
        from delivery_slips s
        join deliveries d on d.id = s.delivery_id
        order by s.id asc`,
@@ -71,6 +72,7 @@ export async function GET(req: NextRequest) {
         specification: s.specification,
         vendor: s.vendor,
         unload_location: s.unload_location,
+        notes: s.notes,
         status: s.status,
       }));
 

@@ -20,6 +20,9 @@ export interface DeliveriesQueryParams {
   vendor?: string | null;
   unload_location?: string | null;
   status?: string | null;
+  // 納入伝票の有無で絞る。'yes'=伝票あり / 'no'=伝票なし / null=絞らない。
+  // 発注書(order_)・荷下ろし写真(recv_)は伝票に数えず、納入伝票(slip_)だけで判定する。
+  hasSlip?: 'yes' | 'no' | string | null;
   date_from?: string | null;
   date_to?: string | null;
   month?: string | null; // YYYY-MM
@@ -62,6 +65,16 @@ export function buildDeliveriesQuery(p: DeliveriesQueryParams): {
   if (p.vendor) where.push(ilike('vendor', p.vendor));
   if (p.unload_location) where.push(ilike('unload_location', p.unload_location));
   if (p.status) where.push(`status = ${bind(p.status)}`);
+
+  // 納入伝票の有無。納入伝票は delivery_slips のうちファイル名が slip_ で始まるものだけ
+  // （order_=発注書 / recv_=荷下ろし写真 は除く）。伝票ギャラリーと同じ判定にそろえる。
+  if (p.hasSlip === 'yes' || p.hasSlip === 'no') {
+    const neg = p.hasSlip === 'no' ? 'not ' : '';
+    where.push(
+      `${neg}exists (select 1 from delivery_slips s ` +
+        `where s.delivery_id = deliveries.id and s.slip_image_path ~ '/slip_[^/]*$')`,
+    );
+  }
 
   // 運用開始日より前には遡らない。date_from が開始日より後なら、そちらを下限にする。
   const floor =

@@ -11,6 +11,7 @@ interface SearchFilters {
   date_from: string;
   date_to: string;
   status: string;
+  has_slip: string; // '' | 'yes' | 'no'（納入伝票の有無）
 }
 
 interface Props {
@@ -59,7 +60,7 @@ export default function SearchPanel({ filters, onChange, onClose, total, vendors
   }
 
   function handleClear() {
-    const cleared = { q: '', project_name: '', item: '', vendor: '', unload_location: '', date_from: '', date_to: '', status: '' };
+    const cleared = { q: '', project_name: '', item: '', vendor: '', unload_location: '', date_from: '', date_to: '', status: '', has_slip: '' };
     setDraft(cleared);
     onChange(cleared);
   }
@@ -136,12 +137,21 @@ export default function SearchPanel({ filters, onChange, onClose, total, vendors
           <input type="date" value={draft.date_to} onChange={set('date_to')} className="input" />
         </div>
 
-        <div className="col-span-2">
+        <div>
           <label className="label">ステータス</label>
           <select value={draft.status} onChange={set('status')} className="input">
             <option value="">すべて</option>
             <option value="予定">予定</option>
             <option value="納入済み">納入済み</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="label">納入伝票</label>
+          <select value={draft.has_slip} onChange={set('has_slip')} className="input">
+            <option value="">すべて</option>
+            <option value="yes">伝票あり</option>
+            <option value="no">伝票なし</option>
           </select>
         </div>
       </div>

@@ -64,6 +64,23 @@ test('並び順は delivery_date, delivery_time nulls last, id', () => {
   );
 });
 
+test('has_slip=yes は納入伝票ありの EXISTS を付ける（発注書・荷下ろし写真は伝票に数えない）', () => {
+  const { sql } = buildDeliveriesQuery({ hasSlip: 'yes', implStartDate: IMPL });
+  assert.match(sql, /exists \(select 1 from delivery_slips/i);
+  assert.doesNotMatch(sql, /not exists/i);
+  assert.match(sql, /slip_/); // 納入伝票（slip_）だけを対象にする
+});
+
+test('has_slip=no は納入伝票なしの NOT EXISTS を付ける', () => {
+  const { sql } = buildDeliveriesQuery({ hasSlip: 'no', implStartDate: IMPL });
+  assert.match(sql, /not exists \(select 1 from delivery_slips/i);
+});
+
+test('has_slip 未指定なら伝票の条件を付けない', () => {
+  const { sql } = buildDeliveriesQuery({ implStartDate: IMPL });
+  assert.doesNotMatch(sql, /delivery_slips/i);
+});
+
 test('excludeDeleted で deleted=false を付ける', () => {
   const withDel = buildDeliveriesQuery({ excludeDeleted: true, implStartDate: IMPL });
   assert.match(withDel.sql, /deleted = false/);
