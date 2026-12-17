@@ -18,10 +18,14 @@
 #   docker compose -f docker-compose.lan.yml -f docker-compose.https-add.yml down
 #   docker compose -f docker-compose.lan.yml up -d
 services:
-  # 既存appに1つだけ足す: HTTPも併用するため secure=false（HTTPSでも動作する）。
+  # 既存appに足す: HTTPも併用するため secure=false。加えて証明書配布(/api/cert)用に
+  # ルート証明書を読めるよう certs を読み取り専用でマウントする（秘密鍵は配布しない）。
   app:
     environment:
       COOKIE_SECURE: "false"
+      CERT_FILE: /certs/rootCA.pem
+    volumes:
+      - ./certs:/certs:ro
 
   # HTTPSの入口。443でTLSを終端し、既存のappコンテナ(app:3000)へ転送する。
   caddy:
