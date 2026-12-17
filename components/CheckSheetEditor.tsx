@@ -166,6 +166,15 @@ export default function CheckSheetEditor({
   const strokesRef = useRef<Stroke[]>([]);
   const curRef = useRef<Stroke | null>(null);
   const dirtyRef = useRef(false);
+  // 指での拡大・移動（ピンチズーム/パン）。用紙(wrapper)をCSS transformで拡大する。
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef({ scale: 1, tx: 0, ty: 0 });
+  const gestureRef = useRef<
+    | { mode: 'pan'; sx: number; sy: number; tx0: number; ty0: number }
+    | { mode: 'pinch'; d0: number; s0: number; tx0: number; ty0: number; rl: number; rt: number; plx: number; ply: number }
+    | null
+  >(null);
+  const [zoom, setZoom] = useState(1);
 
   const [formType, setFormType] = useState<CheckFormType>('plate');
   const [color, setColor] = useState('#111111');
@@ -277,6 +286,67 @@ export default function CheckSheetEditor({
     redrawInk();
   }
   function onPointerUp() { curRef.current = null; }
+
+  // --- 指での拡大・移動（ピンチズーム/パン）。Apple Pencilの手書きとは別系統 ---
+  const applyView = () => {
+    const w = wrapperRef.current;
+    if (!w) return;
+    const v = viewRef.current;
+    w.style.transform = `translate(${v.tx}px, ${v.ty}px) scale(${v.scale})`;
+  };
+  const resetView = () => { viewRef.current = { scale: 1, tx: 0, ty: 0 }; applyView(); setZoom(1); };
+  const zoomBy = (f: number) => {
+    const v = viewRef.current;
+    v.scale = Math.min(4, Math.max(1, Math.round(v.scale * f * 10) / 10));
+    if (v.scale <= 1) { v.tx = 0; v.ty = 0; }
+    applyView();
+    setZoom(v.scale);
+  };
+  const touchDist = (a: React.Touch, b: React.Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  function onTouchStart(e: React.TouchEvent) {
+    if (e.touches.length === 2) {
+      const w = wrapperRef.current;
+      if (!w) return;
+      const r = w.getBoundingClientRect();
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const v = viewRef.current;
+      gestureRef.current = {
+        mode: 'pinch', d0: touchDist(e.touches[0], e.touches[1]), s0: v.scale, tx0: v.tx, ty0: v.ty,
+        rl: r.left, rt: r.top, plx: (mx - r.left) / v.scale, ply: (my - r.top) / v.scale,
+      };
+    } else if (e.touches.length === 1 && viewRef.current.scale > 1) {
+      // 拡大中のみ1本指で移動（等倍のときは何もしない）
+      const v = viewRef.current;
+      gestureRef.current = { mode: 'pan', sx: e.touches[0].clientX, sy: e.touches[0].clientY, tx0: v.tx, ty0: v.ty };
+    }
+  }
+  function onTouchMove(e: React.TouchEvent) {
+    const g = gestureRef.current;
+    if (!g) return;
+    const v = viewRef.current;
+    if (g.mode === 'pinch' && e.touches.length >= 2) {
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const s1 = Math.min(4, Math.max(1, (g.s0 * touchDist(e.touches[0], e.touches[1])) / g.d0));
+      v.scale = s1;
+      v.tx = g.tx0 + (mx - s1 * g.plx) - g.rl;
+      v.ty = g.ty0 + (my - s1 * g.ply) - g.rt;
+      applyView();
+    } else if (g.mode === 'pan' && e.touches.length === 1) {
+      v.tx = g.tx0 + (e.touches[0].clientX - g.sx);
+      v.ty = g.ty0 + (e.touches[0].clientY - g.sy);
+      applyView();
+    }
+  }
+  function onTouchEnd(e: React.TouchEvent) {
+    gestureRef.current = null;
+    if (e.touches.length === 0) {
+      const v = viewRef.current;
+      if (v.scale <= 1.01) { viewRef.current = { scale: 1, tx: 0, ty: 0 }; applyView(); }
+      setZoom(Math.round(viewRef.current.scale * 10) / 10);
+    }
+  }
 
   function undo() { strokesRef.current.pop(); redrawInk(); dirtyRef.current = true; }
   function clearAll() {
@@ -400,6 +470,10 @@ export default function CheckSheetEditor({
         <button className={toolBtn(mode === 'stamp')} onClick={() => setMode('stamp')}>石﨑印</button>
         <button className={toolBtn(false)} onClick={undo}><Icon name="undo" size={16} /> 戻す</button>
         <button className={toolBtn(false)} onClick={clearAll}>全消し</button>
+        <span className="w-px h-6 bg-gray-300" />
+        <button className={toolBtn(false)} onClick={() => zoomBy(1 / 1.25)} aria-label="縮小">−</button>
+        <button className={toolBtn(zoom > 1)} onClick={resetView}>{Math.round(zoom * 100)}%</button>
+        <button className={toolBtn(false)} onClick={() => zoomBy(1.25)} aria-label="拡大">＋</button>
         <div className="ml-auto flex items-center gap-2">
           {savedAt && !saving && <span className="text-xs text-gray-400">保存済み</span>}
           {canEdit && (
@@ -415,16 +489,27 @@ export default function CheckSheetEditor({
 
       {mode === 'stamp' && <div className="flex-shrink-0 bg-blue-50 text-blue-700 text-sm text-center py-1">押したい場所をタップしてください</div>}
 
-      {/* キャンバス領域 */}
-      <div className="flex-1 overflow-auto p-4 flex justify-center items-start">
+      {/* キャンバス領域。指でピンチ拡大(2本)・移動(1本)、Apple Pencilで手書き。 */}
+      <div
+        className="flex-1 overflow-hidden p-4 flex justify-center items-start"
+        style={{ touchAction: 'none' }}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
+      >
         {loading ? (
           <div className="text-gray-400 flex items-center gap-2 mt-10"><Icon name="spinner" size={24} className="animate-spin" /> 読み込み中...</div>
         ) : (
-          <div className="relative bg-white shadow" style={{ width: '100%', maxWidth: 820 }}>
+          <div
+            ref={wrapperRef}
+            className="relative bg-white shadow"
+            style={{ width: '100%', maxWidth: 820, transformOrigin: '0 0', willChange: 'transform' }}
+          >
             <canvas ref={bgRef} style={{ width: '100%', height: 'auto', display: 'block' }} />
             <canvas
               ref={inkRef}
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'pan-y', cursor: 'crosshair', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none', cursor: 'crosshair', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
