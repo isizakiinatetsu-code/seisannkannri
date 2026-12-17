@@ -11,6 +11,9 @@
 # 起動（HTTP据え置き＋HTTPS追加）:
 #   docker compose -f docker-compose.lan.yml -f docker-compose.https-add.yml up -d --build
 #
+# HTTPSの公開ポートは既定8443（443は常駐PCの別アプリ docker-nginx が使用中のため）。
+# アクセスは https://（サーバーIP）:8443 。別ポートにしたいときは .env に HTTPS_PORT=... を設定。
+#
 # 元に戻す（HTTPSの入口だけ外す。HTTPはそのまま）:
 #   docker compose -f docker-compose.lan.yml -f docker-compose.https-add.yml down
 #   docker compose -f docker-compose.lan.yml up -d
@@ -26,8 +29,10 @@ services:
     restart: unless-stopped
     depends_on: [app]
     ports:
-      - "443:443"
-      - "443:443/udp"
+      # 外側=ホスト公開ポート(既定8443) / 内側=caddyコンテナの443。
+      # 443は別アプリ(docker-nginx)が使用中のため既定を8443にしている。
+      - "${HTTPS_PORT:-8443}:443"
+      - "${HTTPS_PORT:-8443}:443/udp"
     volumes:
       - ./Caddyfile.lan-https:/etc/caddy/Caddyfile:ro   # 443のHTTPS入口の設定
       - ./certs:/certs:ro                                # 自己署名証明書（gen-lan-cert.sh が作る）

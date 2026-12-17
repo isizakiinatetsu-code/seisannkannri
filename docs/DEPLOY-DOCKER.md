@@ -166,7 +166,8 @@ docker run --rm -v (docker volume ls --format "{{.Name}}" | Select-String "slips
 ### 10. カメラ(QR)用に「共用端末だけ」HTTPSを併設する（自己署名証明書）
 
 カメラを使う機能（**QR読み取り・その場撮影**）はHTTPSでないと動きません。ただし全端末を変える必要はなく、
-**HTTP(1229)は全員そのまま**にして、**HTTPS(443)を追加**し、カメラを使う**共用端末だけ**をHTTPSにします。
+**HTTP(1229)は全員そのまま**にして、**HTTPS(8443)を追加**し、カメラを使う**共用端末だけ**をHTTPSにします。
+（443番は常駐PCの別アプリ `docker-nginx` が使用中のため、既定で8443番を使います）
 
 使うファイル: [`docker-compose.https-add.yml`](../docker-compose.https-add.yml)（既存のlan.ymlに重ねる追加分） / [`Caddyfile.lan-https`](../Caddyfile.lan-https) / [`scripts/gen-lan-cert.sh`](../scripts/gen-lan-cert.sh)。
 既存のHTTP設定（ポート等）とデータ（DB・画像）はそのまま使います。
@@ -178,7 +179,7 @@ sh scripts/gen-lan-cert.sh 192.168.1.252
 docker compose -f docker-compose.lan.yml -f docker-compose.https-add.yml up -d --build
 ```
 
-- 全員のURLは **`http://192.168.1.252:1229`（据え置き・設定不要）**。カメラを使う共用端末だけ **`https://192.168.1.252`**。
+- 全員のURLは **`http://192.168.1.252:1229`（据え置き・設定不要）**。カメラを使う共用端末だけ **`https://192.168.1.252:8443`**。
 - 共用端末にだけ **`certs/rootCA.pem`** を入れて「信頼」する（各端末の手順は成果物
   [`成果物/社内HTTPS化ガイド_2026-12-17.md`](../成果物/社内HTTPS化ガイド_2026-12-17.md) 参照）。他の端末は作業不要。
 - 既存の `lan.yml` を置き換えず重ねるので、現在のポート・環境・データは保たれる。併用のため `COOKIE_SECURE` は追加分で `false` に固定（HTTPSでも動作）。
