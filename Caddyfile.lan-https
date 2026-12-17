@@ -1,0 +1,24 @@
+# 社内LAN用のHTTPS設定（自己署名証明書・方式A）。
+# インターネットには公開しない。Let's Encrypt（ACME）は使わず、
+# scripts/gen-lan-cert.sh で作った証明書（certs/）を提示する。
+{
+	# ローカルLAN専用。自動HTTPS（ACMEでの証明書取得）を止める。
+	auto_https off
+}
+
+# HTTPで来たらHTTPSへ誘導（古いブックマーク対策）。
+http:// {
+	redir https://{host}{uri}
+}
+
+# すべてのホスト/IP宛のHTTPSを、自己署名証明書で受けてアプリへ転送する。
+https:// {
+	encode zstd gzip
+	request_body {
+		max_size 25MB
+	}
+	tls /certs/fullchain.pem /certs/server.key
+	reverse_proxy app:3000 {
+		flush_interval -1
+	}
+}

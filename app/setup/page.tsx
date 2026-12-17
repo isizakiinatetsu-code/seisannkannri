@@ -18,7 +18,6 @@ function SetupForm() {
   const searchParams = useSearchParams();
   const token = searchParams.get('token') || '';
   const [pw, setPw] = useState('');
-  const [pw2, setPw2] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [generated, setGenerated] = useState('');
@@ -42,7 +41,6 @@ function SetupForm() {
   function handleGenerate() {
     const p = generatePassword();
     setPw(p);
-    setPw2(p);
     setGenerated(p);
     setCopied(false);
     setError('');
@@ -62,10 +60,6 @@ function SetupForm() {
     setError('');
     if (pw.length < MIN_LEN) {
       setError(`パスワードは${MIN_LEN}文字以上にしてください`);
-      return;
-    }
-    if (pw !== pw2) {
-      setError('パスワードが一致しません');
       return;
     }
     setLoading(true);
@@ -133,14 +127,6 @@ function SetupForm() {
               autoFocus
               className="field"
             />
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={pw2}
-              onChange={(e) => setPw2(e.target.value)}
-              placeholder="確認のためもう一度"
-              className="field"
-            />
             <button
               type="button"
               onClick={handleGenerate}
@@ -186,7 +172,7 @@ function SetupForm() {
                 {error}
               </p>
             )}
-            <button type="submit" disabled={loading || !pw || !pw2} className="btn-primary">
+            <button type="submit" disabled={loading || !pw} className="btn-primary">
               {loading ? '設定中...' : 'パスワードを設定してログイン'}
             </button>
           </form>

@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) {
         item: itemName,
         vendor: vendorName,
         specification: spec,
+        unload_location: normalizeUnloadLocation(body.unload_location),
       });
       const dup = await one<{ id: number; status: string }>(dq.sql, dq.values);
       if (dup) {
