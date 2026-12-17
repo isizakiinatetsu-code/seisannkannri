@@ -5,6 +5,7 @@ import { getCategoryColor } from '@/lib/constants';
 import { processToScanStyle, compressImage } from '@/lib/scanImage';
 import { formatDateTimeJst } from '@/lib/format';
 import Icon from '@/components/Icon';
+import CheckSheetEditor from '@/components/CheckSheetEditor';
 
 interface Props {
   delivery: Delivery;
@@ -47,6 +48,7 @@ export default function DeliveryModal({
   const [photoDragOver, setPhotoDragOver] = useState(false);
   const [previewId, setPreviewId] = useState<number | null>(null);
   const [viewerTab, setViewerTab] = useState<ViewerTab>('receipt');
+  const [checkOpen, setCheckOpen] = useState(false);
   const color = getCategoryColor(delivery.item);
   // 発注書(PDF)・荷下ろし確認写真・納入伝票は同じ表に入っており、ファイル名の頭で区別する。
   const orders = slips.filter(isOrderFile);
@@ -287,6 +289,7 @@ export default function DeliveryModal({
   );
 
   return (
+    <>
     <div className="fixed inset-0 z-50 flex bg-black/50" onClick={onClose}>
       <div
         onClick={e => e.stopPropagation()}
@@ -477,6 +480,15 @@ export default function DeliveryModal({
                 ? <span className="inline-flex items-center gap-1.5 text-gray-700"><Icon name="user" size={14} className="text-gray-400" /> {delivery.created_by}</span>
                 : <span className="text-gray-400">未登録（「編集する」から設定できます）</span>}
             </Row>
+            <div className="pt-2">
+              <button
+                onClick={() => setCheckOpen(true)}
+                className="w-full py-3 rounded-lg font-bold text-base inline-flex items-center justify-center gap-2 border-2"
+                style={{ borderColor: 'var(--navy)', color: 'var(--navy)' }}
+              >
+                <Icon name="edit" size={16} /> 入荷チェックシート（手書き）
+              </button>
+            </div>
           </div>
 
           {/* 操作（下部固定） */}
@@ -531,6 +543,17 @@ export default function DeliveryModal({
         </div>
       </div>
     </div>
+    {checkOpen && (
+      <CheckSheetEditor
+        deliveryId={delivery.id}
+        item={delivery.item}
+        projectName={delivery.project_name}
+        deliveryDate={delivery.delivery_date}
+        canEdit={canEdit}
+        onClose={() => setCheckOpen(false)}
+      />
+    )}
+    </>
   );
 }
 

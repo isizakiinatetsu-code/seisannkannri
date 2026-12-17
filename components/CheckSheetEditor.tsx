@@ -1,0 +1,456 @@
+'use client';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { CHECK_FORMS, type CheckFormType, type CheckRow } from '@/lib/checkSheet';
+import Icon from '@/components/Icon';
+
+// 材料入荷チェックシートの手書きエディタ。
+// - 背景キャンバス(bg)に様式フォームを描画（消えない）、前面キャンバス(ink)に手書き。
+// - Apple Pencil(pen) と マウスで描ける。指(touch)は無視＝手をついて書ける(palm rejection)。
+// - ペン色3・太さ3・消しゴム・戻す・全消し・石﨑印・保存・PDF・印刷。
+// - 手書きはストローク(JSON)で保存し、再び開いて追記・修正できる。
+
+const W = 820; // 論理幅（描画座標の基準）。実表示はCSSで伸縮。
+const COLORS = [
+  { key: '#111111', label: '黒' },
+  { key: '#c0392b', label: '赤' },
+  { key: '#1f6fb0', label: '青' },
+];
+const WIDTHS = [
+  { w: 2, label: '細' },
+  { w: 4, label: '中' },
+  { w: 8, label: '太' },
+];
+
+type Stroke =
+  | { t: 'p' | 'e'; c: string; w: number; pts: [number, number][] }
+  | { t: 's'; x: number; y: number };
+
+interface Props {
+  deliveryId: number;
+  item: string;
+  projectName: string;
+  deliveryDate: string;
+  canEdit: boolean;
+  onClose: () => void;
+}
+
+// 様式フォームを bg キャンバスに描画し、全体の高さ(px)を返す。
+function layoutForm(ctx: CanvasRenderingContext2D, type: CheckFormType, draw: boolean): number {
+  const form = CHECK_FORMS[type];
+  const PAD = 26;
+  const LABEL_X = PAD;
+  const VAL_X = PAD + 110;
+  const RIGHT = W - PAD;
+  const LH = 30; // 行の高さ
+  const BOX = 16;
+  let y = PAD;
+
+  const line = (x1: number, x2: number, yy: number) => {
+    if (!draw) return;
+    ctx.strokeStyle = '#999';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x1, yy);
+    ctx.lineTo(x2, yy);
+    ctx.stroke();
+  };
+  const text = (s: string, x: number, yy: number, color = '#333', size = 15, align: CanvasTextAlign = 'left') => {
+    if (!draw) return;
+    ctx.fillStyle = color;
+    ctx.font = `${size}px sans-serif`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(s, x, yy);
+  };
+  const box = (x: number, yy: number) => {
+    if (draw) {
+      ctx.strokeStyle = '#333';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(x, yy - BOX / 2, BOX, BOX);
+    }
+  };
+
+  // タイトル
+  text(`材料入荷チェックシート（${form.title}）`, W / 2, y + 6, '#111', 19, 'center');
+  y += 40;
+  // ヘッダ（物件名 / 納入日 / 荷受担当者）すべて空欄（手書き）
+  text('物件名', LABEL_X, y, '#444', 14);
+  line(LABEL_X + 52, LABEL_X + 300, y + 10);
+  text('納入日', LABEL_X + 330, y, '#444', 14);
+  line(LABEL_X + 382, LABEL_X + 430, y + 10);
+  text('月', LABEL_X + 436, y, '#444', 14);
+  line(LABEL_X + 456, LABEL_X + 500, y + 10);
+  text('日', LABEL_X + 506, y, '#444', 14);
+  y += LH;
+  text('荷受担当者', LABEL_X, y, '#444', 14);
+  line(LABEL_X + 78, LABEL_X + 300, y + 10);
+  y += LH;
+  if (draw) {
+    ctx.strokeStyle = '#e0e0e0';
+    ctx.beginPath();
+    ctx.moveTo(PAD, y - 6);
+    ctx.lineTo(RIGHT, y - 6);
+    ctx.stroke();
+  }
+  y += 6;
+
+  const measure = (s: string, size = 14) => {
+    ctx.font = `${size}px sans-serif`;
+    return ctx.measureText(s).width;
+  };
+  // 行を1本描く（ラベル＋選択肢の折返し／記入欄）
+  const drawRow = (row: CheckRow, indent = 0): void => {
+    const lx = LABEL_X + indent;
+    const labelSize = indent ? 13 : 14;
+    // 子行はラベルが長い（例「サムスチールチェッカーで確認」）ため、チェック位置を
+    // ラベル幅に合わせて動的に決め、文字とチェック欄が重ならないようにする。
+    const startX = indent ? lx + Math.max(measure(row.label, labelSize) + 14, 150) : VAL_X;
+    let x = startX;
+    text(row.label, lx, y, indent ? '#777' : '#444', labelSize);
+
+    if (row.sub) {
+      y += 2;
+      for (const s of row.sub) {
+        drawRow(s, 18);
+      }
+      return;
+    }
+
+    if (row.hint) {
+      text(row.hint, startX, y, '#888', 13);
+      x = startX + measure(row.hint, 13) + 10;
+    }
+    if (row.boxes) {
+      for (const opt of row.boxes) {
+        const itemW = BOX + 6 + measure(opt) + 22;
+        if (x + itemW > RIGHT) {
+          y += LH;
+          x = startX;
+        }
+        box(x, y);
+        text(opt, x + BOX + 6, y, '#333', 14);
+        x += itemW;
+      }
+    }
+    if (row.note) {
+      y += LH;
+      text(`※ ${row.note}`, startX, y, '#888', 12);
+    }
+    if (row.text) {
+      // 記入欄（下線）
+      line(x + 4, RIGHT, y + 10);
+    }
+    y += LH;
+  };
+
+  for (const row of form.rows) {
+    drawRow(row);
+    if (draw) {
+      ctx.strokeStyle = '#eee';
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(PAD, y - LH / 2 + 2);
+      ctx.lineTo(RIGHT, y - LH / 2 + 2);
+      ctx.stroke();
+    }
+  }
+  y += PAD;
+  return y;
+}
+
+export default function CheckSheetEditor({
+  deliveryId, item, projectName, deliveryDate, canEdit, onClose,
+}: Props) {
+  const bgRef = useRef<HTMLCanvasElement>(null);
+  const inkRef = useRef<HTMLCanvasElement>(null);
+  const strokesRef = useRef<Stroke[]>([]);
+  const curRef = useRef<Stroke | null>(null);
+  const dirtyRef = useRef(false);
+
+  const [formType, setFormType] = useState<CheckFormType>('plate');
+  const [color, setColor] = useState('#111111');
+  const [width, setWidth] = useState(4);
+  const [mode, setMode] = useState<'pen' | 'erase' | 'stamp'>('pen');
+  const [height, setHeight] = useState(1000);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+
+  // 既存シートの読み込み＋様式の自動選択
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/deliveries/${deliveryId}/check-sheet`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!alive) return;
+        if (d?.sheet) {
+          setFormType(d.sheet.form_type as CheckFormType);
+          const s = d.sheet.strokes;
+          strokesRef.current = Array.isArray(s) ? s : [];
+          if (d.sheet.updated_at) setSavedAt(d.sheet.updated_at);
+        } else if (d?.suggestedFormType) {
+          setFormType(d.suggestedFormType as CheckFormType);
+        }
+      })
+      .catch(() => {})
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [deliveryId]);
+
+  const dpr = () => Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+
+  // 背景フォームの描画（様式変更時・初期）
+  const drawBg = useCallback(() => {
+    const bg = bgRef.current;
+    if (!bg) return;
+    const mctx = bg.getContext('2d');
+    if (!mctx) return;
+    // まず高さを測る
+    const h = layoutForm(mctx, formType, false);
+    setHeight(h);
+    const ratio = dpr();
+    bg.width = W * ratio;
+    bg.height = h * ratio;
+    const ink = inkRef.current;
+    if (ink) { ink.width = W * ratio; ink.height = h * ratio; }
+    const ctx = bg.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, h);
+    layoutForm(ctx, formType, true);
+    redrawInk();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formType]);
+
+  const redrawInk = useCallback(() => {
+    const ink = inkRef.current;
+    if (!ink) return;
+    const ctx = ink.getContext('2d');
+    if (!ctx) return;
+    const ratio = dpr();
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, ink.width, ink.height);
+    for (const s of strokesRef.current) {
+      if (s.t === 's') {
+        drawStamp(ctx, s.x, s.y);
+        continue;
+      }
+      ctx.globalCompositeOperation = s.t === 'e' ? 'destination-out' : 'source-over';
+      ctx.strokeStyle = s.c;
+      ctx.lineWidth = s.w;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      s.pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      if (s.pts.length === 1) { ctx.lineTo(s.pts[0][0] + 0.1, s.pts[0][1] + 0.1); }
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }, []);
+
+  useEffect(() => { if (!loading) drawBg(); }, [loading, drawBg]);
+
+  function toLogical(e: React.PointerEvent): [number, number] {
+    const rect = inkRef.current!.getBoundingClientRect();
+    return [((e.clientX - rect.left) / rect.width) * W, ((e.clientY - rect.top) / rect.height) * height];
+  }
+
+  function onPointerDown(e: React.PointerEvent) {
+    if (!canEdit) return;
+    if (e.pointerType === 'touch') return; // 指・手のひらは無視
+    const [x, y] = toLogical(e);
+    if (mode === 'stamp') {
+      strokesRef.current.push({ t: 's', x, y });
+      dirtyRef.current = true;
+      setMode('pen');
+      redrawInk();
+      return;
+    }
+    inkRef.current!.setPointerCapture(e.pointerId);
+    curRef.current = { t: mode === 'erase' ? 'e' : 'p', c: color, w: mode === 'erase' ? 20 : width, pts: [[x, y]] };
+    strokesRef.current.push(curRef.current);
+    dirtyRef.current = true;
+    redrawInk();
+  }
+  function onPointerMove(e: React.PointerEvent) {
+    const cur = curRef.current;
+    if (!cur || cur.t === 's') return;
+    const [x, y] = toLogical(e);
+    cur.pts.push([x, y]);
+    redrawInk();
+  }
+  function onPointerUp() { curRef.current = null; }
+
+  function undo() { strokesRef.current.pop(); redrawInk(); dirtyRef.current = true; }
+  function clearAll() {
+    if (!strokesRef.current.length) return;
+    if (!confirm('手書きをすべて消しますか？')) return;
+    strokesRef.current = [];
+    redrawInk();
+    dirtyRef.current = true;
+  }
+
+  function switchForm(t: CheckFormType) {
+    if (t === formType) return;
+    if (strokesRef.current.length && !confirm('様式を切り替えると手書きは消えます。よろしいですか？')) return;
+    strokesRef.current = [];
+    dirtyRef.current = true;
+    setFormType(t);
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/deliveries/${deliveryId}/check-sheet`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ form_type: formType, strokes: strokesRef.current }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) {
+        dirtyRef.current = false;
+        setSavedAt(d?.sheet?.updated_at ?? new Date().toISOString());
+      } else {
+        alert(d?.error ?? '保存に失敗しました');
+      }
+    } catch {
+      alert('保存に失敗しました。通信環境を確認してください。');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // 背景＋手書きを1枚に合成した画像(dataURL)を作る
+  function composite(): string | null {
+    const bg = bgRef.current, ink = inkRef.current;
+    if (!bg || !ink) return null;
+    const out = document.createElement('canvas');
+    out.width = bg.width;
+    out.height = bg.height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(bg, 0, 0);
+    ctx.drawImage(ink, 0, 0);
+    return out.toDataURL('image/png');
+  }
+
+  async function downloadPdf() {
+    const dataUrl = composite();
+    if (!dataUrl) return;
+    const { jsPDF } = await import('jspdf');
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const margin = 8;
+    const maxW = pageW - margin * 2;
+    const ratio = maxW / W;
+    const imgH = height * ratio;
+    doc.addImage(dataUrl, 'PNG', margin, margin, maxW, Math.min(imgH, pageH - margin * 2));
+    doc.save(`材料入荷チェックシート_${projectName || ''}_${deliveryDate || ''}.pdf`);
+  }
+
+  function print() {
+    const dataUrl = composite();
+    if (!dataUrl) return;
+    const w = window.open('', '_blank');
+    if (!w) { alert('印刷ウィンドウを開けませんでした'); return; }
+    w.document.write(
+      `<html><head><title>材料入荷チェックシート</title></head><body style="margin:0">` +
+      `<img src="${dataUrl}" style="width:100%" onload="window.print()"/></body></html>`,
+    );
+    w.document.close();
+  }
+
+  function handleClose() {
+    if (dirtyRef.current && !confirm('保存していない手書きがあります。閉じますか？')) return;
+    onClose();
+  }
+
+  const toolBtn = (active: boolean) =>
+    `inline-flex items-center gap-1 px-3 py-2 rounded-lg border text-sm ${active ? 'bg-blue-50 border-blue-500 text-blue-700' : 'border-gray-300 text-gray-700 bg-white'}`;
+
+  return (
+    <div className="fixed inset-0 z-[60] bg-gray-100 flex flex-col">
+      {/* ツールバー */}
+      <div className="flex-shrink-0 bg-white border-b px-3 py-2 flex items-center gap-2 flex-wrap">
+        <div className="flex gap-1">
+          <button className={toolBtn(formType === 'plate')} onClick={() => switchForm('plate')}>鋼板用</button>
+          <button className={toolBtn(formType === 'steel')} onClick={() => switchForm('steel')}>鋼材用</button>
+        </div>
+        <span className="w-px h-6 bg-gray-300" />
+        <span className="text-xs text-gray-500">色</span>
+        {COLORS.map((c) => (
+          <button
+            key={c.key}
+            aria-label={c.label}
+            onClick={() => { setColor(c.key); setMode('pen'); }}
+            className={`w-7 h-7 rounded-full border-2 ${color === c.key && mode === 'pen' ? 'border-blue-500' : 'border-gray-200'}`}
+            style={{ background: c.key }}
+          />
+        ))}
+        <span className="text-xs text-gray-500 ml-1">太さ</span>
+        {WIDTHS.map((x) => (
+          <button key={x.w} onClick={() => setWidth(x.w)} className={toolBtn(width === x.w)}>{x.label}</button>
+        ))}
+        <span className="w-px h-6 bg-gray-300" />
+        <button className={toolBtn(mode === 'pen')} onClick={() => setMode('pen')}><Icon name="edit" size={16} /> ペン</button>
+        <button className={toolBtn(mode === 'erase')} onClick={() => setMode('erase')}>消しゴム</button>
+        <button className={toolBtn(mode === 'stamp')} onClick={() => setMode('stamp')}>石﨑印</button>
+        <button className={toolBtn(false)} onClick={undo}><Icon name="undo" size={16} /> 戻す</button>
+        <button className={toolBtn(false)} onClick={clearAll}>全消し</button>
+        <div className="ml-auto flex items-center gap-2">
+          {savedAt && !saving && <span className="text-xs text-gray-400">保存済み</span>}
+          {canEdit && (
+            <button onClick={save} disabled={saving} className="inline-flex items-center gap-1 px-4 py-2 rounded-lg text-white text-sm font-bold disabled:opacity-50" style={{ background: 'var(--success, #16a34a)' }}>
+              <Icon name={saving ? 'spinner' : 'check'} size={16} className={saving ? 'animate-spin' : ''} /> {saving ? '保存中...' : '保存'}
+            </button>
+          )}
+          <button onClick={downloadPdf} className={toolBtn(false)}><Icon name="document" size={16} /> PDF</button>
+          <button onClick={print} className={toolBtn(false)}>印刷</button>
+          <button onClick={handleClose} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-gray-700 bg-white text-sm"><Icon name="close" size={16} /> 閉じる</button>
+        </div>
+      </div>
+
+      {mode === 'stamp' && <div className="flex-shrink-0 bg-blue-50 text-blue-700 text-sm text-center py-1">押したい場所をタップしてください</div>}
+
+      {/* キャンバス領域 */}
+      <div className="flex-1 overflow-auto p-4 flex justify-center">
+        {loading ? (
+          <div className="text-gray-400 flex items-center gap-2 mt-10"><Icon name="spinner" size={24} className="animate-spin" /> 読み込み中...</div>
+        ) : (
+          <div className="relative bg-white shadow" style={{ width: '100%', maxWidth: 820 }}>
+            <canvas ref={bgRef} style={{ width: '100%', height: 'auto', display: 'block' }} />
+            <canvas
+              ref={inkRef}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none', cursor: 'crosshair' }}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerLeave={onPointerUp}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// 石﨑の電子印（Claude作成の印鑑風。赤い丸＋縦書き「石」「﨑」）
+function drawStamp(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.21);
+  ctx.strokeStyle = '#c0392b';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(0, 0, 28, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#c0392b';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 19px "Yu Mincho", "Hiragino Mincho ProN", serif';
+  ctx.fillText('石', 0, -10);
+  ctx.fillText('﨑', 0, 12);
+  ctx.restore();
+}
