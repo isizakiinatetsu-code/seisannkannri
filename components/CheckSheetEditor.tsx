@@ -15,10 +15,12 @@ const COLORS = [
   { key: '#c0392b', label: '赤' },
   { key: '#1f6fb0', label: '青' },
 ];
+// ボールペン想定の細めの線幅（論理px, A4幅820基準。1px≈0.26mm）。
 const WIDTHS = [
-  { w: 2, label: '細' },
-  { w: 4, label: '中' },
-  { w: 8, label: '太' },
+  { w: 1, label: '極細' },
+  { w: 1.8, label: '細' },
+  { w: 2.8, label: '中' },
+  { w: 4, label: '太' },
 ];
 
 type Stroke =
@@ -174,7 +176,7 @@ export default function CheckSheetEditor({
 
   const [formType, setFormType] = useState<CheckFormType>('plate');
   const [color, setColor] = useState('#111111');
-  const [width, setWidth] = useState(4);
+  const [width, setWidth] = useState(1.8);
   const [mode, setMode] = useState<'pen' | 'erase' | 'stamp'>('pen');
   const [height, setHeight] = useState(A4H);
   const [loading, setLoading] = useState(true);
@@ -374,7 +376,10 @@ export default function CheckSheetEditor({
     `inline-flex items-center gap-1 px-3 py-2 rounded-lg border text-sm ${active ? 'bg-blue-50 border-blue-500 text-blue-700' : 'border-gray-300 text-gray-700 bg-white'}`;
 
   return (
-    <div className="fixed inset-0 z-[60] bg-gray-100 flex flex-col">
+    <div
+      className="fixed inset-0 z-[60] bg-gray-100 flex flex-col"
+      style={{ WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
+    >
       {/* ツールバー */}
       <div className="flex-shrink-0 bg-white border-b px-3 py-2 flex items-center gap-2 flex-wrap">
         <div className="flex gap-1">
@@ -418,7 +423,7 @@ export default function CheckSheetEditor({
       {mode === 'stamp' && <div className="flex-shrink-0 bg-blue-50 text-blue-700 text-sm text-center py-1">押したい場所をタップしてください</div>}
 
       {/* キャンバス領域 */}
-      <div className="flex-1 overflow-auto p-4 flex justify-center">
+      <div className="flex-1 overflow-auto p-4 flex justify-center items-start">
         {loading ? (
           <div className="text-gray-400 flex items-center gap-2 mt-10"><Icon name="spinner" size={24} className="animate-spin" /> 読み込み中...</div>
         ) : (
@@ -426,7 +431,7 @@ export default function CheckSheetEditor({
             <canvas ref={bgRef} style={{ width: '100%', height: 'auto', display: 'block' }} />
             <canvas
               ref={inkRef}
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none', cursor: 'crosshair' }}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none', cursor: 'crosshair', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
