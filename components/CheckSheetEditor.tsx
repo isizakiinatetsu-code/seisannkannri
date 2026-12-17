@@ -303,39 +303,58 @@ export default function CheckSheetEditor({
     setZoom(v.scale);
   };
   const touchDist = (a: React.Touch, b: React.Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  // GoodNotes流：Apple Pencil(stylus)は常に手書き（移動・拡大しない）。てのひら等の
+  // 大きな接触は無視。指＝移動(拡大中のみ)・2本指＝ピンチ拡大。
+  const isStylus = (t: React.Touch) => (t as unknown as { touchType?: string }).touchType === 'stylus';
+  const isPalm = (t: React.Touch) => {
+    const r = Math.max((t as unknown as { radiusX?: number }).radiusX ?? 0, (t as unknown as { radiusY?: number }).radiusY ?? 0);
+    return r > 45;
+  };
+  // 指だけを取り出す（Pencilのタッチ・てのひらは除外）
+  const fingersOf = (list: React.TouchList): React.Touch[] => {
+    const out: React.Touch[] = [];
+    for (let i = 0; i < list.length; i++) { const t = list[i]; if (!isStylus(t) && !isPalm(t)) out.push(t); }
+    return out;
+  };
   function onTouchStart(e: React.TouchEvent) {
-    if (e.touches.length === 2) {
+    // Pencilで手書き中は指操作を一切受け付けない（画面を動かさない）
+    if (curRef.current) { gestureRef.current = null; return; }
+    const f = fingersOf(e.touches);
+    if (f.length >= 2) {
       const w = wrapperRef.current;
       if (!w) return;
       const r = w.getBoundingClientRect();
-      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
-      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const mx = (f[0].clientX + f[1].clientX) / 2;
+      const my = (f[0].clientY + f[1].clientY) / 2;
       const v = viewRef.current;
       gestureRef.current = {
-        mode: 'pinch', d0: touchDist(e.touches[0], e.touches[1]), s0: v.scale, tx0: v.tx, ty0: v.ty,
+        mode: 'pinch', d0: touchDist(f[0], f[1]), s0: v.scale, tx0: v.tx, ty0: v.ty,
         rl: r.left, rt: r.top, plx: (mx - r.left) / v.scale, ply: (my - r.top) / v.scale,
       };
-    } else if (e.touches.length === 1 && viewRef.current.scale > 1) {
+    } else if (f.length === 1 && viewRef.current.scale > 1) {
       // 拡大中のみ1本指で移動（等倍のときは何もしない）
       const v = viewRef.current;
-      gestureRef.current = { mode: 'pan', sx: e.touches[0].clientX, sy: e.touches[0].clientY, tx0: v.tx, ty0: v.ty };
+      gestureRef.current = { mode: 'pan', sx: f[0].clientX, sy: f[0].clientY, tx0: v.tx, ty0: v.ty };
     }
   }
   function onTouchMove(e: React.TouchEvent) {
     const g = gestureRef.current;
     if (!g) return;
+    // 手書きが始まったら移動・拡大を止める
+    if (curRef.current) { gestureRef.current = null; return; }
+    const f = fingersOf(e.touches);
     const v = viewRef.current;
-    if (g.mode === 'pinch' && e.touches.length >= 2) {
-      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
-      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-      const s1 = Math.min(4, Math.max(1, (g.s0 * touchDist(e.touches[0], e.touches[1])) / g.d0));
+    if (g.mode === 'pinch' && f.length >= 2) {
+      const mx = (f[0].clientX + f[1].clientX) / 2;
+      const my = (f[0].clientY + f[1].clientY) / 2;
+      const s1 = Math.min(4, Math.max(1, (g.s0 * touchDist(f[0], f[1])) / g.d0));
       v.scale = s1;
       v.tx = g.tx0 + (mx - s1 * g.plx) - g.rl;
       v.ty = g.ty0 + (my - s1 * g.ply) - g.rt;
       applyView();
-    } else if (g.mode === 'pan' && e.touches.length === 1) {
-      v.tx = g.tx0 + (e.touches[0].clientX - g.sx);
-      v.ty = g.ty0 + (e.touches[0].clientY - g.sy);
+    } else if (g.mode === 'pan' && f.length === 1) {
+      v.tx = g.tx0 + (f[0].clientX - g.sx);
+      v.ty = g.ty0 + (f[0].clientY - g.sy);
       applyView();
     }
   }
