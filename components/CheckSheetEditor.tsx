@@ -28,6 +28,9 @@ type Stroke =
 // 画面の解像度（最大2倍まで）。キャンバスを鮮明に描くため。
 const dpr = () => Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
 
+// A4縦（210×297mm）の高さ。紙の様式と同じ用紙サイズに統一する。
+const A4H = Math.round((W * 297) / 210); // ≈ 1160
+
 interface Props {
   deliveryId: number;
   projectName: string;
@@ -173,7 +176,7 @@ export default function CheckSheetEditor({
   const [color, setColor] = useState('#111111');
   const [width, setWidth] = useState(4);
   const [mode, setMode] = useState<'pen' | 'erase' | 'stamp'>('pen');
-  const [height, setHeight] = useState(1000);
+  const [height, setHeight] = useState(A4H);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -230,10 +233,8 @@ export default function CheckSheetEditor({
   const drawBg = useCallback(() => {
     const bg = bgRef.current;
     if (!bg) return;
-    const mctx = bg.getContext('2d');
-    if (!mctx) return;
-    // まず高さを測る
-    const h = layoutForm(mctx, formType, false);
+    // 用紙はA4縦に固定（紙の様式と同じ）。中身は上から流し、下の余白は記入スペースになる。
+    const h = A4H;
     setHeight(h);
     const ratio = dpr();
     bg.width = W * ratio;
@@ -356,8 +357,10 @@ export default function CheckSheetEditor({
     const w = window.open('', '_blank');
     if (!w) { alert('印刷ウィンドウを開けませんでした'); return; }
     w.document.write(
-      `<html><head><title>材料入荷チェックシート</title></head><body style="margin:0">` +
-      `<img src="${dataUrl}" style="width:100%" onload="window.print()"/></body></html>`,
+      `<html><head><title>材料入荷チェックシート</title>` +
+      `<style>@page{size:A4 portrait;margin:0}html,body{margin:0}img{width:210mm;height:297mm;display:block}</style>` +
+      `</head><body>` +
+      `<img src="${dataUrl}" onload="window.print()"/></body></html>`,
     );
     w.document.close();
   }
