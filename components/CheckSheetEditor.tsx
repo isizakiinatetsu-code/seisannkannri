@@ -44,24 +44,27 @@ interface Props {
 // 様式フォームを bg キャンバスに描画し、全体の高さ(px)を返す。
 function layoutForm(ctx: CanvasRenderingContext2D, type: CheckFormType, draw: boolean): number {
   const form = CHECK_FORMS[type];
-  const PAD = 26;
-  const LABEL_X = PAD;
-  const VAL_X = PAD + 110;
-  const RIGHT = W - PAD;
+  const MX = 24; // 外枠の左右マージン
+  const RIGHT = W - MX;
   const LH = 30; // 行の高さ
   const BOX = 16;
-  let y = PAD;
+  const COLX = MX + 116; // ラベル列と内容列の境界
+  const CX = COLX + 12; // 内容の左
+  const CEND = RIGHT - 10; // 内容の右端（折返し基準）
+  let y = 22;
 
-  const line = (x1: number, x2: number, yy: number) => {
+  const hline = (x1: number, x2: number, yy: number, color = '#555', wdt = 1) => {
     if (!draw) return;
-    ctx.strokeStyle = '#999';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x1, yy);
-    ctx.lineTo(x2, yy);
-    ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = wdt;
+    ctx.beginPath(); ctx.moveTo(x1, yy); ctx.lineTo(x2, yy); ctx.stroke();
   };
-  const text = (s: string, x: number, yy: number, color = '#333', size = 15, align: CanvasTextAlign = 'left') => {
+  const vline = (xx: number, y1: number, y2: number, color = '#555', wdt = 1) => {
+    if (!draw) return;
+    ctx.strokeStyle = color; ctx.lineWidth = wdt;
+    ctx.beginPath(); ctx.moveTo(xx, y1); ctx.lineTo(xx, y2); ctx.stroke();
+  };
+  const uline = (x1: number, x2: number, yy: number) => hline(x1, x2, yy, '#bbb', 1);
+  const text = (s: string, x: number, yy: number, color = '#333', size = 14, align: CanvasTextAlign = 'left') => {
     if (!draw) return;
     ctx.fillStyle = color;
     ctx.font = `${size}px sans-serif`;
@@ -70,99 +73,89 @@ function layoutForm(ctx: CanvasRenderingContext2D, type: CheckFormType, draw: bo
     ctx.fillText(s, x, yy);
   };
   const box = (x: number, yy: number) => {
-    if (draw) {
-      ctx.strokeStyle = '#333';
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(x, yy - BOX / 2, BOX, BOX);
-    }
+    if (!draw) return;
+    ctx.strokeStyle = '#333'; ctx.lineWidth = 1.2;
+    ctx.strokeRect(x, yy - BOX / 2, BOX, BOX);
   };
-
-  // タイトル
-  text(`材料入荷チェックシート（${form.title}）`, W / 2, y + 6, '#111', 19, 'center');
-  y += 40;
-  // ヘッダ（物件名 / 納入日 / 荷受担当者）すべて空欄（手書き）
-  text('物件名', LABEL_X, y, '#444', 14);
-  line(LABEL_X + 52, LABEL_X + 300, y + 10);
-  text('納入日', LABEL_X + 330, y, '#444', 14);
-  line(LABEL_X + 382, LABEL_X + 430, y + 10);
-  text('月', LABEL_X + 436, y, '#444', 14);
-  line(LABEL_X + 456, LABEL_X + 500, y + 10);
-  text('日', LABEL_X + 506, y, '#444', 14);
-  y += LH;
-  text('荷受担当者', LABEL_X, y, '#444', 14);
-  line(LABEL_X + 78, LABEL_X + 300, y + 10);
-  y += LH;
-  if (draw) {
-    ctx.strokeStyle = '#e0e0e0';
-    ctx.beginPath();
-    ctx.moveTo(PAD, y - 6);
-    ctx.lineTo(RIGHT, y - 6);
-    ctx.stroke();
-  }
-  y += 6;
-
   const measure = (s: string, size = 14) => {
     ctx.font = `${size}px sans-serif`;
     return ctx.measureText(s).width;
   };
-  // 行を1本描く（ラベル＋選択肢の折返し／記入欄）
-  const drawRow = (row: CheckRow, indent = 0): void => {
-    const lx = LABEL_X + indent;
-    const labelSize = indent ? 13 : 14;
-    // 子行はラベルが長い（例「サムスチールチェッカーで確認」）ため、チェック位置を
-    // ラベル幅に合わせて動的に決め、文字とチェック欄が重ならないようにする。
-    const startX = indent ? lx + Math.max(measure(row.label, labelSize) + 14, 150) : VAL_X;
-    let x = startX;
-    text(row.label, lx, y, indent ? '#777' : '#444', labelSize);
 
-    if (row.sub) {
-      y += 2;
-      for (const s of row.sub) {
-        drawRow(s, 18);
-      }
-      return;
-    }
+  // タイトル
+  text(`材料入荷チェックシート（${form.title}）`, W / 2, y + 8, '#111', 19, 'center');
+  y += 34;
 
-    if (row.hint) {
-      text(row.hint, startX, y, '#888', 13);
-      x = startX + measure(row.hint, 13) + 10;
-    }
+  // ヘッダ枠（左：物件名/納入日/荷受担当者、右上：材料管理者サイン欄）すべて空欄（手書き）
+  const headTop = y;
+  const signW = 150;
+  const signX = RIGHT - signW;
+  const h1 = headTop + 24;
+  const h2 = h1 + LH;
+  const headBot = h2 + 18;
+  text('物件名', MX + 8, h1, '#444', 13);
+  uline(MX + 62, 358, h1 + 10);
+  text('納入日', 372, h1, '#444', 13);
+  uline(424, 470, h1 + 10); text('月', 476, h1, '#444', 13);
+  uline(494, 540, h1 + 10); text('日', 546, h1, '#444', 13);
+  text('荷受担当者', MX + 8, h2, '#444', 13);
+  uline(MX + 88, signX - 16, h2 + 10);
+  // 材料管理者 サイン欄
+  text('材料管理者', signX + signW / 2, headTop + 15, '#444', 12, 'center');
+  hline(signX, RIGHT, headTop + 27, '#999', 1);
+  // ヘッダ外枠
+  if (draw) { ctx.strokeStyle = '#555'; ctx.lineWidth = 1.4; ctx.strokeRect(MX, headTop, RIGHT - MX, headBot - headTop); }
+  vline(signX, headTop, headBot);
+  y = headBot;
+
+  // 内容列に1項目を描画し、使った行数を返す（折返し対応）
+  const drawContent = (row: CheckRow, topY: number, subLabel: boolean): number => {
+    let cy = topY + LH / 2;
+    let lines = 1;
+    const indentX = subLabel ? CX + measure(row.label, 13) + 12 : CX;
+    let x = CX;
+    if (subLabel) { text(row.label, CX, cy, '#555', 13); x = indentX; }
+    if (row.hint) { text(row.hint, x, cy, '#888', 13); x += measure(row.hint, 13) + 10; }
     if (row.boxes) {
       for (const opt of row.boxes) {
-        const itemW = BOX + 6 + measure(opt) + 22;
-        if (x + itemW > RIGHT) {
-          y += LH;
-          x = startX;
-        }
-        box(x, y);
-        text(opt, x + BOX + 6, y, '#333', 14);
+        const itemW = BOX + 6 + measure(opt, 14) + 20;
+        if (x + itemW > CEND) { cy += LH; lines++; x = indentX; }
+        box(x, cy);
+        text(opt, x + BOX + 6, cy, '#333', 14);
         x += itemW;
       }
     }
-    if (row.note) {
-      y += LH;
-      text(`※ ${row.note}`, startX, y, '#888', 12);
-    }
-    if (row.text) {
-      // 記入欄（下線）
-      line(x + 4, RIGHT, y + 10);
-    }
-    y += LH;
+    if (row.text) { uline(x + 4, CEND, cy + 10); }
+    if (row.note) { cy += LH; lines++; text(`※ ${row.note}`, CX, cy, '#888', 12); }
+    return lines;
   };
 
+  // 本体テーブル
+  const tableTop = y;
+  hline(MX, RIGHT, tableTop);
   for (const row of form.rows) {
-    drawRow(row);
-    if (draw) {
-      ctx.strokeStyle = '#eee';
-      ctx.lineWidth = 0.5;
-      ctx.beginPath();
-      ctx.moveTo(PAD, y - LH / 2 + 2);
-      ctx.lineTo(RIGHT, y - LH / 2 + 2);
-      ctx.stroke();
+    const rowTop = y;
+    if (row.sub) {
+      let subY = rowTop;
+      for (let i = 0; i < row.sub.length; i++) {
+        const rh = drawContent(row.sub[i], subY, true) * LH;
+        subY += rh;
+        if (i < row.sub.length - 1) hline(COLX, RIGHT, subY, '#e5e5e5', 0.5);
+      }
+      const rowBot = subY;
+      text(row.label, MX + 8, (rowTop + rowBot) / 2, '#444', 14); // 材質（グループ中央）
+      hline(MX, RIGHT, rowBot);
+      vline(MX, rowTop, rowBot); vline(COLX, rowTop, rowBot); vline(RIGHT, rowTop, rowBot);
+      y = rowBot;
+    } else {
+      const rowBot = rowTop + drawContent(row, rowTop, false) * LH;
+      text(row.label, MX + 8, (rowTop + rowBot) / 2, '#444', 13);
+      hline(MX, RIGHT, rowBot);
+      vline(MX, rowTop, rowBot); vline(COLX, rowTop, rowBot); vline(RIGHT, rowTop, rowBot);
+      y = rowBot;
     }
   }
-  y += PAD;
-  return y;
+  return y + 24;
 }
 
 export default function CheckSheetEditor({
@@ -431,7 +424,7 @@ export default function CheckSheetEditor({
             <canvas ref={bgRef} style={{ width: '100%', height: 'auto', display: 'block' }} />
             <canvas
               ref={inkRef}
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none', cursor: 'crosshair', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'pan-y', cursor: 'crosshair', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
