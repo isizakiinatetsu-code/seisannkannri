@@ -419,15 +419,38 @@ export default function CheckSheetEditor({
   function print() {
     const dataUrl = composite();
     if (!dataUrl) return;
-    const w = window.open('', '_blank');
-    if (!w) { alert('印刷ウィンドウを開けませんでした'); return; }
-    w.document.write(
-      `<html><head><title>材料入荷チェックシート</title>` +
+    // 画面遷移すると（iPadで）編集画面に戻れなくなるため、新しいウィンドウは開かず
+    // 非表示のiframeで印刷する。印刷ダイアログを閉じればそのまま編集画面に戻る。
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    document.body.appendChild(iframe);
+    const idoc = iframe.contentWindow?.document;
+    if (!idoc) { iframe.remove(); return; }
+    let done = false;
+    const cleanup = () => { if (!done) { done = true; setTimeout(() => iframe.remove(), 500); } };
+    const go = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        cleanup();
+      }
+    };
+    idoc.open();
+    idoc.write(
+      `<!doctype html><html><head><meta charset="utf-8"><title>材料入荷チェックシート</title>` +
       `<style>@page{size:A4 portrait;margin:0}html,body{margin:0}img{width:210mm;height:297mm;display:block}</style>` +
-      `</head><body>` +
-      `<img src="${dataUrl}" onload="window.print()"/></body></html>`,
+      `</head><body><img src="${dataUrl}"/></body></html>`,
     );
-    w.document.close();
+    idoc.close();
+    const img = idoc.querySelector('img');
+    if (img && !img.complete) {
+      img.onload = go;
+      img.onerror = cleanup;
+    } else {
+      go();
+    }
   }
 
   function handleClose() {
