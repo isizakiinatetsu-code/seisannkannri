@@ -25,9 +25,11 @@ type Stroke =
   | { t: 'p' | 'e'; c: string; w: number; pts: [number, number][] }
   | { t: 's'; x: number; y: number };
 
+// 画面の解像度（最大2倍まで）。キャンバスを鮮明に描くため。
+const dpr = () => Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+
 interface Props {
   deliveryId: number;
-  item: string;
   projectName: string;
   deliveryDate: string;
   canEdit: boolean;
@@ -159,7 +161,7 @@ function layoutForm(ctx: CanvasRenderingContext2D, type: CheckFormType, draw: bo
 }
 
 export default function CheckSheetEditor({
-  deliveryId, item, projectName, deliveryDate, canEdit, onClose,
+  deliveryId, projectName, deliveryDate, canEdit, onClose,
 }: Props) {
   const bgRef = useRef<HTMLCanvasElement>(null);
   const inkRef = useRef<HTMLCanvasElement>(null);
@@ -197,32 +199,7 @@ export default function CheckSheetEditor({
     return () => { alive = false; };
   }, [deliveryId]);
 
-  const dpr = () => Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-
-  // 背景フォームの描画（様式変更時・初期）
-  const drawBg = useCallback(() => {
-    const bg = bgRef.current;
-    if (!bg) return;
-    const mctx = bg.getContext('2d');
-    if (!mctx) return;
-    // まず高さを測る
-    const h = layoutForm(mctx, formType, false);
-    setHeight(h);
-    const ratio = dpr();
-    bg.width = W * ratio;
-    bg.height = h * ratio;
-    const ink = inkRef.current;
-    if (ink) { ink.width = W * ratio; ink.height = h * ratio; }
-    const ctx = bg.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, W, h);
-    layoutForm(ctx, formType, true);
-    redrawInk();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formType]);
-
+  // 手書き（前面キャンバス）の再描画。drawBg から呼ぶため先に宣言する。
   const redrawInk = useCallback(() => {
     const ink = inkRef.current;
     if (!ink) return;
@@ -248,6 +225,29 @@ export default function CheckSheetEditor({
     }
     ctx.globalCompositeOperation = 'source-over';
   }, []);
+
+  // 背景フォームの描画（様式変更時・初期）
+  const drawBg = useCallback(() => {
+    const bg = bgRef.current;
+    if (!bg) return;
+    const mctx = bg.getContext('2d');
+    if (!mctx) return;
+    // まず高さを測る
+    const h = layoutForm(mctx, formType, false);
+    setHeight(h);
+    const ratio = dpr();
+    bg.width = W * ratio;
+    bg.height = h * ratio;
+    const ink = inkRef.current;
+    if (ink) { ink.width = W * ratio; ink.height = h * ratio; }
+    const ctx = bg.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, h);
+    layoutForm(ctx, formType, true);
+    redrawInk();
+  }, [formType, redrawInk]);
 
   useEffect(() => { if (!loading) drawBg(); }, [loading, drawBg]);
 

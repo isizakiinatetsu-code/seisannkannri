@@ -546,7 +546,6 @@ export default function DeliveryModal({
     {checkOpen && (
       <CheckSheetEditor
         deliveryId={delivery.id}
-        item={delivery.item}
         projectName={delivery.project_name}
         deliveryDate={delivery.delivery_date}
         canEdit={canEdit}
