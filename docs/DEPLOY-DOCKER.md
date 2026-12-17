@@ -163,10 +163,10 @@ docker run --rm -v (docker volume ls --format "{{.Name}}" | Select-String "slips
 
 > **バックアップの控え**: `.env` と `backups\` の中身（db.sql / slips.tgz）を、別の場所（別ドライブ・NAS等）にも定期的にコピーしておくと、常駐PCごと壊れても復旧できます。
 
-### 10. 社内LANをHTTPS化する（自己署名証明書・カメラ/QR・PWAを有効化）
+### 10. カメラ(QR)用に「共用端末だけ」HTTPSを併設する（自己署名証明書）
 
-HTTP運用だと、スマホ/タブレットのブラウザが安全のため**カメラ（QR読み取り・その場撮影）**と
-**ホーム画面アプリ化（PWA）**を止めます。社内LAN内で完結する自己署名証明書でHTTPS化すると使えます。
+カメラを使う機能（**QR読み取り・その場撮影**）はHTTPSでないと動きません。ただし全端末を変える必要はなく、
+**HTTP(1229)は全員そのまま**にして、**HTTPS(443)を追加**し、カメラを使う**共用端末だけ**をHTTPSにします。
 
 使うファイル: [`docker-compose.lan-https.yml`](../docker-compose.lan-https.yml) / [`Caddyfile.lan-https`](../Caddyfile.lan-https) / [`scripts/gen-lan-cert.sh`](../scripts/gen-lan-cert.sh)。
 データ（DB・画像）はHTTP版と同じものを使うので移行は不要です。
@@ -174,16 +174,18 @@ HTTP運用だと、スマホ/タブレットのブラウザが安全のため**�
 ```sh
 # ① 証明書を作る（常駐PCで一度だけ。IPが違えば末尾を変える）
 sh scripts/gen-lan-cert.sh 192.168.1.252
-# ② HTTPS版で起動（COOKIE_SECURE はこの compose が自動で true）
-docker compose -f docker-compose.lan.yml down          # HTTP版を止める
+# ② HTTP＋HTTPS併用で起動（HTTPの公開ポートは既定1229。違う場合は .env に APP_HTTP_PORT=... ）
+docker compose -f docker-compose.lan.yml down
 docker compose -f docker-compose.lan-https.yml up -d --build
 ```
 
-- アクセスは **`https://192.168.1.252`**（ポート番号なし。httpで来てもhttpsへ自動誘導）。
-- 各端末に **`certs/rootCA.pem`** を入れて「信頼」する（Windows/iPhone/Android の手順は
-  成果物 [`成果物/社内HTTPS化ガイド_2026-12-17.md`](../成果物/社内HTTPS化ガイド_2026-12-17.md) 参照）。入れないと警告が出る。
+- 全員のURLは **`http://192.168.1.252:1229`（据え置き・設定不要）**。カメラを使う共用端末だけ **`https://192.168.1.252`**。
+- 共用端末にだけ **`certs/rootCA.pem`** を入れて「信頼」する（各端末の手順は成果物
+  [`成果物/社内HTTPS化ガイド_2026-12-17.md`](../成果物/社内HTTPS化ガイド_2026-12-17.md) 参照）。他の端末は作業不要。
+- 併用のため `COOKIE_SECURE` はこの compose が `false` に固定（HTTPSでも動作する）。
 - **鍵（`certs/*.key`）はPCの外に出さない**。`certs/` はGit管理外。
-- HTTP版へ戻すとき: `docker compose -f docker-compose.lan-https.yml down` → `docker compose -f docker-compose.lan.yml up -d`。
+- HTTPSをやめるとき: `docker compose -f docker-compose.lan-https.yml down` → `docker compose -f docker-compose.lan.yml up -d`。
+- 将来どの端末もHTTPSにしたい場合は、正式なドメイン＋Let's Encryptで端末側の設定ゼロにできます（ドメイン代が必要）。
 
 ---
 

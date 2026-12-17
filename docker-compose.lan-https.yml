@@ -1,20 +1,22 @@
-# 納入管理システム 社内LAN運用構成（HTTPS版・自己署名証明書・Postgres同梱・完全自己ホスト）
+# 納入管理システム 社内LAN運用構成（HTTP据え置き＋共用端末向けHTTPS併設）
 #
-# docker-compose.lan.yml（HTTP直結）の HTTPS 版です。Caddy が自己署名証明書で
-# TLS を終端し、アプリへ転送します。各端末に certs/rootCA.pem を入れておくと、
-# https://（常駐PCの固定ローカルIP）が「保護された通信」になり、カメラ（QR読み取り）や
-# ホーム画面アプリ化（PWA）が使えるようになります。
+# これは docker-compose.lan.yml（HTTP直結）に、HTTPSの入口(Caddy/443)を足した版です。
+# ねらい:「カメラ（QR読み取り・その場撮影）」を使う端末だけHTTPSにしたい。
+#   - これまでどおり http://192.168.1.252:1229 … 全員そのまま。設定・証明書は不要。
+#   - 追加で   https://192.168.1.252        … カメラを使う「共用端末」だけ使う。
+#     共用端末にだけ certs/rootCA.pem を一度入れる（各自の作業は発生しない）。
+# データ（DB・画像）は docker-compose.lan.yml と同じものを使う（移行不要）。
 #
 # 事前準備（常駐PCで一度だけ）:
-#   1) 証明書を作る:  sh scripts/gen-lan-cert.sh 192.168.1.252
-#   2) .env に SESSION_SECRET / ADMIN_INIT_* などを設定（COOKIE_SECURE はこの compose が true に固定）
+#   sh scripts/gen-lan-cert.sh 192.168.1.252   # 証明書を作る（certs/ ）
 #
 # 使い方:
 #   docker compose -f docker-compose.lan-https.yml up -d --build
 #   docker compose -f docker-compose.lan-https.yml ps
 #
-# アクセス: https://192.168.1.252  （httpで来てもhttpsへ自動で誘導）
-# ※ DATABASE_URL / IMAGE_DIR / COOKIE_SECURE はこの compose が自動設定するので .env では不要。
+# ※ HTTPも生かすため COOKIE_SECURE は false 固定（HTTPSでも問題なく動く）。
+# ※ HTTPの公開ポートは既定1229。別ポートにするときは .env に APP_HTTP_PORT=... を設定。
+# ※ DATABASE_URL / IMAGE_DIR / COOKIE_SECURE はこの compose が設定するので .env では不要。
 services:
   db:
     image: postgres:16-alpine
@@ -44,13 +46,13 @@ services:
       # DBと画像の接続先はcomposeが固定で渡す（.envの同名値より優先される）
       DATABASE_URL: postgres://${POSTGRES_USER:-nouhin}:${POSTGRES_PASSWORD:-nouhin}@db:5432/${POSTGRES_DB:-nouhin}
       IMAGE_DIR: /data/slips
-      COOKIE_SECURE: "true"          # HTTPSで運用するため、ログインCookieは必ずsecureにする
+      COOKIE_SECURE: "false"         # HTTPも併用するため secure=false（HTTPSでも動作する）
     depends_on:
       db:
         condition: service_healthy   # DBが受け付け可能になってからappを起動
     restart: unless-stopped          # 落ちても・PC再起動後も自動で立ち上がる
-    expose:
-      - "3000"                       # 外部には直接公開しない（Caddy経由のみ）
+    ports:
+      - "${APP_HTTP_PORT:-1229}:3000"  # これまでどおりHTTPで公開（全員のURLは変わらない）
     volumes:
       - slips-data:/data/slips       # 伝票画像（PC内に永続化）
     logging:
@@ -62,8 +64,7 @@ services:
     restart: unless-stopped
     depends_on: [app]
     ports:
-      - "80:80"                      # httpで来たらhttpsへ誘導するため80も開ける
-      - "443:443"                    # 社内LANにHTTPSで公開（https://サーバーIP でアクセス）
+      - "443:443"                    # 共用端末向けのHTTPS入口（https://サーバーIP）
       - "443:443/udp"
     volumes:
       - ./Caddyfile.lan-https:/etc/caddy/Caddyfile:ro

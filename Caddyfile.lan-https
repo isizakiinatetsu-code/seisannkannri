@@ -1,17 +1,12 @@
-# 社内LAN用のHTTPS設定（自己署名証明書・方式A）。
-# インターネットには公開しない。Let's Encrypt（ACME）は使わず、
-# scripts/gen-lan-cert.sh で作った証明書（certs/）を提示する。
+# 社内LAN用のHTTPS入口（自己署名証明書・方式A）。
+# HTTP(ポート1229)はアプリが直接公開しているので、ここでは443のHTTPSだけを受ける。
+# （http→httpsの自動誘導はしない。HTTPも据え置きで使うため）
 {
-	# ローカルLAN専用。自動HTTPS（ACMEでの証明書取得）を止める。
+	# ローカルLAN専用。自動HTTPS（ACMEでの証明書取得）は使わない。
 	auto_https off
 }
 
-# HTTPで来たらHTTPSへ誘導（古いブックマーク対策）。
-http:// {
-	redir https://{host}{uri}
-}
-
-# すべてのホスト/IP宛のHTTPSを、自己署名証明書で受けてアプリへ転送する。
+# すべてのホスト/IP宛のHTTPS(443)を、自己署名証明書で受けてアプリへ転送する。
 https:// {
 	encode zstd gzip
 	request_body {
