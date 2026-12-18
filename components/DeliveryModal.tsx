@@ -6,6 +6,7 @@ import { processToScanStyle, compressImage } from '@/lib/scanImage';
 import { formatDateTimeJst } from '@/lib/format';
 import Icon from '@/components/Icon';
 import CheckSheetEditor from '@/components/CheckSheetEditor';
+import SlipAnnotator from '@/components/SlipAnnotator';
 
 interface Props {
   delivery: Delivery;
@@ -49,6 +50,8 @@ export default function DeliveryModal({
   const [previewId, setPreviewId] = useState<number | null>(null);
   const [viewerTab, setViewerTab] = useState<ViewerTab>('receipt');
   const [checkOpen, setCheckOpen] = useState(false);
+  // 伝票の原本に書き込み・拡大表示（アプリ内。新しいタブにしない＝戻れる）
+  const [annotateSlipId, setAnnotateSlipId] = useState<number | null>(null);
   const color = getCategoryColor(delivery.item);
   // 発注書(PDF)・荷下ろし確認写真・納入伝票は同じ表に入っており、ファイル名の頭で区別する。
   const orders = slips.filter(isOrderFile);
@@ -337,6 +340,8 @@ export default function DeliveryModal({
                     isOpen={previewId === o.id}
                     onToggle={() => setPreviewId(previewId === o.id ? null : o.id)}
                     onDelete={() => handleDeleteSlip(o.id, 'この発注書')}
+                    onOpen={setAnnotateSlipId}
+                    openLabel="開く"
                   />
                 ))}
                 {canEdit && orderDropzone}
@@ -366,6 +371,8 @@ export default function DeliveryModal({
                     isOpen={previewId === slip.id}
                     onToggle={() => setPreviewId(previewId === slip.id ? null : slip.id)}
                     onDelete={() => handleDeleteSlip(slip.id)}
+                    onOpen={setAnnotateSlipId}
+                    openLabel="書き込み"
                   />
                 ))}
                 {canEdit && slipDropzone}
@@ -384,6 +391,8 @@ export default function DeliveryModal({
                     isOpen={previewId === p.id}
                     onToggle={() => setPreviewId(previewId === p.id ? null : p.id)}
                     onDelete={() => handleDeleteSlip(p.id, 'この写真')}
+                    onOpen={setAnnotateSlipId}
+                    openLabel="開く"
                   />
                 ))}
                 {canEdit && photoDropzone}
@@ -552,6 +561,13 @@ export default function DeliveryModal({
         onClose={() => setCheckOpen(false)}
       />
     )}
+    {annotateSlipId != null && (
+      <SlipAnnotator
+        slipId={annotateSlipId}
+        canEdit={canEdit}
+        onClose={() => setAnnotateSlipId(null)}
+      />
+    )}
     </>
   );
 }
@@ -606,7 +622,7 @@ function StatusBadge({ status }: { status: string }) {
 // スマホでも「ここで見る」を出す（PCのみ制限はしない）。
 // ※ スマホのブラウザによってはPDFのインライン表示ができないことがあるため「開く」を併置する。
 function AttachmentCard({
-  slip, index, label, canEdit, isOpen, onToggle, onDelete,
+  slip, index, label, canEdit, isOpen, onToggle, onDelete, onOpen, openLabel,
 }: {
   slip: DeliverySlip;
   index: number;
@@ -615,6 +631,8 @@ function AttachmentCard({
   isOpen: boolean;
   onToggle: () => void;
   onDelete: () => void;
+  onOpen: (slipId: number) => void;
+  openLabel: string;
 }) {
   const url = slip.slip_image_path;
   const pdf = isPdfFile(slip);
@@ -634,15 +652,14 @@ function AttachmentCard({
         >
           {isOpen ? '閉じる' : 'ここで見る'}
         </button>
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-xs font-bold px-3 py-1.5 rounded-lg text-white flex-shrink-0"
+        <button
+          type="button"
+          onClick={() => onOpen(slip.id)}
+          className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg text-white flex-shrink-0"
           style={{ background: '#0d2c66' }}
         >
-          開く
-        </a>
+          <Icon name="edit" size={13} /> {openLabel}
+        </button>
         {canEdit && (
           <button
             onClick={onDelete}

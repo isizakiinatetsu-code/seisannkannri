@@ -309,13 +309,12 @@ export default function SlipGallery({
                       key={s.id}
                       className="border border-gray-200 rounded-xl overflow-hidden bg-white flex flex-col"
                     >
-                      {/* 画像 / PDF（タップで開く） */}
-                      <a
-                        href={s.slip_image_path}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block aspect-square bg-gray-50 relative"
-                        title="開く"
+                      {/* 画像 / PDF（タップでアプリ内に開く。新しいタブにしない＝戻れる） */}
+                      <button
+                        type="button"
+                        onClick={() => setAnnotateId(s.id)}
+                        className="block w-full aspect-square bg-gray-50 relative"
+                        title="開く・書き込み"
                       >
                         {isPdf(s.slip_image_path) ? (
                           <span className="absolute inset-0 flex flex-col items-center justify-center text-gray-500 gap-1">
@@ -331,7 +330,7 @@ export default function SlipGallery({
                             className="w-full h-full object-cover"
                           />
                         )}
-                      </a>
+                      </button>
 
                       {/* 情報＋詳細 */}
                       <div className="px-2 py-1.5 flex-1 flex flex-col gap-0.5">
