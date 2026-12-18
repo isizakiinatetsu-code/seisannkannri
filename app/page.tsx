@@ -11,12 +11,13 @@ import NotificationPanel from '@/components/NotificationPanel';
 import ContactPanel, { formatContact } from '@/components/ContactPanel';
 import SlipGallery from '@/components/SlipGallery';
 import ReceiptGallery from '@/components/ReceiptGallery';
+import ResourcePanel from '@/components/ResourcePanel';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
 import { normalizeName } from '@/lib/textNormalize';
 import Icon from '@/components/Icon';
 import type { IconName } from '@/lib/icons';
 
-type Tab = 'calendar' | 'list' | 'slips' | 'receipts';
+type Tab = 'calendar' | 'list' | 'slips' | 'receipts' | 'resources';
 
 interface SearchFilters {
   q: string;
@@ -550,6 +551,7 @@ export default function HomePage() {
     { id: 'calendar', icon: 'calendar', label: 'カレンダー' },
     { id: 'list',     icon: 'search',   label: '検索' },
     { id: 'slips',    icon: 'receipt',  label: '伝票' },
+    { id: 'resources', icon: 'inbox',   label: '資料' },
     { id: 'receipts', icon: 'camera',   label: '荷下ろし写真' },
   ];
 
@@ -928,6 +930,10 @@ export default function HomePage() {
                 {/* 納入伝票ギャラリー（納入日の新しい順・伝票だけ） */}
                 {tab === 'slips' && (
                   <SlipGallery onOpenDelivery={openDeliveryById} canEdit={canEdit} />
+                )}
+                {/* 資料（物件ごと＋全物件共通のPDF/DXF/画像） */}
+                {tab === 'resources' && (
+                  <ResourcePanel canEdit={canEdit} projectSuggestions={projectOptions} />
                 )}
                 {/* 荷下ろし写真ギャラリー（降し場所＝工場ごと） */}
                 {tab === 'receipts' && (

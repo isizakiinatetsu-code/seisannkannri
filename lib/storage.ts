@@ -6,6 +6,7 @@ import path from 'path';
 const IMAGE_DIR = process.env.IMAGE_DIR || path.join(process.cwd(), 'data', 'slips');
 
 // 拡張子→Content-Type（upload/route.ts の既存表を流用。公開配信でのHTML/スクリプト混入を防ぐ）。
+// DXF等の未知の拡張子は contentTypeOf の既定 application/octet-stream になり、ブラウザはダウンロードする。
 const CONTENT_TYPE: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -14,8 +15,9 @@ const CONTENT_TYPE: Record<string, string> = {
   pdf: 'application/pdf',
 };
 
-// ファイル名規則: order_/slip_/recv_ で始まり、英数と . _ - のみ。
-const NAME_RE = /^(order_|slip_|recv_)[A-Za-z0-9._-]+$/;
+// ファイル名規則: order_/slip_/recv_/doc_ で始まり、英数と . _ - のみ。
+// doc_ は「資料」タブ（物件別/共通のPDF・DXF・JPG等）用。
+const NAME_RE = /^(order_|slip_|recv_|doc_)[A-Za-z0-9._-]+$/;
 
 /**
  * 画像ファイル名を検証する。規則に合えばそのまま返し、合わなければ null。
