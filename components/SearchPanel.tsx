@@ -11,6 +11,7 @@ interface SearchFilters {
   date_from: string;
   date_to: string;
   status: string;
+  has_slip: string; // '' | 'yes' | 'no'（納入伝票の有無）
 }
 
 interface Props {
@@ -59,13 +60,13 @@ export default function SearchPanel({ filters, onChange, onClose, total, vendors
   }
 
   function handleClear() {
-    const cleared = { q: '', project_name: '', item: '', vendor: '', unload_location: '', date_from: '', date_to: '', status: '' };
+    const cleared = { q: '', project_name: '', item: '', vendor: '', unload_location: '', date_from: '', date_to: '', status: '', has_slip: '' };
     setDraft(cleared);
     onChange(cleared);
   }
 
   return (
-    <div className="bg-white border rounded-2xl shadow-lg p-3.5">
+    <div className="bg-white border rounded-xl shadow-sm p-3.5">
       <div className="flex items-center justify-between mb-2">
         <span className="text-sm text-blue-600 font-normal">{total}件</span>
         <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-sm px-2 py-1 rounded-lg hover:bg-gray-100">
@@ -136,7 +137,7 @@ export default function SearchPanel({ filters, onChange, onClose, total, vendors
           <input type="date" value={draft.date_to} onChange={set('date_to')} className="input" />
         </div>
 
-        <div className="col-span-2">
+        <div>
           <label className="label">ステータス</label>
           <select value={draft.status} onChange={set('status')} className="input">
             <option value="">すべて</option>
@@ -144,26 +145,35 @@ export default function SearchPanel({ filters, onChange, onClose, total, vendors
             <option value="納入済み">納入済み</option>
           </select>
         </div>
+
+        <div>
+          <label className="label">納入伝票</label>
+          <select value={draft.has_slip} onChange={set('has_slip')} className="input">
+            <option value="">すべて</option>
+            <option value="yes">伝票あり</option>
+            <option value="no">伝票なし</option>
+          </select>
+        </div>
       </div>
 
       <button
         onClick={handleSearch}
-        className="w-full mt-3 py-2.5 text-sm text-white font-bold rounded-xl"
+        className="w-full mt-3 py-2.5 text-sm text-white font-bold rounded-lg"
         style={{ background: '#0d2c66' }}
       >
         検索
       </button>
 
       {(hasDraftFilters || isDirty) && (
-        <button onClick={handleClear} className="w-full mt-2 py-2 text-sm text-gray-500 border border-gray-300 rounded-xl hover:bg-gray-50">
+        <button onClick={handleClear} className="w-full mt-2 py-2 text-sm text-gray-500 border border-gray-300 rounded-lg hover:bg-gray-50">
           フィルターをクリア
         </button>
       )}
 
       <style jsx>{`
         .label { display: block; font-size: 12px; color: #6b7280; font-weight: 500; margin-bottom: 3px; }
-        .input { width: 100%; padding: 7px 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; outline: none; }
-        .input:focus { border-color: #2f8fcf; }
+        .input { width: 100%; padding: 7px 10px; border: 1px solid #e5e7eb; border-radius: 8px; font-size: 14px; outline: none; }
+        .input:focus { border-color: #2563eb; }
       `}</style>
     </div>
   );

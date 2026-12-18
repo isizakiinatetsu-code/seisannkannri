@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { canManageUsers } from '@/lib/authz';
 import { listUsers, createUser, createInvite, DuplicateError, type AppRole } from '@/lib/users';
-import { inviteLink, inviteQrDataUrl } from '@/lib/invite';
+import { inviteLink, inviteQrDataUrl, resolveOrigin } from '@/lib/invite';
 import { sendInviteEmail } from '@/lib/email';
 import { INVITE_TTL_SEC } from '@/lib/authConfig';
 
@@ -46,13 +46,13 @@ export async function POST(req: NextRequest) {
   try {
     const user = await createUser({ loginId, email, displayName, department, role });
     const { token } = await createInvite(user.id, INVITE_TTL_SEC);
-    const origin = new URL(req.url).origin;
+    const origin = resolveOrigin(req);
     const link = inviteLink(origin, token);
     const qrDataUrl = await inviteQrDataUrl(link);
 
     let emailSent = false;
     if (email) {
-      const r = await sendInviteEmail(email, link);
+      const r = await sendInviteEmail(email, link, user.loginId);
       emailSent = r.ok;
     }
     return NextResponse.json({ user, inviteLink: link, qrDataUrl, emailSent }, { status: 201 });

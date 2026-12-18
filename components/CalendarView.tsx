@@ -3,6 +3,7 @@ import { useState, useRef, useCallback, useLayoutEffect, useEffect } from 'react
 import { Delivery } from '@/lib/types';
 import { getCategoryColor, ITEM_CATEGORIES } from '@/lib/constants';
 import { unloadLocationRank } from '@/lib/textNormalize';
+import Icon from '@/components/Icon';
 
 type CalViewMode = '月' | '週' | '日';
 
@@ -291,7 +292,7 @@ function MonthView({ current, deliveriesForDate, today, onSelectDelivery, onDate
                         textDecoration: item.status === '納入済み' ? 'line-through' : 'none',
                       }}
                     >
-                      {item.status !== '納入済み' && item.is_partial && <span title="一部納入（全納ではありません）">⚠️</span>}{item.project_name}
+                      {item.status !== '納入済み' && item.is_partial && <Icon name="warning" size={10} className="inline-block mr-0.5 align-text-bottom" />}{item.project_name}
                     </span>
                   </button>
                 ))}
@@ -363,7 +364,7 @@ function WeekView({ current, deliveriesForDate, today, onSelectDelivery, fmt, ge
                 >
                   <span className="flex-shrink-0 rounded-full" style={{ width: 8, height: 8, background: item.status === '納入済み' ? '#9ca3af' : getCategoryColor(item.item) }} />
                   <span className="truncate" style={{ color: item.status === '納入済み' ? '#9ca3af' : '#1f2937', textDecoration: item.status === '納入済み' ? 'line-through' : 'none' }}>
-                    {item.status !== '納入済み' && item.is_partial && <span title="一部納入">⚠️</span>}{item.project_name}
+                    {item.status !== '納入済み' && item.is_partial && <Icon name="warning" size={10} className="inline-block mr-0.5 align-text-bottom" />}{item.project_name}
                   </span>
                 </button>
               ))}
@@ -378,9 +379,9 @@ function WeekView({ current, deliveriesForDate, today, onSelectDelivery, fmt, ge
 // 日別表示のグループ化キー。既定は「場所（降し場所）」。
 type DayGroupMode = 'unload' | 'item' | 'project';
 const DAY_GROUP_OPTIONS: { value: DayGroupMode; label: string }[] = [
-  { value: 'unload', label: '🏭 場所ごと' },
-  { value: 'item', label: '🏷 種別ごと' },
-  { value: 'project', label: '🏢 物件ごと' },
+  { value: 'unload', label: '場所ごと' },
+  { value: 'item', label: '種別ごと' },
+  { value: 'project', label: '物件ごと' },
 ];
 // 種別（品目）グループの並び順はカテゴリ定義の順に合わせる。
 const ITEM_CATEGORY_RANK = new Map<string, number>(ITEM_CATEGORIES.map((c, i) => [c, i]));
@@ -456,21 +457,21 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
             <button
               onClick={handleSaveImage}
               disabled={savingImg}
-              className="ml-auto text-sm px-3 py-1.5 rounded-lg text-white font-bold disabled:opacity-50"
+              className="ml-auto inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg text-white font-bold disabled:opacity-50"
               style={{ background: '#0d2c66' }}
             >
-              {savingImg ? '作成中...' : '📷 画像で保存'}
+              {savingImg ? '作成中...' : <><Icon name="camera" size={14} /> 画像で保存</>}
             </button>
           )}
         </div>
       )}
       {groups.map(([label, list]) => (
         <div key={label}>
-          {/* グループ見出し（場所＝🏭 / 種別＝色ドット / 物件＝🏢） */}
+          {/* グループ見出し（場所＝工場アイコン / 種別＝色ドット / 物件＝ビルアイコン） */}
           <div className="flex items-center gap-2 mb-2">
             {groupMode === 'item'
               ? <span className="w-3 h-3 rounded flex-shrink-0" style={{ background: getCategoryColor(label) }} />
-              : <span className="text-base leading-none">{groupMode === 'unload' ? '🏭' : '🏢'}</span>}
+              : <Icon name={groupMode === 'unload' ? 'factory' : 'building'} size={16} className="text-gray-500 flex-shrink-0" />}
             <span className="text-sm font-bold text-gray-800 truncate">{label}</span>
             <span className="text-xs text-gray-400 flex-shrink-0">{list.length}件</span>
           </div>
@@ -493,10 +494,10 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
                       {time && <span className="font-mono font-bold text-sm text-gray-700 flex-shrink-0">{time}</span>}
                       <span className={`font-bold text-base truncate ${done ? 'text-gray-500 line-through' : 'text-gray-900'}`}>{item.project_name}</span>
                       <span
-                        className="ml-auto flex-shrink-0 text-xs font-bold px-2 py-0.5 rounded-full"
-                        style={done ? { background: '#16a34a', color: '#fff' } : item.is_partial ? { background: '#dc2626', color: '#fff' } : { background: '#faeeda', color: '#854f0b' }}
+                        className="ml-auto flex-shrink-0 inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full"
+                        style={done ? { background: 'var(--ok-bg)', color: 'var(--ok-tx)' } : item.is_partial ? { background: 'var(--late-bg)', color: 'var(--late-tx)' } : { background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
                       >
-                        {done ? '✓ 納入済み' : item.is_partial ? '⚠️ 一部納入' : '予定'}
+                        {done ? <><Icon name="check" size={12} /> 納入済み</> : item.is_partial ? <><Icon name="warning" size={12} /> 一部納入</> : '予定'}
                       </span>
                     </div>
                     {item.specification && <div className="text-sm text-gray-500 truncate mt-0.5">{item.specification}</div>}
@@ -504,11 +505,11 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
                       <span className="text-xs font-bold text-white px-2 py-0.5 rounded flex-shrink-0" style={{ background: barColor }}>{item.item}</span>
                       {item.vendor && <span className="text-xs text-gray-600">{item.vendor}</span>}
                       {groupMode !== 'unload' && item.unload_location && (
-                        <span className="text-xs text-gray-500 border border-gray-300 px-1.5 py-0.5 rounded">📍{item.unload_location}</span>
+                        <span className="inline-flex items-center gap-0.5 text-xs text-gray-500 border border-gray-300 px-1.5 py-0.5 rounded"><Icon name="pin" size={11} />{item.unload_location}</span>
                       )}
-                      {item.created_by && <span className="text-xs text-gray-400">🧑‍💼{item.created_by}</span>}
+                      {item.created_by && <span className="inline-flex items-center gap-0.5 text-xs text-gray-400"><Icon name="user" size={11} />{item.created_by}</span>}
                     </div>
-                    {item.unloaded_by && <div className="text-xs text-gray-600 font-semibold mt-1">🧑‍🔧 荷下ろし者：{item.unloaded_by}</div>}
+                    {item.unloaded_by && <div className="inline-flex items-center gap-1 text-xs text-gray-600 font-semibold mt-1"><Icon name="worker" size={12} /> 荷下ろし者：{item.unloaded_by}</div>}
                   </div>
                 </button>
               );
@@ -518,7 +519,7 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
       ))}
       {deliveries.length === 0 && (
         <div className="text-center py-16 text-gray-400">
-          <div className="text-4xl mb-3">📭</div>
+          <div className="mb-3 flex justify-center text-gray-300"><Icon name="inbox" size={40} /></div>
           <div className="font-medium">この日の納入予定はありません</div>
         </div>
       )}
@@ -563,7 +564,7 @@ function CategoryLegend() {
         onClick={() => setOpen(o => !o)}
         className="md:hidden w-full flex items-center gap-1 px-3 py-1 text-xs text-gray-500 hover:bg-gray-50"
       >
-        <span>🎨 色の凡例</span>
+        <span className="inline-flex items-center gap-1"><Icon name="palette" size={13} /> 色の凡例</span>
         <span>{open ? '▲' : '▼'}</span>
       </button>
       <div className={`px-3 pb-2 md:pt-2 flex-wrap gap-x-3 gap-y-1.5 ${open ? 'flex' : 'hidden'} md:flex`}>
@@ -617,33 +618,48 @@ async function saveDayAsImage(
   const Hc = H - contentTop - pad; // 列エリアの高さ
   const Wc = W - pad * 2;          // 列エリアの幅
 
-  // 指定列数へブロックを縦に振り分ける（見出しが列末に取り残されないようにする）。
-  const distribute = (cols: number) => {
-    const colW = (Wc - colGap * (cols - 1)) / cols;
-    const target = sumH / cols;
-    const columns: { blocks: Block[]; h: number }[] = [];
-    let cur: { blocks: Block[]; h: number } = { blocks: [], h: 0 };
-    for (const b of blocks) {
-      const lastIsHead = cur.blocks.length > 0 && cur.blocks[cur.blocks.length - 1].kind === 'head';
-      if (columns.length < cols - 1 && cur.h >= target && !lastIsHead) {
-        columns.push(cur); cur = { blocks: [], h: 0 };
-      }
-      const g = cur.blocks.length ? gapMin : 0;
-      cur.blocks.push(b); cur.h += g + b.h;
+  // グループ（工場＝降し場所）単位の「セクション」に束ねる。1つの工場の見出し＋カードは必ず
+  // ひとかたまりで扱い、列をまたいで分断しない（＝工場ごとに1列に並ぶ）。
+  const maxCols = 6;
+  type Section = { blocks: Block[]; h: number };
+  const sections: Section[] = [];
+  for (const b of blocks) {
+    if (b.kind === 'head') {
+      sections.push({ blocks: [b], h: b.h });
+    } else {
+      const sec = sections[sections.length - 1];
+      if (sec) { sec.blocks.push(b); sec.h += gapMin + b.h; }
+      else sections.push({ blocks: [b], h: b.h }); // 念のため（先頭が見出しでない場合）
     }
-    columns.push(cur);
+  }
+
+  // セクションを列へ割り当てる。
+  // ・工場数が列上限(6)以内なら「工場ごとに1列」。
+  // ・上限を超える日だけ、工場を分断せずにまとめて列へ詰める（高さがそろうように）。
+  const buildColumns = (): { colW: number; columns: Section[]; maxColH: number } => {
+    let columns: Section[];
+    if (sections.length <= maxCols) {
+      columns = sections.map(s => ({ blocks: s.blocks, h: s.h }));
+    } else {
+      const target = sumH / maxCols;
+      columns = [];
+      let cur: Section = { blocks: [], h: 0 };
+      for (const s of sections) {
+        if (cur.blocks.length > 0 && columns.length < maxCols - 1 && cur.h >= target) {
+          columns.push(cur); cur = { blocks: [], h: 0 };
+        }
+        const g = cur.blocks.length ? gapMin : 0;
+        cur.blocks.push(...s.blocks); cur.h += g + s.h;
+      }
+      columns.push(cur);
+    }
+    const n = Math.max(1, columns.length);
+    const colW = (Wc - colGap * (n - 1)) / n;
     const maxColH = Math.max(1, ...columns.map(c => c.h));
     return { colW, columns, maxColH };
   };
 
-  // 収まる最小の列数を採用（＝カードが自然なサイズに最も近い）。6列でも溢れる場合は6列で縮小。
-  const maxCols = 6;
-  let layout = distribute(1);
-  let cols = 1;
-  for (let c = 1; c <= maxCols; c++) {
-    layout = distribute(c); cols = c;
-    if (layout.maxColH <= Hc) break;
-  }
+  const layout = buildColumns();
   // 縦方向の倍率：列を高さいっぱいまで引き伸ばす（溢れる場合は1未満に縮小）。
   const vy = layout.maxColH <= Hc ? Math.min(capVy, Hc / layout.maxColH) : Hc / layout.maxColH;
 
@@ -772,10 +788,10 @@ async function saveDayAsImage(
     }
   };
 
-  // 各列を描画。縦倍率vyを掛け、列の中身を縦方向に中央寄せ（はみ出さない範囲でいっぱいに広がる）。
+  // 各列を描画。縦倍率vyを掛け、列の中身は上そろえ（各工場の見出しが同じ高さから始まる）。
   layout.columns.forEach((col, ci) => {
     const x = pad + ci * (layout.colW + colGap);
-    let y = contentTop + Math.max(0, (Hc - col.h * vy) / 2);
+    let y = contentTop;
     col.blocks.forEach((b, bi) => {
       if (bi > 0) y += gapMin * vy;
       const h = b.h * vy;

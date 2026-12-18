@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
       vendor: normalizeName(searchParams.get('vendor')) || null,
       unload_location: normalizeUnloadLocation(searchParams.get('unload_location')) || null,
       status: searchParams.get('status'),
+      hasSlip: searchParams.get('has_slip'),
       date_from: searchParams.get('date_from'),
       date_to: searchParams.get('date_to'),
       month: searchParams.get('month'), // YYYY-MM
@@ -62,6 +63,7 @@ export async function POST(req: NextRequest) {
         item: itemName,
         vendor: vendorName,
         specification: spec,
+        unload_location: normalizeUnloadLocation(body.unload_location),
       });
       const dup = await one<{ id: number; status: string }>(dq.sql, dq.values);
       if (dup) {

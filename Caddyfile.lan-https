@@ -1,0 +1,19 @@
+# 社内LAN用のHTTPS入口（自己署名証明書・方式A）。
+# HTTP(ポート1229)はアプリが直接公開しているので、ここでは443のHTTPSだけを受ける。
+# （http→httpsの自動誘導はしない。HTTPも据え置きで使うため）
+{
+	# ローカルLAN専用。自動HTTPS（ACMEでの証明書取得）は使わない。
+	auto_https off
+}
+
+# 443番で、どのホスト/IP宛でも自己署名証明書でHTTPSを受けてアプリへ転送する。
+:443 {
+	encode zstd gzip
+	request_body {
+		max_size 25MB
+	}
+	tls /certs/fullchain.pem /certs/server.key
+	reverse_proxy app:3000 {
+		flush_interval -1
+	}
+}

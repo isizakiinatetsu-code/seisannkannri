@@ -9,13 +9,14 @@ const DUP_BASE = {
   project_name: 'A物件',
   item: 'H鋼',
   vendor: '山田鋼業',
+  unload_location: '第二北',
 };
 
 test('重複判定: 規格が空なら specification is null を使い、規格値は積まない', () => {
   const { sql, values } = buildDuplicateQuery({ ...DUP_BASE, specification: null });
   assert.match(sql, /specification is null/);
   assert.match(sql, /deleted is not true/);
-  assert.equal(values.length, 4); // date/project/item/vendor のみ
+  assert.equal(values.length, 5); // date/project/item/vendor/unload_location
   assert.ok(!values.includes(''));
 });
 
@@ -23,7 +24,13 @@ test('重複判定: 規格があれば = で突き合わせ、値を積む', () 
   const { sql, values } = buildDuplicateQuery({ ...DUP_BASE, specification: 'SS400' });
   assert.match(sql, /specification = \$\d+/);
   assert.ok(values.includes('SS400'));
-  assert.equal(values.length, 5);
+  assert.equal(values.length, 6);
+});
+
+test('重複判定: 降し場所もキーに含める（場所が違えば別物＝重複ではない）', () => {
+  const { sql, values } = buildDuplicateQuery({ ...DUP_BASE, specification: 'SS400' });
+  assert.match(sql, /unload_location = \$\d+/);
+  assert.ok(values.includes('第二北'));
 });
 
 test('フリー検索は % と _ をエスケープし各列 ILIKE の OR を作る', () => {
@@ -62,6 +69,23 @@ test('並び順は delivery_date, delivery_time nulls last, id', () => {
     sql,
     /order by delivery_date asc, delivery_time asc nulls last, id asc\s*$/,
   );
+});
+
+test('has_slip=yes は納入伝票ありの EXISTS を付ける（発注書・荷下ろし写真は伝票に数えない）', () => {
+  const { sql } = buildDeliveriesQuery({ hasSlip: 'yes', implStartDate: IMPL });
+  assert.match(sql, /exists \(select 1 from delivery_slips/i);
+  assert.doesNotMatch(sql, /not exists/i);
+  assert.match(sql, /slip_/); // 納入伝票（slip_）だけを対象にする
+});
+
+test('has_slip=no は納入伝票なしの NOT EXISTS を付ける', () => {
+  const { sql } = buildDeliveriesQuery({ hasSlip: 'no', implStartDate: IMPL });
+  assert.match(sql, /not exists \(select 1 from delivery_slips/i);
+});
+
+test('has_slip 未指定なら伝票の条件を付けない', () => {
+  const { sql } = buildDeliveriesQuery({ implStartDate: IMPL });
+  assert.doesNotMatch(sql, /delivery_slips/i);
 });
 
 test('excludeDeleted で deleted=false を付ける', () => {

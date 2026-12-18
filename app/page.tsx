@@ -11,10 +11,13 @@ import NotificationPanel from '@/components/NotificationPanel';
 import ContactPanel, { formatContact } from '@/components/ContactPanel';
 import SlipGallery from '@/components/SlipGallery';
 import ReceiptGallery from '@/components/ReceiptGallery';
+import ResourcePanel from '@/components/ResourcePanel';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
 import { normalizeName } from '@/lib/textNormalize';
+import Icon from '@/components/Icon';
+import type { IconName } from '@/lib/icons';
 
-type Tab = 'calendar' | 'list' | 'slips' | 'receipts';
+type Tab = 'calendar' | 'list' | 'slips' | 'receipts' | 'resources';
 
 interface SearchFilters {
   q: string;
@@ -25,6 +28,7 @@ interface SearchFilters {
   date_from: string;
   date_to: string;
   status: string;
+  has_slip: string; // '' | 'yes' | 'no'（納入伝票の有無）
 }
 
 const emptyFilters: SearchFilters = {
@@ -36,6 +40,7 @@ const emptyFilters: SearchFilters = {
   date_from: '',
   date_to: '',
   status: '',
+  has_slip: '',
 };
 
 export default function HomePage() {
@@ -130,6 +135,7 @@ export default function HomePage() {
     if (f.date_from) params.set('date_from', f.date_from);
     if (f.date_to) params.set('date_to', f.date_to);
     if (f.status) params.set('status', f.status);
+    if (f.has_slip) params.set('has_slip', f.has_slip);
     return params.toString();
   }, []);
 
@@ -355,7 +361,7 @@ export default function HomePage() {
   async function finalizeMutation(res: Response, failMsg: string) {
     if (res.status === 409) {
       // 楽観ロックの競合：他の人が先に更新していた
-      alert('⚠️ 他の人が先にこの予定を更新していました。\n画面を最新の内容に更新します。あなたの操作は反映されていません。もう一度ご確認ください。');
+      alert('他の人が先にこの予定を更新していました。\n画面を最新の内容に更新します。あなたの操作は反映されていません。もう一度ご確認ください。');
     } else if (!res.ok) {
       let detail = '';
       try { detail = (await res.json())?.error ?? ''; } catch { /* noop */ }
@@ -422,7 +428,7 @@ export default function HomePage() {
     // 二重登録の警告：同じ内容が既にある場合は確認してから登録する
     let finalRes = res;
     if (res.status === 409) {
-      const ok = confirm('⚠️ 同じ内容の予定が既に登録されています。\n（日付・物件名・品目・業者・内容規格が同じ）\n\n他の人が既に入力しているかもしれません。それでも追加しますか？');
+      const ok = confirm('同じ内容の予定が既に登録されています。\n（日付・物件名・品目・業者・内容規格が同じ）\n\n他の人が既に入力しているかもしれません。それでも追加しますか？');
       if (!ok) return; // フォームは開いたまま
       finalRes = await saveFetch('/api/deliveries', {
         method: 'POST',
@@ -487,7 +493,7 @@ export default function HomePage() {
         const s = data.sheetSetup;
         let extra = '';
         if (s && s.ok === false) {
-          extra = `\n⚠️ シートへの書き込み失敗：${s.reason ?? ''}（サービスアカウントに編集者権限があるか確認してください）`;
+          extra = `\n※ シートへの書き込み失敗：${s.reason ?? ''}（サービスアカウントに編集者権限があるか確認してください）`;
         } else if (s && (s.migrated || s.numbered || (s.tabs?.length))) {
           const parts: string[] = [];
           if (s.tabs?.length) parts.push(`年タブ：${s.tabs.join('・')}`);
@@ -495,7 +501,7 @@ export default function HomePage() {
           if (s.moved) parts.push(`${s.moved}行を正しい年タブへ移動`);
           if (s.migrated) parts.push(`${s.migrated}行を年タブへ振り分け`);
           if (s.numbered) parts.push(`${s.numbered}行に番号を採番`);
-          extra = `\n🧾 シート整備：${parts.join('、')}`;
+          extra = `\nシート整備：${parts.join('、')}`;
         }
         const coloredMsg = data.colored ? ` / ${data.colored}件着色` : '';
         setImportMsg(`✅ Sheets同期完了: ${data.imported}件追加${data.updated ? ` / ${data.updated}件更新` : ''}${coloredMsg} (スキップ: ${data.skipped}件)${extra}`);
@@ -541,15 +547,16 @@ export default function HomePage() {
 
   const hasFilters = Object.values(filters).some(v => v !== '');
 
-  const tabItems: { id: Tab; icon: string; label: string }[] = [
-    { id: 'calendar', icon: '📅', label: 'カレンダー' },
-    { id: 'list',     icon: '🔍', label: '検索' },
-    { id: 'slips',    icon: '🧾', label: '伝票' },
-    { id: 'receipts', icon: '📷', label: '荷下ろし写真' },
+  const tabItems: { id: Tab; icon: IconName; label: string }[] = [
+    { id: 'calendar', icon: 'calendar', label: 'カレンダー' },
+    { id: 'list',     icon: 'search',   label: '検索' },
+    { id: 'slips',    icon: 'receipt',  label: '伝票' },
+    { id: 'resources', icon: 'inbox',   label: '資料' },
+    { id: 'receipts', icon: 'camera',   label: '荷下ろし写真' },
   ];
 
   return (
-    <div className="flex h-dvh bg-gray-100 overflow-hidden">
+    <div className="flex h-full bg-gray-100 overflow-hidden">
 
       {/* ============ PC: 左サイドバー (lg以上) ============ */}
       <aside className="hidden lg:flex flex-col w-52 xl:w-56 flex-shrink-0 text-white" style={{ background: '#0d2c66' }}>
@@ -557,7 +564,7 @@ export default function HomePage() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-8 h-8 object-contain rounded bg-white p-0.5 flex-shrink-0" />
           <div className="min-w-0">
-            <div className="font-bold text-xs leading-tight">INATETSU納入管理カレンダー</div>
+            <div className="font-bold text-xs leading-tight">INATETSU<br />管理システム</div>
             <div className="text-xs text-white/50">Delivery Management</div>
           </div>
         </div>
@@ -566,24 +573,24 @@ export default function HomePage() {
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
+              className="relative flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm font-medium transition-colors"
               style={tab === t.id
                 ? { background: 'rgba(255,255,255,0.15)', color: 'white' }
                 : { color: 'rgba(255,255,255,0.6)' }
               }
             >
-              <span className="text-lg">{t.icon}</span>
+              {tab === t.id && <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r bg-white" />}
+              <Icon name={t.icon} size={18} />
               <span>{t.label}</span>
-              {tab === t.id && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-white" />}
             </button>
           ))}
           {/* 納入日が過ぎたのに未納入/一部納入のままの予定を一覧表示 */}
           <button
             onClick={() => { setShowOverdue(true); loadOverdue(); }}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm font-medium transition-colors"
             style={{ color: 'rgba(255,255,255,0.6)' }}
           >
-            <span className="text-lg">⏰</span>
+            <Icon name="clock" size={18} />
             <span className="flex-1 text-left">納入遅れ</span>
             {overdue && overdue.length > 0 && (
               <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#dc2626', color: 'white' }}>
@@ -594,10 +601,10 @@ export default function HomePage() {
           {/* 当初の予定日から早まった/遅くなった予定を一覧表示 */}
           <button
             onClick={() => { setShowReschedule(true); loadReschedules(); }}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm font-medium transition-colors"
             style={{ color: 'rgba(255,255,255,0.6)' }}
           >
-            <span className="text-lg">📆</span>
+            <Icon name="calendar-repeat" size={18} />
             <span className="flex-1 text-left">日程変更</span>
             {reschedules && reschedules.length > 0 && (
               <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#2563eb', color: 'white' }}>
@@ -608,13 +615,13 @@ export default function HomePage() {
           {/* 荷下ろし連絡先（その日の連絡担当）。メニューの一番下に配置。 */}
           <button
             onClick={() => setShowContact(true)}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm font-medium transition-colors"
             style={{ color: 'rgba(255,255,255,0.6)' }}
           >
-            <span className="text-lg">📞</span>
+            <Icon name="phone" size={18} />
             <span className="flex-1 text-left">荷下ろし者</span>
             {formatContact(todayContact) && (
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#f5c000', color: '#0d2c66' }}>
+              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: 'rgba(255,255,255,0.15)', color: '#fff' }}>
                 {formatContact(todayContact)}
               </span>
             )}
@@ -623,12 +630,12 @@ export default function HomePage() {
         <div className="p-2 space-y-2 border-t border-white/10">
           <button
             onClick={openNotifications}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
+            className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
           >
-            <span>🔔</span>
+            <Icon name="bell" size={16} />
             <span>お知らせ</span>
             {newItems.length > 0 && (
-              <span className="ml-auto text-xs font-bold text-white px-2 py-0.5 rounded-full" style={{ background: '#d97706' }}>
+              <span className="ml-auto text-xs font-bold text-white px-2 py-0.5 rounded-full" style={{ background: 'var(--accent-blue)' }}>
                 {newItems.length}
               </span>
             )}
@@ -637,35 +644,35 @@ export default function HomePage() {
             <button
               onClick={handleGsSync}
               disabled={gsSyncing}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
+              className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
             >
-              <span>{gsSyncing ? '⏳' : '🔄'}</span>
+              <Icon name={gsSyncing ? 'spinner' : 'refresh'} size={16} className={gsSyncing ? 'animate-spin' : undefined} />
               <span>{gsSyncing ? '同期中...' : 'Sheets 同期'}</span>
             </button>
           )}
           {canEdit && (
             <button
               onClick={() => setShowDuplicates(true)}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
+              className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
             >
-              <span>🔁</span>
+              <Icon name="repeat" size={16} />
               <span>重複チェック</span>
             </button>
           )}
           <button
             onClick={() => setShowExport(true)}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
+            className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
           >
-            <span>📥</span>
+            <Icon name="download" size={16} />
             <span>Excel/CSVで書き出し</span>
           </button>
           {canEdit && (
             <button
               onClick={() => { setShowAddForm(true); setAddDefaultDate(undefined); }}
-              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-bold w-full transition-colors"
-              style={{ background: '#f5c000', color: '#0d2c66' }}
+              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-sm font-bold w-full transition-colors"
+              style={{ background: 'var(--accent-blue)', color: '#fff' }}
             >
-              ＋ 予定を追加
+              <Icon name="plus" size={16} /> 予定を追加
             </button>
           )}
           {isAdmin && (
@@ -702,7 +709,7 @@ export default function HomePage() {
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-7 h-7 object-contain rounded bg-white p-0.5 flex-shrink-0" />
-            <h1 className="font-bold text-sm truncate">INATETSU納入カレンダー</h1>
+            <h1 className="font-bold text-sm truncate">INATETSU管理システム</h1>
           </div>
           <div className="flex items-center gap-1.5 flex-shrink-0">
             <button
@@ -710,9 +717,9 @@ export default function HomePage() {
               aria-label="お知らせ"
               className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
             >
-              🔔
+              <Icon name="bell" size={18} />
               {newItems.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: '#d97706' }}>
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: 'var(--accent-blue)' }}>
                   {newItems.length}
                 </span>
               )}
@@ -722,7 +729,7 @@ export default function HomePage() {
               aria-label="Excel/CSVで書き出し"
               className="flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
             >
-              📥
+              <Icon name="download" size={18} />
             </button>
             {canEdit && (
               <button
@@ -730,7 +737,7 @@ export default function HomePage() {
                 aria-label="重複チェック"
                 className="flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
               >
-                🔁
+                <Icon name="repeat" size={18} />
               </button>
             )}
             {canEdit && (
@@ -738,9 +745,9 @@ export default function HomePage() {
                 onClick={() => { setShowAddForm(true); setAddDefaultDate(undefined); }}
                 aria-label="予定を追加"
                 className="flex items-center justify-center w-9 h-9 rounded-lg text-xl font-bold border border-white/40"
-                style={{ background: '#f5c000', color: '#0d2c66' }}
+                style={{ background: 'var(--accent-blue)', color: '#fff' }}
               >
-                ＋
+                <Icon name="plus" size={20} />
               </button>
             )}
           </div>
@@ -751,7 +758,7 @@ export default function HomePage() {
           <div className="flex items-center gap-2 py-3 mr-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-7 h-7 object-contain rounded bg-white p-0.5" />
-            <span className="font-bold text-sm whitespace-nowrap">INATETSU納入管理カレンダー</span>
+            <span className="font-bold text-sm whitespace-nowrap">INATETSU管理システム</span>
           </div>
           {/* タブ */}
           <div className="flex flex-1 gap-1">
@@ -765,7 +772,7 @@ export default function HomePage() {
                   : { borderColor: 'transparent', color: 'rgba(255,255,255,0.6)' }
                 }
               >
-                <span>{t.icon}</span>
+                <Icon name={t.icon} size={16} />
                 <span>{t.label}</span>
               </button>
             ))}
@@ -773,20 +780,20 @@ export default function HomePage() {
           {/* アクションボタン（iPad縦向き：PCのサイドバーにある操作をここに集める） */}
           <div className="flex items-center gap-2 py-2">
             <button onClick={openNotifications} aria-label="お知らせ" title="お知らせ" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">
-              🔔
+              <Icon name="bell" size={18} />
               {newItems.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: '#d97706' }}>
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: 'var(--accent-blue)' }}>
                   {newItems.length}
                 </span>
               )}
             </button>
-            <button onClick={() => setShowExport(true)} aria-label="Excel/CSVで書き出し" title="Excel/CSVで書き出し" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">📥</button>
+            <button onClick={() => setShowExport(true)} aria-label="Excel/CSVで書き出し" title="Excel/CSVで書き出し" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60"><Icon name="download" size={18} /></button>
             {canEdit && (
-              <button onClick={() => setShowDuplicates(true)} aria-label="重複チェック" title="重複チェック" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">🔁</button>
+              <button onClick={() => setShowDuplicates(true)} aria-label="重複チェック" title="重複チェック" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60"><Icon name="repeat" size={18} /></button>
             )}
             {canEdit && (
               <button onClick={handleGsSync} disabled={gsSyncing} aria-label="Sheets 同期" title="Sheets 同期" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">
-                {gsSyncing ? '⏳' : '🔄'}
+                <Icon name={gsSyncing ? 'spinner' : 'refresh'} size={18} className={gsSyncing ? 'animate-spin' : undefined} />
               </button>
             )}
             <button onClick={handleLogout} className="px-2 py-1.5 rounded-lg text-xs text-white/70 hover:text-white whitespace-nowrap">ログアウト</button>
@@ -795,7 +802,7 @@ export default function HomePage() {
                 onClick={() => { setShowAddForm(true); setAddDefaultDate(undefined); }}
                 className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-bold bg-white/20 hover:bg-white/30 border border-white/30 whitespace-nowrap"
               >
-                ＋ 追加
+                <Icon name="plus" size={16} /> 追加
               </button>
             )}
           </div>
@@ -807,7 +814,7 @@ export default function HomePage() {
         {tab === 'list' && (
           <div className="hidden lg:flex items-center justify-between px-6 py-3 bg-white border-b flex-shrink-0">
             <div className="flex items-center gap-2">
-              <span className="text-lg">{tabItems.find(t => t.id === tab)?.icon}</span>
+              <Icon name={tabItems.find(t => t.id === tab)?.icon ?? 'search'} size={18} className="text-gray-700" />
               <h2 className="font-bold text-gray-800">{tabItems.find(t => t.id === tab)?.label}</h2>
               <span className="text-sm text-gray-400">{deliveries.length}件</span>
             </div>
@@ -829,11 +836,11 @@ export default function HomePage() {
 
         {/* 新着お知らせ（他の人が追加した予定） */}
         {newItems.length > 0 && (
-          <div className="flex-shrink-0 px-4 py-2 bg-amber-50 border-b border-amber-200 flex items-start gap-2">
-            <span className="text-base leading-5">🔔</span>
+          <div className="flex-shrink-0 px-4 py-2 bg-blue-50 border-b border-blue-200 flex items-start gap-2">
+            <Icon name="bell" size={16} className="text-blue-600 mt-0.5 flex-shrink-0" />
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-bold text-amber-800">新しく追加された予定が {newItems.length}件 あります</div>
-              <div className="text-xs text-amber-700 mt-0.5 truncate">
+              <div className="text-sm font-bold text-blue-900">新しく追加された予定が {newItems.length}件 あります</div>
+              <div className="text-xs text-blue-700 mt-0.5 truncate">
                 {newItems.slice(0, 3).map(n => `${n.delivery_date.slice(5)} ${n.project_name}`).join(' / ')}
                 {newItems.length > 3 ? ' ほか' : ''}
               </div>
@@ -841,7 +848,7 @@ export default function HomePage() {
             <button
               onClick={markNotificationsSeen}
               className="flex-shrink-0 text-xs font-bold text-white px-3 py-1.5 rounded-lg"
-              style={{ background: '#d97706' }}
+              style={{ background: 'var(--accent-blue)' }}
             >
               確認
             </button>
@@ -850,15 +857,15 @@ export default function HomePage() {
 
         {/* 今日の予定サマリー */}
         <div className="flex-shrink-0 px-4 py-1.5 bg-white border-b flex items-center gap-2 flex-wrap">
-          <span className="text-sm">📅</span>
+          <Icon name="calendar" size={16} className="text-gray-500" />
           <span className="text-sm font-bold text-gray-800">今日の納入</span>
           {todaySummary.total === 0 ? (
             <span className="text-sm text-gray-400">予定はありません</span>
           ) : (
             <span className="flex items-center gap-1.5 text-sm">
               <span className="font-bold text-gray-800">{todaySummary.total}件</span>
-              <span className="px-2 py-0.5 rounded-full text-white text-xs font-medium" style={{ background: '#d97706' }}>未納入 {todaySummary.pending}</span>
-              <span className="px-2 py-0.5 rounded-full text-white text-xs font-medium" style={{ background: '#16a34a' }}>納入済み {todaySummary.done}</span>
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium" style={{ background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}>未納入 {todaySummary.pending}</span>
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium" style={{ background: 'var(--ok-bg)', color: 'var(--ok-tx)' }}>納入済み {todaySummary.done}</span>
             </span>
           )}
           {/* 納入遅れ（過ぎたのに未納入）が有ればチップ表示。タップで一覧。 */}
@@ -869,7 +876,7 @@ export default function HomePage() {
               style={{ background: '#dc2626' }}
               title="納入日が過ぎた未納入・一部納入の一覧"
             >
-              <span>⏰</span><span>納入遅れ {overdue.length}</span>
+              <Icon name="clock" size={13} /><span>納入遅れ {overdue.length}</span>
             </button>
           )}
           {/* 日程変更（当初予定日から早まった/遅くなった）が有ればチップ表示。タップで一覧。 */}
@@ -880,7 +887,7 @@ export default function HomePage() {
               style={{ background: '#2563eb' }}
               title="当初の予定日から早まった/遅くなった予定の一覧"
             >
-              <span>📆</span><span>日程変更 {reschedules.length}</span>
+              <Icon name="calendar-repeat" size={13} /><span>日程変更 {reschedules.length}</span>
             </button>
           )}
           {/* 本日の荷下ろし連絡先（タップで変更） */}
@@ -889,7 +896,7 @@ export default function HomePage() {
             className="ml-auto flex items-center gap-1 text-sm px-2 py-0.5 rounded-lg hover:bg-gray-100"
             title="荷下ろし連絡先"
           >
-            <span>📞</span>
+            <Icon name="phone" size={14} className="text-gray-500" />
             <span className="text-xs text-gray-500">連絡先</span>
             <span className="font-bold text-gray-800">{formatContact(todayContact) || '未設定'}</span>
           </button>
@@ -905,7 +912,7 @@ export default function HomePage() {
             {loading ? (
               <div className="flex items-center justify-center flex-1">
                 <div className="text-gray-400 text-center">
-                  <div className="text-4xl mb-3 animate-pulse">📦</div>
+                  <div className="mb-3 flex justify-center text-gray-300"><Icon name="spinner" size={36} className="animate-spin" /></div>
                   <div className="text-sm">読み込み中...</div>
                 </div>
               </div>
@@ -922,11 +929,15 @@ export default function HomePage() {
                 )}
                 {/* 納入伝票ギャラリー（納入日の新しい順・伝票だけ） */}
                 {tab === 'slips' && (
-                  <SlipGallery onOpenDelivery={openDeliveryById} />
+                  <SlipGallery onOpenDelivery={openDeliveryById} canEdit={canEdit} />
+                )}
+                {/* 資料（物件ごと＋全物件共通のPDF/DXF/画像） */}
+                {tab === 'resources' && (
+                  <ResourcePanel canEdit={canEdit} projectSuggestions={projectOptions} />
                 )}
                 {/* 荷下ろし写真ギャラリー（降し場所＝工場ごと） */}
                 {tab === 'receipts' && (
-                  <ReceiptGallery onOpenDelivery={openDeliveryById} />
+                  <ReceiptGallery onOpenDelivery={openDeliveryById} canEdit={canEdit} />
                 )}
                 {/* PC/iPad: 検索結果（検索パネルは右側に常時表示） */}
                 {tab === 'list' && (
@@ -936,7 +947,7 @@ export default function HomePage() {
                       : hasFilters
                       ? <ListView deliveries={deliveries} onSelectDelivery={setSelectedDelivery} />
                       : <div className="flex flex-1 flex-col items-center justify-center text-gray-400 gap-2">
-                          <div className="text-5xl">🔍</div>
+                          <div className="text-gray-300"><Icon name="search" size={48} /></div>
                           <div className="font-medium text-base">右の条件で絞り込んでください</div>
                         </div>
                     }
@@ -969,15 +980,15 @@ export default function HomePage() {
                 <div className="px-3 pt-3 pb-2 flex-shrink-0">
                   <button
                     onClick={() => setMobileSearchOpen(true)}
-                    className="w-full py-2 text-sm font-medium rounded-xl border border-gray-300 text-gray-600 bg-white"
+                    className="w-full py-2 text-sm font-medium rounded-lg border border-gray-300 text-gray-600 bg-white flex items-center justify-center gap-1.5"
                   >
-                    🔍 検索条件を変更
+                    <Icon name="search" size={16} /> 検索条件を変更
                   </button>
                 </div>
                 {hasFilters
                   ? <ListView deliveries={deliveries} onSelectDelivery={setSelectedDelivery} />
                   : <div className="flex flex-1 flex-col items-center justify-center text-gray-400 gap-3">
-                      <div className="text-5xl">🔍</div>
+                      <div className="text-gray-300"><Icon name="search" size={48} /></div>
                       <div className="font-medium text-base">検索条件を選択してください</div>
                     </div>
                 }
@@ -1002,7 +1013,7 @@ export default function HomePage() {
               className="flex-1 flex flex-col items-center py-2 gap-0.5 transition-colors"
               style={tab === t.id ? {color: '#0d2c66'} : {color: '#9ca3af'}}
             >
-              <span className="text-xl">{t.icon}</span>
+              <Icon name={t.icon} size={22} />
               <span className="text-xs font-medium">{t.label}</span>
               {tab === t.id && <div className="w-4 h-0.5 rounded-full" style={{background:'#0d2c66'}} />}
             </button>
@@ -1076,7 +1087,7 @@ export default function HomePage() {
           <div className="bg-white w-full md:max-w-2xl md:rounded-2xl rounded-t-2xl max-h-[85vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-3 text-white flex-shrink-0" style={{ background: '#0d2c66' }}>
               <div className="flex items-center gap-2">
-                <span className="text-lg">⏰</span>
+                <Icon name="clock" size={18} />
                 <div>
                   <div className="font-bold text-sm">納入遅れ 一覧</div>
                   <div className="text-xs text-white/60">納入日が過ぎた 未納入・一部納入</div>
@@ -1089,7 +1100,7 @@ export default function HomePage() {
                 <div className="text-center text-gray-400 py-12 text-sm">読み込み中…</div>
               ) : !overdue || overdue.length === 0 ? (
                 <div className="text-center text-gray-500 py-12">
-                  <div className="text-3xl mb-2">🎉</div>
+                  <div className="mb-2 flex justify-center text-green-500"><Icon name="check" size={28} /></div>
                   <div className="text-sm">納入遅れはありません</div>
                 </div>
               ) : (
@@ -1111,7 +1122,7 @@ export default function HomePage() {
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-xs font-bold px-2 py-0.5 rounded-full text-white" style={{ background: partial ? '#d97706' : '#dc2626' }}>
+                              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={partial ? { background: 'var(--warn-bg)', color: 'var(--warn-tx)' } : { background: 'var(--late-bg)', color: 'var(--late-tx)' }}>
                                 {partial ? '一部納入' : '未納入'}
                               </span>
                               <span className="font-bold text-sm text-gray-800 truncate">{d.project_name}</span>
@@ -1132,7 +1143,7 @@ export default function HomePage() {
             </div>
             <div className="flex-shrink-0 px-4 py-2.5 border-t bg-gray-50 flex items-center justify-between">
               <span className="text-xs text-gray-500">{overdue ? `${overdue.length} 件` : ''}</span>
-              <button onClick={loadOverdue} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100">🔄 更新</button>
+              <button onClick={loadOverdue} className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Icon name="refresh" size={14} /> 更新</button>
             </div>
           </div>
         </div>
@@ -1142,7 +1153,7 @@ export default function HomePage() {
           <div className="bg-white w-full md:max-w-2xl md:rounded-2xl rounded-t-2xl max-h-[85vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-3 text-white flex-shrink-0" style={{ background: '#0d2c66' }}>
               <div className="flex items-center gap-2">
-                <span className="text-lg">📆</span>
+                <Icon name="calendar-repeat" size={18} />
                 <div>
                   <div className="font-bold text-sm">日程変更 一覧</div>
                   <div className="text-xs text-white/60">当初の予定日から早まった／遅くなった予定</div>
@@ -1155,14 +1166,14 @@ export default function HomePage() {
                 <div className="text-center text-gray-400 py-12 text-sm">読み込み中…</div>
               ) : !reschedules || reschedules.length === 0 ? (
                 <div className="text-center text-gray-500 py-12">
-                  <div className="text-3xl mb-2">📆</div>
+                  <div className="mb-2 flex justify-center text-gray-300"><Icon name="calendar-repeat" size={28} /></div>
                   <div className="text-sm">日程が変わった予定はありません</div>
                   <div className="text-xs text-gray-400 mt-1">（当初予定日の記録後に日付を変えた予定が出ます）</div>
                 </div>
               ) : (
                 [
-                  { key: 'earlier', title: '⏪ 早まった', color: '#2563eb', list: reschedules.filter(d => d.delivery_date < (d.original_delivery_date ?? '')) },
-                  { key: 'later', title: '⏩ 遅くなった', color: '#d97706', list: reschedules.filter(d => d.delivery_date > (d.original_delivery_date ?? '')) },
+                  { key: 'earlier', title: '早まった', color: '#2563eb', list: reschedules.filter(d => d.delivery_date < (d.original_delivery_date ?? '')) },
+                  { key: 'later', title: '遅くなった', color: '#9a3412', list: reschedules.filter(d => d.delivery_date > (d.original_delivery_date ?? '')) },
                 ].map(sec => sec.list.length === 0 ? null : (
                   <div key={sec.key}>
                     <div className="sticky top-0 px-4 py-1.5 text-xs font-bold text-white z-10" style={{ background: sec.color }}>
@@ -1208,7 +1219,7 @@ export default function HomePage() {
             </div>
             <div className="flex-shrink-0 px-4 py-2.5 border-t bg-gray-50 flex items-center justify-between">
               <span className="text-xs text-gray-500">{reschedules ? `${reschedules.length} 件` : ''}</span>
-              <button onClick={loadReschedules} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100">🔄 更新</button>
+              <button onClick={loadReschedules} className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Icon name="refresh" size={14} /> 更新</button>
             </div>
           </div>
         </div>
@@ -1239,7 +1250,7 @@ function ExportDialog({
       <div className="relative bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-md animate-slide-up max-h-[92vh] overflow-y-auto md:shadow-2xl">
         <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl">
           <div className="flex items-center gap-2">
-            <span className="text-lg">📥</span>
+            <Icon name="download" size={18} />
             <h2 className="font-bold text-gray-800">Excel/CSV 書き出し</h2>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl font-bold w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100">×</button>

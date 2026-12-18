@@ -1,0 +1,90 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { one, query } from '@/lib/db';
+import { saveFile, publicPath, deleteFile } from '@/lib/storage';
+import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
+import { ensureDocumentsSchema } from '@/lib/documentsSchema';
+
+// 「資料」タブ: 物件別/共通の資料(PDF/DXF/JPG等)の一覧取得・アップロード。
+// GET : ログイン必須。全資料を返す（クライアントで物件ごとに束ねる）。
+// POST: 編集権限必須。ファイル＋物件名(空＝共通)を保存する。
+
+const MAX_SIZE = 30 * 1024 * 1024; // 30MB（DXF/PDFは大きめを許容）
+// 許可する拡張子と種別。dxf はダウンロード専用（プレビューしない）。
+const EXT_KIND: Record<string, string> = {
+  pdf: 'pdf',
+  jpg: 'jpg',
+  jpeg: 'jpg',
+  png: 'png',
+  webp: 'png',
+  dxf: 'dxf',
+};
+
+export async function GET(req: NextRequest) {
+  const denied = await requireUser(req);
+  if (denied) return denied;
+  try {
+    await ensureDocumentsSchema();
+    const rows = await query(
+      `select id, project_name, file_name, file_path, kind, uploaded_by, created_at
+         from documents
+        order by created_at desc`,
+    );
+    return NextResponse.json(rows);
+  } catch (e) {
+    console.error(e);
+    return NextResponse.json({ error: `${e}` }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const denied = await requireEditRole(req);
+  if (denied) return denied;
+  let savedName: string | null = null;
+  try {
+    const formData = await req.formData();
+    const file = formData.get('file') as File | null;
+    if (!file) return NextResponse.json({ error: 'ファイルがありません' }, { status: 400 });
+
+    // 物件名（空文字・未指定なら共通＝null）
+    const rawProject = (formData.get('project_name') as string | null)?.trim() || '';
+    const projectName = rawProject.length > 0 ? rawProject : null;
+
+    if (file.size > MAX_SIZE) {
+      return NextResponse.json({ error: 'ファイルが大きすぎます（最大30MB）' }, { status: 400 });
+    }
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const kind = EXT_KIND[ext];
+    if (!kind) {
+      return NextResponse.json({ error: '対応形式: PDF, DXF, JPG, PNG' }, { status: 400 });
+    }
+
+    const filename = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const buffer = Buffer.from(await file.arrayBuffer());
+    await saveFile(filename, buffer);
+    savedName = filename;
+
+    await ensureDocumentsSchema();
+    const user = await getCurrentUser(req);
+    const uploadedBy = user?.displayName || user?.loginId || null;
+
+    let data;
+    try {
+      data = await one(
+        `insert into documents (project_name, file_name, file_path, kind, uploaded_by)
+           values ($1, $2, $3, $4, $5)
+         returning id, project_name, file_name, file_path, kind, uploaded_by, created_at`,
+        [projectName, file.name.slice(0, 200), publicPath(filename), kind, uploadedBy],
+      );
+    } catch (insertError) {
+      await deleteFile(filename);
+      savedName = null;
+      throw insertError;
+    }
+
+    return NextResponse.json(data);
+  } catch (e) {
+    if (savedName) await deleteFile(savedName);
+    console.error(e);
+    return NextResponse.json({ error: `アップロードに失敗しました: ${e}` }, { status: 500 });
+  }
+}

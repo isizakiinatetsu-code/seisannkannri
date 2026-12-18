@@ -4,8 +4,8 @@ import { query } from '@/lib/db';
 import { jstYmd } from '@/lib/dates';
 import { requireUser } from '@/lib/auth';
 
-// 重複候補を返す。判定キー = 納入予定日＋物件名＋品目＋業者名＋内容・規格。
-// （内容・規格が違う別便は別物とみなし、重複扱いしない）
+// 重複候補を返す。判定キー = 納入予定日＋物件名＋品目＋業者名＋内容・規格＋降し場所。
+// （内容・規格や降し場所が違う別便は別物とみなし、重複扱いしない）
 export async function GET(req: NextRequest) {
   try {
     const denied = await requireUser(req);
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     const norm = (v: string | null | undefined) => (v ?? '').trim();
     const groups = new Map<string, Delivery[]>();
     for (const d of data) {
-      const key = [d.delivery_date, norm(d.project_name), norm(d.item), norm(d.vendor), norm(d.specification)].join('|');
+      const key = [d.delivery_date, norm(d.project_name), norm(d.item), norm(d.vendor), norm(d.specification), norm(d.unload_location)].join('|');
       const arr = groups.get(key);
       if (arr) arr.push(d); else groups.set(key, [d]);
     }

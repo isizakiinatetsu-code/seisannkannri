@@ -212,3 +212,19 @@ export async function consumeInvite(token: string): Promise<{ userId: number } |
   );
   return row ? { userId: Number(row.user_id) } : null;
 }
+
+// 招待トークンから、消費せずにログインID・表示名を引く（設定画面での表示用）。
+export async function peekInvite(
+  token: string,
+): Promise<{ userId: number; loginId: string; displayName: string | null } | null> {
+  const row = await one<{ user_id: string | number; login_id: string; display_name: string | null }>(
+    `select i.user_id, u.login_id, u.display_name
+       from user_invites i
+       join app_users u on u.id = i.user_id
+      where i.token = $1 and i.used_at is null and i.expires_at > now()`,
+    [token],
+  );
+  return row
+    ? { userId: Number(row.user_id), loginId: row.login_id, displayName: row.display_name }
+    : null;
+}

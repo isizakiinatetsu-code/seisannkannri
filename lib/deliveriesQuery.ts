@@ -20,6 +20,9 @@ export interface DeliveriesQueryParams {
   vendor?: string | null;
   unload_location?: string | null;
   status?: string | null;
+  // 納入伝票の有無で絞る。'yes'=伝票あり / 'no'=伝票なし / null=絞らない。
+  // 発注書(order_)・荷下ろし写真(recv_)は伝票に数えず、納入伝票(slip_)だけで判定する。
+  hasSlip?: 'yes' | 'no' | string | null;
   date_from?: string | null;
   date_to?: string | null;
   month?: string | null; // YYYY-MM
@@ -63,6 +66,16 @@ export function buildDeliveriesQuery(p: DeliveriesQueryParams): {
   if (p.unload_location) where.push(ilike('unload_location', p.unload_location));
   if (p.status) where.push(`status = ${bind(p.status)}`);
 
+  // 納入伝票の有無。納入伝票は delivery_slips のうちファイル名が slip_ で始まるものだけ
+  // （order_=発注書 / recv_=荷下ろし写真 は除く）。伝票ギャラリーと同じ判定にそろえる。
+  if (p.hasSlip === 'yes' || p.hasSlip === 'no') {
+    const neg = p.hasSlip === 'no' ? 'not ' : '';
+    where.push(
+      `${neg}exists (select 1 from delivery_slips s ` +
+        `where s.delivery_id = deliveries.id and s.slip_image_path ~ '/slip_[^/]*$')`,
+    );
+  }
+
   // 運用開始日より前には遡らない。date_from が開始日より後なら、そちらを下限にする。
   const floor =
     p.date_from && p.date_from > p.implStartDate ? p.date_from : p.implStartDate;
@@ -80,7 +93,8 @@ export function buildDeliveriesQuery(p: DeliveriesQueryParams): {
   return { sql, values };
 }
 
-// 二重登録の判定SQL。キー=納入予定日＋物件名＋品目＋業者名＋内容・規格。
+// 二重登録の判定SQL。キー=納入予定日＋物件名＋品目＋業者名＋内容・規格＋降し場所。
+// （降し場所が違えば別便＝重複扱いしない。重複チェック画面と同じ考え方にそろえる）
 // 削除済み(deleted=true)は数えない（削除した予定と同じ内容の再登録を誤警告しない）。
 export function buildDuplicateQuery(p: {
   delivery_date: string;
@@ -88,6 +102,7 @@ export function buildDuplicateQuery(p: {
   item: string;
   vendor: string;
   specification: string | null | undefined;
+  unload_location: string | null | undefined;
 }): { sql: string; values: unknown[] } {
   const values: unknown[] = [];
   const bind = (v: unknown): string => {
@@ -101,6 +116,7 @@ export function buildDuplicateQuery(p: {
     `item = ${bind(p.item)}`,
     `vendor = ${bind(p.vendor)}`,
     specEmpty ? 'specification is null' : `specification = ${bind(p.specification)}`,
+    `unload_location = ${bind(p.unload_location ?? '')}`,
     'deleted is not true',
   ];
   const sql = `select id, status from deliveries where ${where.join(' and ')} limit 1`;
