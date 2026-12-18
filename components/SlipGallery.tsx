@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { normalizeName } from '@/lib/textNormalize';
 import Icon from '@/components/Icon';
+import SlipAnnotator from '@/components/SlipAnnotator';
 
 // 納入伝票ギャラリー。/api/slips から「納入伝票だけ・納入日の新しい順」を取得し、
 // 納入日ごとに見出しを付けてサムネイルを並べる。
@@ -49,9 +50,13 @@ const norm = (v: string | null | undefined) => normalizeName(v).toLowerCase();
 
 export default function SlipGallery({
   onOpenDelivery,
+  canEdit,
 }: {
   onOpenDelivery: (id: number) => void;
+  canEdit: boolean;
 }) {
+  // 書き込みエディタを開いている伝票ID
+  const [annotateId, setAnnotateId] = useState<number | null>(null);
   const [slips, setSlips] = useState<SlipItem[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -337,12 +342,21 @@ export default function SlipGallery({
                           {s.item}
                           {s.specification ? `・${s.specification}` : ''}
                         </div>
-                        <button
-                          onClick={() => onOpenDelivery(s.delivery_id)}
-                          className="mt-1 text-[11px] font-bold text-blue-600 hover:underline text-left"
-                        >
-                          詳細を開く →
-                        </button>
+                        <div className="mt-1 flex items-center gap-2 flex-wrap">
+                          <button
+                            onClick={() => setAnnotateId(s.id)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline"
+                            title="伝票に手書きで書き込み・チェック"
+                          >
+                            <Icon name="edit" size={13} /> 書き込み
+                          </button>
+                          <button
+                            onClick={() => onOpenDelivery(s.delivery_id)}
+                            className="text-[11px] font-bold text-blue-600 hover:underline"
+                          >
+                            詳細 →
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -352,6 +366,10 @@ export default function SlipGallery({
           </div>
         )}
       </div>
+
+      {annotateId != null && (
+        <SlipAnnotator slipId={annotateId} canEdit={canEdit} onClose={() => setAnnotateId(null)} />
+      )}
     </div>
   );
 }

@@ -927,7 +927,7 @@ export default function HomePage() {
                 )}
                 {/* 納入伝票ギャラリー（納入日の新しい順・伝票だけ） */}
                 {tab === 'slips' && (
-                  <SlipGallery onOpenDelivery={openDeliveryById} />
+                  <SlipGallery onOpenDelivery={openDeliveryById} canEdit={canEdit} />
                 )}
                 {/* 荷下ろし写真ギャラリー（降し場所＝工場ごと） */}
                 {tab === 'receipts' && (
