@@ -19,29 +19,90 @@ interface MPoint { cx: number; cy: number; dx: number; dy: number }
 
 // 日本語CADのDXFは文字コードが Shift-JIS のことが多く、UTF-8で読むと日本語が化ける。
 // ファイルの $DWGCODEPAGE とバイト列から文字コードを自動判定する。
-async function detectEncoding(url: string): Promise<string> {
-  try {
-    const buf = await (await fetch(url)).arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 16000)));
-    const m = head.match(/\$DWGCODEPAGE\s*[\r\n]+\s*3\s*[\r\n]+\s*([A-Za-z0-9_-]+)/);
-    if (m) {
-      const cp = m[1].toUpperCase();
-      if (cp.includes('932')) return 'shift_jis';
-      if (cp.includes('936')) return 'gbk';
-      if (cp.includes('949')) return 'euc-kr';
-      if (cp.includes('950')) return 'big5';
-      if (cp.includes('UTF') || cp.includes('65001')) return 'utf-8';
-    }
-    try {
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      return 'utf-8';
-    } catch {
-      return 'shift_jis';
-    }
-  } catch {
-    return 'utf-8';
+function detectEncodingFromBytes(bytes: Uint8Array): string {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 16000)));
+  const m = head.match(/\$DWGCODEPAGE\s*[\r\n]+\s*3\s*[\r\n]+\s*([A-Za-z0-9_-]+)/);
+  if (m) {
+    const cp = m[1].toUpperCase();
+    if (cp.includes('932')) return 'shift_jis';
+    if (cp.includes('936')) return 'gbk';
+    if (cp.includes('949')) return 'euc-kr';
+    if (cp.includes('950')) return 'big5';
+    if (cp.includes('UTF') || cp.includes('65001')) return 'utf-8';
   }
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return 'utf-8';
+  } catch {
+    return 'shift_jis';
+  }
+}
+
+// ＠フォント(縦書き)のTEXTを、1文字ずつ上から縦に積んだ通常TEXTへ変換する。
+// dxf-viewer は「＠フォント＝縦書き」の約束を解釈できず、横書きのまま回転させて
+// 文字が重なってしまうため、読み込み前に図形化しておく（印鑑の名前など）。
+function transformVerticalText(dxfText: string): string | null {
+  const lines = dxfText.split(/\r\n|\r|\n/);
+  const pairs: [string, string][] = [];
+  for (let i = 0; i + 1 < lines.length; i += 2) pairs.push([lines[i].trim(), lines[i + 1]]);
+
+  // ＠フォントのスタイル名を集める
+  const vStyles = new Set<string>();
+  let inStyle = false, sName: string | null = null, sFont: string | null = null;
+  for (const [c, v] of pairs) {
+    const vt = (v ?? '').trim();
+    if (c === '0') {
+      if (inStyle && sName && sFont && sFont.startsWith('@')) vStyles.add(sName);
+      inStyle = vt === 'STYLE'; sName = null; sFont = null; continue;
+    }
+    if (inStyle) { if (c === '2') sName = vt; if (c === '3') sFont = vt; }
+  }
+  if (vStyles.size === 0) return null;
+
+  const out: [string, string][] = [];
+  let converted = 0, i = 0;
+  while (i < pairs.length) {
+    const [c, v] = pairs[i];
+    if (c === '0' && (v ?? '').trim() === 'TEXT') {
+      let j = i + 1;
+      const raw: [string, string][] = [['0', 'TEXT']];
+      const e: Record<string, string> = {};
+      while (j < pairs.length && pairs[j][0] !== '0') {
+        const [cc, vv] = pairs[j]; raw.push([cc, vv]);
+        if (e[cc] === undefined) e[cc] = vv;
+        j++;
+      }
+      const style = (e['7'] ?? 'STANDARD').trim();
+      if (vStyles.has(style)) {
+        const chars = [...((e['1'] ?? '').trim())];
+        const h = parseFloat(e['40'] ?? '0') || 0;
+        const ax = parseFloat((e['11'] ?? e['10']) ?? '0') || 0;
+        const ay = parseFloat((e['21'] ?? e['20']) ?? '0') || 0;
+        const layer = e['8'] ?? '0';
+        const color = e['62'];
+        const N = chars.length || 1;
+        for (let k = 0; k < N; k++) {
+          const cy = ay + ((N - 1) / 2 - k) * h; // 先頭文字を上に
+          out.push(['0', 'TEXT'], ['100', 'AcDbEntity'], ['8', layer]);
+          if (color != null) out.push(['62', color]);
+          out.push(['100', 'AcDbText'],
+            ['10', String(ax)], ['20', String(cy)], ['30', '0'],
+            ['40', String(h)], ['1', chars[k]], ['50', '0'], ['7', 'STANDARD'],
+            ['72', '1'], ['11', String(ax)], ['21', String(cy)], ['31', '0'],
+            ['100', 'AcDbText'], ['73', '2']);
+        }
+        converted++;
+        i = j; continue;
+      }
+      for (const p of raw) out.push(p);
+      i = j; continue;
+    }
+    out.push([c, v]); i++;
+  }
+  if (converted === 0) return null;
+  const serial: string[] = [];
+  for (const [c, v] of out) { serial.push(c); serial.push(v); }
+  return serial.join('\r\n') + '\r\n';
 }
 
 export default function DxfCadViewer({ url, name, onClose }: Props) {
@@ -56,24 +117,35 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     let alive = true;
     let viewer: DxfViewerType | null = null;
     (async () => {
+      let blobUrl: string | null = null;
       try {
         const mod = await import('dxf-viewer');
-        const encoding = await detectEncoding(url); // Shift-JIS等を自動判定
+        // ファイルを1回だけ取得し、文字コード判定＋縦書き補正を行う
+        const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+        const encoding = detectEncodingFromBytes(bytes);
+        const fixed = transformVerticalText(new TextDecoder(encoding).decode(bytes));
+        let loadUrl = url, loadEnc = encoding;
+        if (fixed) {
+          blobUrl = URL.createObjectURL(new Blob([fixed], { type: 'text/plain' }));
+          loadUrl = blobUrl; loadEnc = 'utf-8';
+        }
         if (!alive || !hostRef.current) return;
-        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, fileEncoding: encoding });
+        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, fileEncoding: loadEnc });
         viewer.SetClearColor(0x111317); // 図面は濃色背景の方が線が見やすい
         viewerRef.current = viewer;
         // 文字・寸法を表示するため日本語対応フォントを読み込む。失敗しても図形は出す。
         try {
-          await viewer.Load({ url, fonts: ['/fonts/ipaexg.ttf'] });
+          await viewer.Load({ url: loadUrl, fonts: ['/fonts/ipaexg.ttf'] });
         } catch {
           if (!alive) { viewer.Destroy(); return; }
-          await viewer.Load({ url, fonts: null });
+          await viewer.Load({ url: loadUrl, fonts: null });
         }
         if (!alive) { viewer.Destroy(); return; }
         setLoading(false);
       } catch (e) {
         if (alive) { setError(`${e}`); setLoading(false); }
+      } finally {
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
       }
     })();
     return () => {
