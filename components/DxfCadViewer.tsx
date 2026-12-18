@@ -127,24 +127,26 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     ? Math.hypot(points[1].dx - points[0].dx, points[1].dy - points[0].dy)
     : null;
 
-  const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-600 text-sm bg-gray-800 text-gray-100 hover:bg-gray-700';
-  const btnOn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-blue-400 text-sm bg-blue-600 text-white';
+  // 管理システム仕様: ネイビーヘッダー＋白系の半透明ボタン（アプリのヘッダーと統一）
+  const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-white/30 text-sm bg-white/15 text-white hover:bg-white/25 transition-colors';
+  const btnOn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-white/60 text-sm bg-white text-[#0d2c66] font-bold';
 
   return (
-    <div className="fixed inset-0 z-[70] bg-black flex flex-col">
-      <div className="flex-shrink-0 bg-gray-900 border-b border-gray-700 px-3 py-2 flex items-center gap-2">
+    <div className="fixed inset-0 z-[70] flex flex-col" style={{ background: 'var(--bg-app, #f3f4f6)' }}>
+      <div className="flex-shrink-0 px-3 py-2 flex items-center gap-2 text-white" style={{ background: '#0d2c66' }}>
         <button onClick={onClose} className={btn}><Icon name="chevron-left" size={15} /> 戻る</button>
-        <span className="font-bold text-sm text-gray-100 truncate">{name}</span>
+        <Icon name="document" size={18} className="text-white/70 flex-shrink-0" />
+        <span className="font-bold text-sm text-white truncate">{name}</span>
         <div className="ml-auto flex items-center gap-2">
-          <span className="text-[11px] text-gray-400 hidden md:inline">ホイール/ピンチ=拡大縮小　ドラッグ=移動</span>
-          {count !== null && <span className="text-[11px] text-gray-400">図形 {count}</span>}
+          <span className="text-[11px] text-white/60 hidden lg:inline">ピンチ/ホイール=拡大　ドラッグ=移動</span>
+          {count !== null && <span className="text-[11px] text-white/70 bg-white/10 px-2 py-0.5 rounded-full">図形 {count.toLocaleString()}</span>}
           <button onClick={toggleMeasure} className={measuring ? btnOn : btn}>測る</button>
           <button className={btn} onClick={fitView}>全体</button>
-          <a href={url} download={name} className={btn}><Icon name="download" size={15} /> ダウンロード</a>
+          <a href={url} download={name} className={btn}><Icon name="download" size={15} /> 保存</a>
         </div>
       </div>
 
-      <div className="flex-1 relative min-h-0">
+      <div className="flex-1 relative min-h-0 bg-black">
         {/* dxf-viewer がこの中に canvas を作る。サイズ確定のため absolute で親いっぱいに。 */}
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
 
@@ -168,11 +170,11 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         )}
 
         {measuring && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 bg-gray-900/90 text-gray-100 text-sm rounded-lg px-4 py-2 border border-gray-600 flex items-center gap-3">
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 bg-white text-gray-800 text-sm rounded-xl px-4 py-2.5 shadow-lg border border-gray-200 flex items-center gap-3">
             {distance !== null
-              ? <span>距離: <b className="text-amber-400">{Math.round(distance).toLocaleString()}</b> mm（図面寸法）</span>
-              : <span>{points.length === 0 ? '1点目をタップ' : '2点目をタップ'}</span>}
-            <button onClick={() => setPoints([])} className="text-xs underline text-gray-300">やり直す</button>
+              ? <span>距離 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{Math.round(distance).toLocaleString()}</b> mm<span className="text-gray-400 text-xs ml-1">（図面寸法）</span></span>
+              : <span className="text-gray-500">{points.length === 0 ? '1点目をタップ' : '2点目をタップ'}</span>}
+            <button onClick={() => setPoints([])} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">やり直す</button>
           </div>
         )}
 
