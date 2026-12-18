@@ -2,27 +2,23 @@
 import { useEffect, useRef, useState } from 'react';
 import Icon from '@/components/Icon';
 
-// 画像・PDF・DXFをシステム内（アプリ内）で開いて、指やボタンで拡大・移動して見るビューア。
-// 新しいタブにはしない（＝閉じるで戻れる）。
-// - PDF: pdfjs で全ページを1枚のキャンバスに描画。
-// - DXF: dxf ライブラリでSVGに変換して表示（ベクターなので拡大しても綺麗）。
-
-type Kind = 'image' | 'pdf' | 'dxf';
+// 画像・PDFをシステム内（アプリ内）で開いて、指やボタンで拡大・移動して見るビューア。
+// 新しいタブにはしない（＝閉じるで戻れる）。PDFは pdfjs で全ページを1枚に描画する。
+// DXF(CAD)は DxfCadViewer を使う（このビューアでは扱わない）。
 
 interface Props {
   url: string;
   name: string;
-  kind: Kind;
+  isPdf: boolean;
   onClose: () => void;
 }
 
-const BASE_W = 1200; // 描画の基準幅（論理px）
+const BASE_W = 1200; // PDF描画の基準幅（論理px）
 const dpr = () => Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
 
-export default function MediaViewer({ url, name, kind, onClose }: Props) {
+export default function MediaViewer({ url, name, isPdf, onClose }: Props) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const svgHostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef({ scale: 1, tx: 0, ty: 0 });
   const gestureRef = useRef<
     | { mode: 'pan'; sx: number; sy: number; tx0: number; ty0: number }
@@ -30,13 +26,11 @@ export default function MediaViewer({ url, name, kind, onClose }: Props) {
     | null
   >(null);
   const [zoom, setZoom] = useState(1);
-  const [loading, setLoading] = useState(kind !== 'image');
+  const [loading, setLoading] = useState(isPdf);
   const [error, setError] = useState<string | null>(null);
-  const [svg, setSvg] = useState<string>('');
 
-  // PDF: 全ページを縦に並べて1枚のキャンバスに描画
   useEffect(() => {
-    if (kind !== 'pdf') return;
+    if (!isPdf) return;
     let alive = true;
     (async () => {
       try {
@@ -82,43 +76,7 @@ export default function MediaViewer({ url, name, kind, onClose }: Props) {
       }
     })();
     return () => { alive = false; };
-  }, [kind, url]);
-
-  // DXF: SVGに変換
-  useEffect(() => {
-    if (kind !== 'dxf') return;
-    let alive = true;
-    (async () => {
-      try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('読み込みに失敗しました');
-        const text = await res.text();
-        const { Helper } = await import('dxf');
-        const out = new Helper(text).toSVG();
-        if (!alive) return;
-        setSvg(out);
-        setLoading(false);
-      } catch (e) {
-        if (alive) { setError(`${e}`); setLoading(false); }
-      }
-    })();
-    return () => { alive = false; };
-  }, [kind, url]);
-
-  // 生成したSVGを画面幅に合わせる（固定width/heightを外してviewBoxで拡縮）
-  useEffect(() => {
-    if (kind !== 'dxf' || !svg) return;
-    const host = svgHostRef.current;
-    const el = host?.querySelector('svg');
-    if (el) {
-      el.removeAttribute('width');
-      el.removeAttribute('height');
-      el.style.width = '100%';
-      el.style.height = 'auto';
-      el.style.display = 'block';
-      el.style.background = '#ffffff';
-    }
-  }, [kind, svg]);
+  }, [isPdf, url]);
 
   const applyView = () => {
     const w = wrapperRef.current;
@@ -216,19 +174,12 @@ export default function MediaViewer({ url, name, kind, onClose }: Props) {
           <div className="text-red-600 mt-10 text-sm">表示できませんでした。「保存」でダウンロードしてご確認ください。</div>
         ) : (
           <div ref={wrapperRef} className="relative bg-white shadow" style={{ maxWidth: '100%', width: BASE_W, transformOrigin: '0 0', willChange: 'transform' }}>
-            {kind === 'pdf' && (
+            {isPdf ? (
               <>
                 <canvas ref={canvasRef} style={{ width: '100%', height: 'auto', display: 'block' }} />
                 {loading && <div className="absolute inset-0 flex items-center justify-center text-gray-400 gap-2 bg-white/70"><Icon name="spinner" size={24} className="animate-spin" /> 読み込み中...</div>}
               </>
-            )}
-            {kind === 'dxf' && (
-              <>
-                <div ref={svgHostRef} className="w-full min-h-[200px]" dangerouslySetInnerHTML={{ __html: svg }} />
-                {loading && <div className="absolute inset-0 flex items-center justify-center text-gray-400 gap-2 bg-white/70"><Icon name="spinner" size={24} className="animate-spin" /> DXFを読み込み中...</div>}
-              </>
-            )}
-            {kind === 'image' && (
+            ) : (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={url} alt={name} className="block" style={{ width: '100%', height: 'auto' }} />
             )}

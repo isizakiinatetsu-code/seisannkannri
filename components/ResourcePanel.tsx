@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from '@/components/Icon';
 import MediaViewer from '@/components/MediaViewer';
+import DxfCadViewer from '@/components/DxfCadViewer';
 
 // 「資料」タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
 // 「フォルダ」が並び、フォルダを開くとその物件の関連資料が出てくる。
@@ -22,8 +23,6 @@ interface Doc {
 const COMMON = '__common__'; // 共通フォルダのキー
 const labelOf = (key: string) => (key === COMMON ? '全物件共通' : key);
 const isPreviewable = (kind: string) => kind === 'jpg' || kind === 'png' || kind === 'pdf' || kind === 'dxf';
-const viewerKind = (kind: string): 'image' | 'pdf' | 'dxf' =>
-  kind === 'dxf' ? 'dxf' : kind === 'pdf' ? 'pdf' : 'image';
 
 export default function ResourcePanel({
   canEdit,
@@ -274,7 +273,11 @@ export default function ResourcePanel({
       </div>
 
       {viewDoc && (
-        <MediaViewer url={viewDoc.file_path} name={viewDoc.file_name} kind={viewerKind(viewDoc.kind)} onClose={() => setViewDoc(null)} />
+        viewDoc.kind === 'dxf' ? (
+          <DxfCadViewer url={viewDoc.file_path} name={viewDoc.file_name} onClose={() => setViewDoc(null)} />
+        ) : (
+          <MediaViewer url={viewDoc.file_path} name={viewDoc.file_name} isPdf={viewDoc.kind === 'pdf'} onClose={() => setViewDoc(null)} />
+        )
       )}
     </div>
   );
