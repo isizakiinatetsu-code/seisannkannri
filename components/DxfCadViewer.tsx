@@ -17,6 +17,35 @@ interface Props {
 
 interface MPoint { cx: number; cy: number; dx: number; dy: number }
 
+// 日本語CADのDXFは文字コードが Shift-JIS のことが多く、UTF-8で読むと日本語が化ける。
+// ファイルの $DWGCODEPAGE とバイト列から文字コードを自動判定する。
+async function detectEncoding(url: string): Promise<string> {
+  try {
+    const buf = await (await fetch(url)).arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    // ヘッダの $DWGCODEPAGE を確認（例: ANSI_932 = Shift-JIS）
+    const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 16000)));
+    const m = head.match(/\$DWGCODEPAGE\s*[\r\n]+\s*3\s*[\r\n]+\s*([A-Za-z0-9_-]+)/);
+    if (m) {
+      const cp = m[1].toUpperCase();
+      if (cp.includes('932')) return 'shift_jis';
+      if (cp.includes('936')) return 'gbk';
+      if (cp.includes('949')) return 'euc-kr';
+      if (cp.includes('950')) return 'big5';
+      if (cp.includes('UTF') || cp.includes('65001')) return 'utf-8';
+    }
+    // 判定できなければ: UTF-8として厳密に読めるか試し、ダメなら Shift-JIS とみなす
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      return 'utf-8';
+    } catch {
+      return 'shift_jis';
+    }
+  } catch {
+    return 'utf-8';
+  }
+}
+
 export default function DxfCadViewer({ url, name, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<DxfViewerType | null>(null);
@@ -32,8 +61,9 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     (async () => {
       try {
         const mod = await import('dxf-viewer');
+        const encoding = await detectEncoding(url); // Shift-JIS等を自動判定
         if (!alive || !hostRef.current) return;
-        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, retainParsedDxf: true });
+        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, retainParsedDxf: true, fileEncoding: encoding });
         viewer.SetClearColor(0x000000); // 背景を黒（CAD標準）に
         viewerRef.current = viewer;
         // 文字・寸法を表示するため日本語対応フォントを読み込む。失敗しても図形は出す。
