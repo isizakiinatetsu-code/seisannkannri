@@ -7,7 +7,7 @@ import Icon from '@/components/Icon';
 // - 指のピンチで拡大、1本指のドラッグで移動（OrbitControlsのタッチ対応）。
 // - PCはホイールで拡大、ドラッグで移動。
 // - 背景は白・線は濃色（紙図面として見やすいよう色補正）。
-// 文字(TEXT/寸法)はフォント無しのため表示されないことがある（図形は表示される）。
+// 文字・寸法は日本語対応フォント(IPAexゴシック)で表示する。
 
 interface Props {
   url: string;
@@ -31,7 +31,14 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         viewer = new mod.DxfViewer(hostRef.current, { autoResize: true });
         viewer.SetClearColor(0xffffff); // 背景を白にして線を濃色へ補正
         viewerRef.current = viewer;
-        await viewer.Load({ url, fonts: null });
+        // 文字・寸法を表示するため日本語対応フォント(IPAexゴシック)を読み込む。
+        // 失敗しても図形だけは出るよう、フォント無しで再試行する。
+        try {
+          await viewer.Load({ url, fonts: ['/fonts/ipaexg.ttf'] });
+        } catch {
+          if (!alive) { viewer.Destroy(); return; }
+          await viewer.Load({ url, fonts: null });
+        }
         if (!alive) { viewer.Destroy(); return; }
         setLoading(false);
       } catch (e) {
