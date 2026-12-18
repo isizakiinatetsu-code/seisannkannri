@@ -556,7 +556,7 @@ export default function HomePage() {
   ];
 
   return (
-    <div className="flex h-dvh bg-gray-100 overflow-hidden">
+    <div className="flex h-full bg-gray-100 overflow-hidden">
 
       {/* ============ PC: 左サイドバー (lg以上) ============ */}
       <aside className="hidden lg:flex flex-col w-52 xl:w-56 flex-shrink-0 text-white" style={{ background: '#0d2c66' }}>
@@ -937,7 +937,7 @@ export default function HomePage() {
                 )}
                 {/* 荷下ろし写真ギャラリー（降し場所＝工場ごと） */}
                 {tab === 'receipts' && (
-                  <ReceiptGallery onOpenDelivery={openDeliveryById} />
+                  <ReceiptGallery onOpenDelivery={openDeliveryById} canEdit={canEdit} />
                 )}
                 {/* PC/iPad: 検索結果（検索パネルは右側に常時表示） */}
                 {tab === 'list' && (

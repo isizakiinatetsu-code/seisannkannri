@@ -2,8 +2,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from '@/components/Icon';
 
-// 「資料」タブ。物件ごと＋全物件共通の資料（PDF / DXF / JPG）を置く場所。
-// - 上部に「共通」＋資料のある物件のタブ。選ぶとその資料ボックスを表示。
+// 「資料」タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
+// 「フォルダ」が並び、フォルダを開くとその物件の関連資料が出てくる。
 // - JPG/PNG/PDF はアプリ内でプレビュー（新しいタブにしない）＋ダウンロード。
 // - DXF はプレビューせずダウンロードのみ。
 
@@ -17,7 +17,8 @@ interface Doc {
   created_at: string;
 }
 
-const COMMON = '__common__'; // 共通タブのキー
+const COMMON = '__common__'; // 共通フォルダのキー
+const labelOf = (key: string) => (key === COMMON ? '全物件共通' : key);
 
 export default function ResourcePanel({
   canEdit,
@@ -29,7 +30,7 @@ export default function ResourcePanel({
   const [docs, setDocs] = useState<Doc[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [selected, setSelected] = useState<string>(COMMON);
+  const [openFolder, setOpenFolder] = useState<string | null>(null); // null=フォルダ一覧
   const [previewId, setPreviewId] = useState<number | null>(null);
 
   // 追加フォーム
@@ -40,7 +41,6 @@ export default function ResourcePanel({
   const [addError, setAddError] = useState('');
 
   async function load() {
-    setLoading(true);
     try {
       const res = await fetch('/api/documents', { cache: 'no-store' });
       const data = await res.json();
@@ -65,17 +65,34 @@ export default function ResourcePanel({
     return Array.from(s).filter(Boolean).sort((a, b) => a.localeCompare(b, 'ja'));
   }, [projectSuggestions, projects]);
 
-  const shown = useMemo(() => {
-    const list = (docs ?? []).filter(d => selected === COMMON ? !d.project_name : d.project_name === selected);
-    return list;
-  }, [docs, selected]);
+  // フォルダ一覧（共通＋物件）。件数つき。
+  const folders = useMemo(() => {
+    const countFor = (key: string) =>
+      (docs ?? []).filter(d => key === COMMON ? !d.project_name : d.project_name === key).length;
+    return [
+      { key: COMMON, count: countFor(COMMON) },
+      ...projects.map(p => ({ key: p, count: countFor(p) })),
+    ];
+  }, [docs, projects]);
+
+  const folderDocs = useMemo(() => {
+    if (openFolder == null) return [];
+    return (docs ?? []).filter(d => openFolder === COMMON ? !d.project_name : d.project_name === openFolder);
+  }, [docs, openFolder]);
+
+  function openAdd() {
+    // 開いているフォルダがあれば、その場所を初期値にする
+    if (openFolder === COMMON) { setAddCommon(true); setAddProject(''); }
+    else if (openFolder) { setAddCommon(false); setAddProject(openFolder); }
+    setAddError('');
+    setShowAdd(v => !v);
+  }
 
   async function handleUpload(files: FileList | null) {
     if (!files || files.length === 0) return;
     if (!addCommon && !addProject.trim()) { setAddError('物件を選ぶか「全物件共通」を選んでください'); return; }
     setAddError('');
     setUploading(true);
-    let lastProject = '';
     try {
       for (const file of Array.from(files)) {
         const fd = new FormData();
@@ -87,9 +104,9 @@ export default function ResourcePanel({
           throw new Error(d?.error || 'アップロードに失敗しました');
         }
       }
-      lastProject = addCommon ? COMMON : addProject.trim();
+      const target = addCommon ? COMMON : addProject.trim();
       await load();
-      setSelected(lastProject);
+      setOpenFolder(target); // 追加したフォルダを開く
       setShowAdd(false);
       setAddProject('');
       setAddCommon(false);
@@ -107,19 +124,28 @@ export default function ResourcePanel({
     else alert('削除に失敗しました');
   }
 
-  const tabBtn = (active: boolean) =>
-    `px-3 py-1.5 rounded-lg text-sm font-bold whitespace-nowrap border ${active ? 'bg-blue-50 border-blue-500 text-blue-700' : 'bg-white border-gray-300 text-gray-600'}`;
-
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* ヘッダー */}
+      {/* ヘッダー（パンくず） */}
       <div className="flex-shrink-0 px-4 py-2 bg-white border-b flex items-center gap-2 flex-wrap">
-        <Icon name="inbox" size={18} className="text-gray-500" />
-        <span className="font-bold text-gray-800 text-sm">資料</span>
-        <span className="text-xs text-gray-400">物件ごと・全物件共通のPDF / DXF / 画像</span>
+        <button
+          onClick={() => { setOpenFolder(null); setPreviewId(null); }}
+          className="inline-flex items-center gap-1 font-bold text-gray-800 text-sm hover:text-blue-700"
+        >
+          <Icon name="inbox" size={18} className="text-gray-500" /> 資料
+        </button>
+        {openFolder != null && (
+          <>
+            <span className="text-gray-300">/</span>
+            <span className="inline-flex items-center gap-1 font-bold text-gray-800 text-sm">
+              <FolderGlyph size={18} /> {labelOf(openFolder)}
+            </span>
+          </>
+        )}
+        {openFolder == null && <span className="text-xs text-gray-400">物件ごと・全物件共通のPDF / DXF / 画像</span>}
         {canEdit && (
           <button
-            onClick={() => { setShowAdd(v => !v); setAddError(''); }}
+            onClick={openAdd}
             className="ml-auto inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg text-white font-bold"
             style={{ background: 'var(--accent-blue, #2563eb)' }}
           >
@@ -163,31 +189,47 @@ export default function ResourcePanel({
         </div>
       )}
 
-      {/* 物件タブ */}
-      <div className="flex-shrink-0 px-4 py-2 bg-white border-b flex items-center gap-2 overflow-x-auto">
-        <button onClick={() => { setSelected(COMMON); setPreviewId(null); }} className={tabBtn(selected === COMMON)}>共通</button>
-        {projects.map(p => (
-          <button key={p} onClick={() => { setSelected(p); setPreviewId(null); }} className={tabBtn(selected === p)} title={p}>
-            {p}
-          </button>
-        ))}
-      </div>
-
-      {/* 資料ボックス */}
+      {/* 本体 */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         {loading ? (
           <div className="text-gray-400 flex items-center gap-2 justify-center py-10"><Icon name="spinner" size={24} className="animate-spin" /> 読み込み中...</div>
         ) : error ? (
           <div className="text-red-600 text-center py-10 text-sm">読み込みに失敗しました。通信環境を確認してください。</div>
-        ) : shown.length === 0 ? (
+        ) : openFolder == null ? (
+          /* ===== フォルダ一覧（パソコンのファイル表示風） ===== */
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-x-3 gap-y-5">
+            {folders.map(f => (
+              <button
+                key={f.key}
+                onClick={() => { setOpenFolder(f.key); setPreviewId(null); }}
+                className="flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-blue-50 focus:bg-blue-50 transition-colors"
+                title={labelOf(f.key)}
+              >
+                <div className="relative">
+                  <FolderGlyph size={56} />
+                  {f.count > 0 && (
+                    <span className="absolute -right-1 -top-1 min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">
+                      {f.count}
+                    </span>
+                  )}
+                </div>
+                <span className="text-xs text-gray-700 text-center leading-tight line-clamp-2 break-all w-full">
+                  {labelOf(f.key)}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : folderDocs.length === 0 ? (
           <div className="text-gray-400 text-center py-10">
-            <Icon name="inbox" size={40} className="mx-auto mb-2 text-gray-300" />
-            <div className="text-sm">{selected === COMMON ? '共通の資料はまだありません' : 'この物件の資料はまだありません'}</div>
+            <FolderGlyph size={48} className="mx-auto mb-2 opacity-60" />
+            <div className="text-sm">このフォルダに資料はまだありません</div>
             {canEdit && <div className="text-xs mt-1">右上の「資料を追加」から登録できます</div>}
+            <button onClick={() => setOpenFolder(null)} className="mt-3 text-xs font-bold text-blue-600 hover:underline">← フォルダ一覧に戻る</button>
           </div>
         ) : (
+          /* ===== フォルダの中身（資料カード） ===== */
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {shown.map(d => (
+            {folderDocs.map(d => (
               <ResourceCard
                 key={d.id}
                 doc={d}
@@ -201,6 +243,16 @@ export default function ResourcePanel({
         )}
       </div>
     </div>
+  );
+}
+
+// パソコン風の黄色いフォルダアイコン
+function FolderGlyph({ size = 48, className }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={(size * 40) / 48} viewBox="0 0 48 40" className={className} aria-hidden="true">
+      <path d="M3 9a3 3 0 0 1 3-3h11.2a3 3 0 0 1 2.1.9L23 10h19a3 3 0 0 1 3 3v21a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9z" fill="#f4c33b" />
+      <path d="M3 14h42v20a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V14z" fill="#f8d262" />
+    </svg>
   );
 }
 
@@ -228,7 +280,6 @@ function ResourceCard({
         )}
       </div>
 
-      {/* サムネイル（画像のみ） */}
       {image && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={doc.file_path} alt={doc.file_name} loading="lazy" className="w-full h-28 object-cover bg-gray-50" />
@@ -251,7 +302,6 @@ function ResourceCard({
         {!canPreview && <span className="text-[11px] text-gray-400">DXFはプレビュー不可</span>}
       </div>
 
-      {/* プレビュー（アプリ内。新しいタブにしない） */}
       {isOpen && canPreview && (
         doc.kind === 'pdf' ? (
           <iframe src={doc.file_path} title={doc.file_name} className="w-full h-[70vh] border-t" />

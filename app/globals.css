@@ -170,13 +170,22 @@ html {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Meiryo', sans-serif;
+  /* システム全体のフォントは Helvetica Neue 系（日本語は游ゴシック/ヒラギノにフォールバック） */
+  font-family: 'Helvetica Neue', Helvetica, Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', sans-serif;
   background: #f0f2f5;
   margin: 0;
   height: 100%;
   overflow: hidden;
   position: fixed;
   width: 100%;
+}
+
+/* iOS(iPad/iPhone)で、文字が16px未満の入力欄をタップすると画面が勝手に
+   拡大(ズームイン)してしまうのを防ぐ。フォーム部品だけ16pxにする。 */
+@supports (-webkit-touch-callout: none) {
+  input, select, textarea {
+    font-size: 16px;
+  }
 }
 
 .scrollbar-hide::-webkit-scrollbar {

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { normalizeName } from '@/lib/textNormalize';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
 import Icon from '@/components/Icon';
+import SlipAnnotator from '@/components/SlipAnnotator';
 
 // 荷下ろし確認写真ギャラリー。/api/slips?kind=receipt から「荷下ろし写真だけ」を取得し、
 // 降し場所（工場）ごとに見出しを付けてサムネイルを並べる。
@@ -54,8 +55,10 @@ const norm = (v: string | null | undefined) => normalizeName(v).toLowerCase();
 
 export default function ReceiptGallery({
   onOpenDelivery,
+  canEdit = false,
 }: {
   onOpenDelivery: (id: number) => void;
+  canEdit?: boolean;
 }) {
   const [items, setItems] = useState<ReceiptItem[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,7 +66,12 @@ export default function ReceiptGallery({
 
   const [month, setMonth] = useState('');
   const [project, setProject] = useState('');
+  const [vendor, setVendor] = useState('');
+  const [item, setItem] = useState('');
+  const [factory, setFactory] = useState('');
   const [keyword, setKeyword] = useState('');
+  // 写真をアプリ内で開く（新しいタブにしない＝戻れる）
+  const [annotateId, setAnnotateId] = useState<number | null>(null);
 
   async function load() {
     setLoading(true);
@@ -104,11 +112,32 @@ export default function ReceiptGallery({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'ja'));
   }, [items]);
 
+  const vendorOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of items ?? []) if (s.vendor) set.add(s.vendor);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ja'));
+  }, [items]);
+
+  const itemOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of items ?? []) if (s.item) set.add(s.item);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ja'));
+  }, [items]);
+
+  const factoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of items ?? []) if (s.unload_location && s.unload_location.trim()) set.add(s.unload_location);
+    return Array.from(set).sort((a, b) => locationRank(a) - locationRank(b) || a.localeCompare(b, 'ja'));
+  }, [items]);
+
   const filtered = useMemo(() => {
     const kw = norm(keyword);
     return (items ?? []).filter((s) => {
       if (month && !s.delivery_date.startsWith(month)) return false;
       if (project && s.project_name !== project) return false;
+      if (vendor && s.vendor !== vendor) return false;
+      if (item && s.item !== item) return false;
+      if (factory && (s.unload_location ?? '') !== factory) return false;
       if (kw) {
         const hay = norm(
           `${s.project_name} ${s.item} ${s.specification ?? ''} ${s.vendor} ${s.unload_location ?? ''}`,
@@ -117,7 +146,7 @@ export default function ReceiptGallery({
       }
       return true;
     });
-  }, [items, month, project, keyword]);
+  }, [items, month, project, vendor, item, factory, keyword]);
 
   // 降し場所（工場）ごとにまとめる。固定リストの順 → それ以外は名前順。
   const groups = useMemo(() => {
@@ -148,10 +177,13 @@ export default function ReceiptGallery({
 
   const total = items?.length ?? 0;
   const shown = filtered.length;
-  const hasFilter = !!(month || project || keyword);
+  const hasFilter = !!(month || project || vendor || item || factory || keyword);
   const clearFilters = () => {
     setMonth('');
     setProject('');
+    setVendor('');
+    setItem('');
+    setFactory('');
     setKeyword('');
   };
 
@@ -239,6 +271,36 @@ export default function ReceiptGallery({
               </option>
             ))}
           </select>
+          <select
+            value={vendor}
+            onChange={(e) => setVendor(e.target.value)}
+            className="py-1.5 px-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-700 max-w-[46vw] md:max-w-[180px] focus:outline-none focus:ring-2 focus:ring-blue-200"
+          >
+            <option value="">業者：すべて</option>
+            {vendorOptions.map((v) => (
+              <option key={v} value={v}>{v}</option>
+            ))}
+          </select>
+          <select
+            value={item}
+            onChange={(e) => setItem(e.target.value)}
+            className="py-1.5 px-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-700 max-w-[46vw] md:max-w-[160px] focus:outline-none focus:ring-2 focus:ring-blue-200"
+          >
+            <option value="">品目：すべて</option>
+            {itemOptions.map((it) => (
+              <option key={it} value={it}>{it}</option>
+            ))}
+          </select>
+          <select
+            value={factory}
+            onChange={(e) => setFactory(e.target.value)}
+            className="py-1.5 px-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-700 max-w-[46vw] md:max-w-[180px] focus:outline-none focus:ring-2 focus:ring-blue-200"
+          >
+            <option value="">工場：すべて</option>
+            {factoryOptions.map((f) => (
+              <option key={f} value={f}>{f}</option>
+            ))}
+          </select>
 
           {hasFilter && (
             <button
@@ -297,11 +359,10 @@ export default function ReceiptGallery({
                       key={s.id}
                       className="border border-gray-200 rounded-xl overflow-hidden bg-white flex flex-col"
                     >
-                      <a
-                        href={s.slip_image_path}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block aspect-square bg-gray-50 relative"
+                      <button
+                        type="button"
+                        onClick={() => setAnnotateId(s.id)}
+                        className="block w-full aspect-square bg-gray-50 relative"
                         title="開く"
                       >
                         {isPdf(s.slip_image_path) ? (
@@ -318,7 +379,7 @@ export default function ReceiptGallery({
                             className="w-full h-full object-cover"
                           />
                         )}
-                      </a>
+                      </button>
 
                       <div className="px-2 py-1.5 flex-1 flex flex-col gap-0.5">
                         <div className="text-[11px] font-bold text-white self-start px-1.5 py-0.5 rounded" style={{ background: '#0d2c66' }}>
@@ -346,6 +407,10 @@ export default function ReceiptGallery({
           </div>
         )}
       </div>
+
+      {annotateId != null && (
+        <SlipAnnotator slipId={annotateId} canEdit={canEdit} onClose={() => setAnnotateId(null)} />
+      )}
     </div>
   );
 }
