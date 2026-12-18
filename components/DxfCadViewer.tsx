@@ -4,10 +4,10 @@ import type { DxfViewer as DxfViewerType } from 'dxf-viewer';
 import Icon from '@/components/Icon';
 
 // DXFを本物のCADビューア（dxf-viewer / WebGL）でシステム内表示する。
-// - 背景は黒（CAD標準）。線・文字はCADの色のまま表示。
+// デザインはこのアプリの画像/PDFビューア(MediaViewer)と同じ作法に揃える。
 // - 指のピンチで拡大、1本指のドラッグで移動。PCはホイールで拡大・ドラッグで移動。
 // - 「測る」で2点をタップして距離(mm)を計測できる。
-// - 文字・寸法は日本語対応フォント(IPAexゴシック)で表示する。
+// - 文字・寸法は日本語対応フォント(IPAexゴシック)で表示。文字コードは自動判定。
 
 interface Props {
   url: string;
@@ -23,7 +23,6 @@ async function detectEncoding(url: string): Promise<string> {
   try {
     const buf = await (await fetch(url)).arrayBuffer();
     const bytes = new Uint8Array(buf);
-    // ヘッダの $DWGCODEPAGE を確認（例: ANSI_932 = Shift-JIS）
     const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 16000)));
     const m = head.match(/\$DWGCODEPAGE\s*[\r\n]+\s*3\s*[\r\n]+\s*([A-Za-z0-9_-]+)/);
     if (m) {
@@ -34,7 +33,6 @@ async function detectEncoding(url: string): Promise<string> {
       if (cp.includes('950')) return 'big5';
       if (cp.includes('UTF') || cp.includes('65001')) return 'utf-8';
     }
-    // 判定できなければ: UTF-8として厳密に読めるか試し、ダメなら Shift-JIS とみなす
     try {
       new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       return 'utf-8';
@@ -51,7 +49,6 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
   const viewerRef = useRef<DxfViewerType | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [count, setCount] = useState<number | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const [points, setPoints] = useState<MPoint[]>([]);
 
@@ -63,8 +60,8 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         const mod = await import('dxf-viewer');
         const encoding = await detectEncoding(url); // Shift-JIS等を自動判定
         if (!alive || !hostRef.current) return;
-        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, retainParsedDxf: true, fileEncoding: encoding });
-        viewer.SetClearColor(0x000000); // 背景を黒（CAD標準）に
+        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, fileEncoding: encoding });
+        viewer.SetClearColor(0x111317); // 図面は濃色背景の方が線が見やすい
         viewerRef.current = viewer;
         // 文字・寸法を表示するため日本語対応フォントを読み込む。失敗しても図形は出す。
         try {
@@ -74,10 +71,6 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           await viewer.Load({ url, fonts: null });
         }
         if (!alive) { viewer.Destroy(); return; }
-        try {
-          const dxf = viewer.GetDxf() as { entities?: unknown[] } | null;
-          setCount(dxf?.entities?.length ?? null);
-        } catch { /* 図形数は任意 */ }
         setLoading(false);
       } catch (e) {
         if (alive) { setError(`${e}`); setLoading(false); }
@@ -127,26 +120,27 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     ? Math.hypot(points[1].dx - points[0].dx, points[1].dy - points[0].dy)
     : null;
 
-  // 管理システム仕様: ネイビーヘッダー＋白系の半透明ボタン（アプリのヘッダーと統一）
-  const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-white/30 text-sm bg-white/15 text-white hover:bg-white/25 transition-colors';
-  const btnOn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-white/60 text-sm bg-white text-[#0d2c66] font-bold';
+  // このアプリのビューア(MediaViewer)と同じボタン作法（白ヘッダー＋淡いボタン）
+  const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700 hover:bg-gray-50';
+  const btnOn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border text-sm text-white font-medium';
 
   return (
     <div className="fixed inset-0 z-[70] flex flex-col" style={{ background: 'var(--bg-app, #f3f4f6)' }}>
-      <div className="flex-shrink-0 px-3 py-2 flex items-center gap-2 text-white" style={{ background: '#0d2c66' }}>
-        <button onClick={onClose} className={btn}><Icon name="chevron-left" size={15} /> 戻る</button>
-        <Icon name="document" size={18} className="text-white/70 flex-shrink-0" />
-        <span className="font-bold text-sm text-white truncate">{name}</span>
+      <div className="flex-shrink-0 bg-white border-b px-3 py-2 flex items-center gap-2">
+        <Icon name="document" size={18} className="text-gray-500 flex-shrink-0" />
+        <span className="font-bold text-sm text-gray-800 truncate">{name}</span>
+        <span className="text-[11px] text-gray-400 hidden sm:inline">CAD図面</span>
         <div className="ml-auto flex items-center gap-2">
-          <span className="text-[11px] text-white/60 hidden lg:inline">ピンチ/ホイール=拡大　ドラッグ=移動</span>
-          {count !== null && <span className="text-[11px] text-white/70 bg-white/10 px-2 py-0.5 rounded-full">図形 {count.toLocaleString()}</span>}
-          <button onClick={toggleMeasure} className={measuring ? btnOn : btn}>測る</button>
-          <button className={btn} onClick={fitView}>全体</button>
+          <button onClick={toggleMeasure} className={measuring ? btnOn : btn} style={measuring ? { background: 'var(--accent-blue)', borderColor: 'transparent' } : undefined}>
+            <Icon name="tag" size={15} /> 測る
+          </button>
+          <button className={btn} onClick={fitView}>全体表示</button>
           <a href={url} download={name} className={btn}><Icon name="download" size={15} /> 保存</a>
+          <button onClick={onClose} className={btn}><Icon name="close" size={15} /> 閉じる</button>
         </div>
       </div>
 
-      <div className="flex-1 relative min-h-0 bg-black">
+      <div className="flex-1 relative min-h-0" style={{ background: '#111317' }}>
         {/* dxf-viewer がこの中に canvas を作る。サイズ確定のため absolute で親いっぱいに。 */}
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
 
@@ -160,10 +154,10 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           >
             <svg className="absolute inset-0 w-full h-full pointer-events-none">
               {points.map((p, i) => (
-                <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#f59e0b" stroke="#fff" strokeWidth={1.5} />
+                <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />
               ))}
               {points.length === 2 && (
-                <line x1={points[0].cx} y1={points[0].cy} x2={points[1].cx} y2={points[1].cy} stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 4" />
+                <line x1={points[0].cx} y1={points[0].cy} x2={points[1].cx} y2={points[1].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
               )}
             </svg>
           </div>
@@ -185,10 +179,14 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         )}
         {error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-red-400 gap-2 text-sm px-4 text-center">
-            表示できませんでした。「ダウンロード」でCADソフトで開いてください。
+            表示できませんでした。「保存」でCADソフトで開いてください。
             <span className="text-xs text-gray-500 break-all">{error}</span>
           </div>
         )}
+      </div>
+
+      <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">
+        指2本でピンチ拡大／1本で移動・PCはホイールで拡大
       </div>
     </div>
   );
