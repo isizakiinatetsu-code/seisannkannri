@@ -562,7 +562,7 @@ export default function HomePage() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-8 h-8 object-contain rounded bg-white p-0.5 flex-shrink-0" />
           <div className="min-w-0">
-            <div className="font-bold text-xs leading-tight">INATETSU<br />納入管理カレンダー</div>
+            <div className="font-bold text-xs leading-tight">INATETSU<br />管理システム</div>
             <div className="text-xs text-white/50">Delivery Management</div>
           </div>
         </div>
@@ -707,7 +707,7 @@ export default function HomePage() {
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-7 h-7 object-contain rounded bg-white p-0.5 flex-shrink-0" />
-            <h1 className="font-bold text-sm truncate">INATETSU納入カレンダー</h1>
+            <h1 className="font-bold text-sm truncate">INATETSU管理システム</h1>
           </div>
           <div className="flex items-center gap-1.5 flex-shrink-0">
             <button
@@ -756,7 +756,7 @@ export default function HomePage() {
           <div className="flex items-center gap-2 py-3 mr-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-7 h-7 object-contain rounded bg-white p-0.5" />
-            <span className="font-bold text-sm whitespace-nowrap">INATETSU納入管理カレンダー</span>
+            <span className="font-bold text-sm whitespace-nowrap">INATETSU管理システム</span>
           </div>
           {/* タブ */}
           <div className="flex flex-1 gap-1">
