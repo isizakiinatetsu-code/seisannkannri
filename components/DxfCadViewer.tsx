@@ -4,10 +4,10 @@ import type { DxfViewer as DxfViewerType } from 'dxf-viewer';
 import Icon from '@/components/Icon';
 
 // DXFを本物のCADビューア（dxf-viewer / WebGL）でシステム内表示する。
-// - 指のピンチで拡大、1本指のドラッグで移動（OrbitControlsのタッチ対応）。
-// - PCはホイールで拡大、ドラッグで移動。
-// - 背景は白・線は濃色（紙図面として見やすいよう色補正）。
-// 文字・寸法は日本語対応フォント(IPAexゴシック)で表示する。
+// - 背景は黒（CAD標準）。線・文字はCADの色のまま表示。
+// - 指のピンチで拡大、1本指のドラッグで移動。PCはホイールで拡大・ドラッグで移動。
+// - 「測る」で2点をタップして距離(mm)を計測できる。
+// - 文字・寸法は日本語対応フォント(IPAexゴシック)で表示する。
 
 interface Props {
   url: string;
@@ -15,11 +15,16 @@ interface Props {
   onClose: () => void;
 }
 
+interface MPoint { cx: number; cy: number; dx: number; dy: number }
+
 export default function DxfCadViewer({ url, name, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<DxfViewerType | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [count, setCount] = useState<number | null>(null);
+  const [measuring, setMeasuring] = useState(false);
+  const [points, setPoints] = useState<MPoint[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -28,11 +33,10 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
       try {
         const mod = await import('dxf-viewer');
         if (!alive || !hostRef.current) return;
-        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true });
-        viewer.SetClearColor(0xffffff); // 背景を白にして線を濃色へ補正
+        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, retainParsedDxf: true });
+        viewer.SetClearColor(0x000000); // 背景を黒（CAD標準）に
         viewerRef.current = viewer;
-        // 文字・寸法を表示するため日本語対応フォント(IPAexゴシック)を読み込む。
-        // 失敗しても図形だけは出るよう、フォント無しで再試行する。
+        // 文字・寸法を表示するため日本語対応フォントを読み込む。失敗しても図形は出す。
         try {
           await viewer.Load({ url, fonts: ['/fonts/ipaexg.ttf'] });
         } catch {
@@ -40,6 +44,10 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           await viewer.Load({ url, fonts: null });
         }
         if (!alive) { viewer.Destroy(); return; }
+        try {
+          const dxf = viewer.GetDxf() as { entities?: unknown[] } | null;
+          setCount(dxf?.entities?.length ?? null);
+        } catch { /* 図形数は任意 */ }
         setLoading(false);
       } catch (e) {
         if (alive) { setError(`${e}`); setLoading(false); }
@@ -60,37 +68,96 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     if (b) v.FitView(b.minX - o.x, b.maxX - o.x, b.minY - o.y, b.maxY - o.y);
   }
 
-  const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700';
+  function toggleMeasure() {
+    setPoints([]);
+    setMeasuring((m) => !m);
+  }
+
+  function onMeasureTap(e: React.MouseEvent | React.TouchEvent) {
+    const v = viewerRef.current;
+    if (!v) return;
+    let clientX: number, clientY: number;
+    if ('changedTouches' in e) {
+      const t = e.changedTouches[0];
+      clientX = t.clientX; clientY = t.clientY;
+    } else {
+      clientX = e.clientX; clientY = e.clientY;
+    }
+    const canvas = v.GetCanvas();
+    const r = canvas.getBoundingClientRect();
+    const cx = clientX - r.left;
+    const cy = clientY - r.top;
+    const scene = v.CanvasToSceneCoord(cx, cy);
+    const o = v.GetOrigin();
+    const p: MPoint = { cx, cy, dx: scene.x + o.x, dy: scene.y + o.y };
+    setPoints((prev) => (prev.length >= 2 ? [p] : [...prev, p]));
+  }
+
+  const distance = points.length === 2
+    ? Math.hypot(points[1].dx - points[0].dx, points[1].dy - points[0].dy)
+    : null;
+
+  const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-600 text-sm bg-gray-800 text-gray-100 hover:bg-gray-700';
+  const btnOn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-blue-400 text-sm bg-blue-600 text-white';
 
   return (
-    <div className="fixed inset-0 z-[70] bg-gray-100 flex flex-col">
-      <div className="flex-shrink-0 bg-white border-b px-3 py-2 flex items-center gap-2">
-        <Icon name="document" size={18} className="text-gray-500 flex-shrink-0" />
-        <span className="font-bold text-sm text-gray-800 truncate">{name}</span>
-        <span className="text-[11px] text-gray-400 hidden sm:inline">CAD表示（DXF）</span>
+    <div className="fixed inset-0 z-[70] bg-black flex flex-col">
+      <div className="flex-shrink-0 bg-gray-900 border-b border-gray-700 px-3 py-2 flex items-center gap-2">
+        <button onClick={onClose} className={btn}><Icon name="chevron-left" size={15} /> 戻る</button>
+        <span className="font-bold text-sm text-gray-100 truncate">{name}</span>
         <div className="ml-auto flex items-center gap-2">
-          <button className={btn} onClick={fitView}>全体表示</button>
-          <a href={url} download={name} className={btn}><Icon name="download" size={15} /> 保存</a>
-          <button onClick={onClose} className={btn}><Icon name="close" size={15} /> 閉じる</button>
+          <span className="text-[11px] text-gray-400 hidden md:inline">ホイール/ピンチ=拡大縮小　ドラッグ=移動</span>
+          {count !== null && <span className="text-[11px] text-gray-400">図形 {count}</span>}
+          <button onClick={toggleMeasure} className={measuring ? btnOn : btn}>測る</button>
+          <button className={btn} onClick={fitView}>全体</button>
+          <a href={url} download={name} className={btn}><Icon name="download" size={15} /> ダウンロード</a>
         </div>
       </div>
 
       <div className="flex-1 relative min-h-0">
         {/* dxf-viewer がこの中に canvas を作る。サイズ確定のため absolute で親いっぱいに。 */}
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
+
+        {/* 計測モード: 上に透明レイヤーを重ねてタップ点を取る（この間は移動/拡大は止まる） */}
+        {measuring && !loading && !error && (
+          <div
+            className="absolute inset-0 cursor-crosshair"
+            style={{ touchAction: 'none' }}
+            onClick={onMeasureTap}
+            onTouchEnd={onMeasureTap}
+          >
+            <svg className="absolute inset-0 w-full h-full pointer-events-none">
+              {points.map((p, i) => (
+                <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#f59e0b" stroke="#fff" strokeWidth={1.5} />
+              ))}
+              {points.length === 2 && (
+                <line x1={points[0].cx} y1={points[0].cy} x2={points[1].cx} y2={points[1].cy} stroke="#f59e0b" strokeWidth={2} strokeDasharray="6 4" />
+              )}
+            </svg>
+          </div>
+        )}
+
+        {measuring && (
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 bg-gray-900/90 text-gray-100 text-sm rounded-lg px-4 py-2 border border-gray-600 flex items-center gap-3">
+            {distance !== null
+              ? <span>距離: <b className="text-amber-400">{Math.round(distance).toLocaleString()}</b> mm（図面寸法）</span>
+              : <span>{points.length === 0 ? '1点目をタップ' : '2点目をタップ'}</span>}
+            <button onClick={() => setPoints([])} className="text-xs underline text-gray-300">やり直す</button>
+          </div>
+        )}
+
         {loading && !error && (
-          <div className="absolute inset-0 flex items-center justify-center text-gray-400 gap-2 bg-white/70">
+          <div className="absolute inset-0 flex items-center justify-center text-gray-300 gap-2">
             <Icon name="spinner" size={24} className="animate-spin" /> CADデータを読み込み中...
           </div>
         )}
         {error && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-red-600 gap-2 text-sm px-4 text-center">
-            表示できませんでした。「保存」でダウンロードしてCADで開いてください。
-            <span className="text-xs text-gray-400 break-all">{error}</span>
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-red-400 gap-2 text-sm px-4 text-center">
+            表示できませんでした。「ダウンロード」でCADソフトで開いてください。
+            <span className="text-xs text-gray-500 break-all">{error}</span>
           </div>
         )}
       </div>
-      <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">指2本でピンチ拡大／1本で移動・PCはホイールで拡大</div>
     </div>
   );
 }
