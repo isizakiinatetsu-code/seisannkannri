@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { one, query } from '@/lib/db';
 import { saveFile, publicPath, deleteFile } from '@/lib/storage';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
-import { ensureDocumentsSchema } from '@/lib/documentsSchema';
+import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema';
 
 // 「資料」タブ: 物件別/共通の資料(PDF/DXF/JPG等)の一覧取得・アップロード。
 // GET : ログイン必須。全資料を返す（クライアントで物件ごとに束ねる）。
@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
   try {
     await ensureDocumentsSchema();
     const rows = await query(
-      `select id, project_name, file_name, file_path, kind, uploaded_by, created_at
+      `select id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at
          from documents
         order by created_at desc`,
     );
@@ -48,6 +48,8 @@ export async function POST(req: NextRequest) {
     // 物件名（空文字・未指定なら共通＝null）
     const rawProject = (formData.get('project_name') as string | null)?.trim() || '';
     const projectName = rawProject.length > 0 ? rawProject : null;
+    // 小分類フォルダ（'' = フォルダ直下）
+    const subfolder = sanitizeSubfolder(formData.get('subfolder') as string | null);
 
     if (file.size > MAX_SIZE) {
       return NextResponse.json({ error: 'ファイルが大きすぎます（最大30MB）' }, { status: 400 });
@@ -70,10 +72,10 @@ export async function POST(req: NextRequest) {
     let data;
     try {
       data = await one(
-        `insert into documents (project_name, file_name, file_path, kind, uploaded_by)
-           values ($1, $2, $3, $4, $5)
-         returning id, project_name, file_name, file_path, kind, uploaded_by, created_at`,
-        [projectName, file.name.slice(0, 200), publicPath(filename), kind, uploadedBy],
+        `insert into documents (project_name, file_name, file_path, kind, subfolder, uploaded_by)
+           values ($1, $2, $3, $4, $5, $6)
+         returning id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at`,
+        [projectName, file.name.slice(0, 200), publicPath(filename), kind, subfolder, uploadedBy],
       );
     } catch (insertError) {
       await deleteFile(filename);

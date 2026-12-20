@@ -1,6 +1,10 @@
 // 「資料」タブの保存テーブルを「無ければ作る」。物件(project_name)ごと、または
 // 全物件共通(project_name = null)に PDF / DXF / JPG などの資料を紐づける。
 // ファイル本体は storage(doc_ プレフィックス)に保存し、ここにはメタデータだけ持つ。
+//
+// 小分類フォルダ対応:
+//   documents.subfolder … フォルダ内のパス（'' = 直下、'一般図' や '一般図/アンカー' のように / 区切りで入れ子）
+//   document_folders     … 空のフォルダも保持するための一覧（物件＋パス）
 import { run } from './db';
 
 const DDL = `
@@ -10,11 +14,40 @@ create table if not exists documents (
   file_name    text not null,           -- 表示用の元ファイル名
   file_path    text not null,           -- 配信パス（/slips/doc_...）
   kind         text not null,           -- 'pdf' | 'jpg' | 'png' | 'dxf' | 'other'
+  subfolder    text not null default '',-- フォルダ内のパス（'' = 直下）
   uploaded_by  text,
   created_at   timestamptz not null default now()
 );
+alter table documents add column if not exists subfolder text not null default '';
 create index if not exists idx_documents_project on documents (project_name);
+
+create table if not exists document_folders (
+  id           bigint generated always as identity primary key,
+  project_name text,                    -- null = 全物件共通
+  path         text not null,           -- フォルダのパス（'一般図' や '一般図/アンカー'）
+  created_by   text,
+  created_at   timestamptz not null default now()
+);
+create unique index if not exists idx_docfolders_uniq on document_folders (coalesce(project_name, ''), path);
 `;
+
+/**
+ * フォルダパスを安全な形に整える。
+ * - / 区切り、各階層をトリム、空要素と '.' '..' を除去
+ * - 1階層60文字まで、最大8階層
+ * 返り値 '' は「フォルダ直下」。
+ */
+export function sanitizeSubfolder(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const segs = String(raw)
+    .split('/')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== '.' && s !== '..')
+    .map((s) => s.replace(/[\\/]/g, '').slice(0, 60))
+    .filter((s) => s.length > 0)
+    .slice(0, 8);
+  return segs.join('/');
+}
 
 let ensured: Promise<void> | null = null;
 
