@@ -76,18 +76,19 @@ function transformVerticalText(dxfText: string): string | null {
       if (vStyles.has(style)) {
         const chars = [...((e['1'] ?? '').trim())];
         const h = parseFloat(e['40'] ?? '0') || 0;
+        const gh = h * 0.8; // 文字は少し小さく描き、上下に隙間を作る（重なり防止）
         const ax = parseFloat((e['11'] ?? e['10']) ?? '0') || 0;
         const ay = parseFloat((e['21'] ?? e['20']) ?? '0') || 0;
         const layer = e['8'] ?? '0';
         const color = e['62'];
         const N = chars.length || 1;
         for (let k = 0; k < N; k++) {
-          const cy = ay + ((N - 1) / 2 - k) * h; // 先頭文字を上に
+          const cy = ay + ((N - 1) / 2 - k) * h; // スロット間隔は元の高さhのまま、先頭文字を上に
           out.push(['0', 'TEXT'], ['100', 'AcDbEntity'], ['8', layer]);
           if (color != null) out.push(['62', color]);
           out.push(['100', 'AcDbText'],
             ['10', String(ax)], ['20', String(cy)], ['30', '0'],
-            ['40', String(h)], ['1', chars[k]], ['50', '0'], ['7', 'STANDARD'],
+            ['40', String(gh)], ['1', chars[k]], ['50', '0'], ['7', 'STANDARD'],
             ['72', '1'], ['11', String(ax)], ['21', String(cy)], ['31', '0'],
             ['100', 'AcDbText'], ['73', '2']);
         }
