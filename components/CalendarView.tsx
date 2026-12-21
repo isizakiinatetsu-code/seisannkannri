@@ -139,7 +139,7 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
       {/* カレンダー本体：スワイプで月を瞬時に切り替える（横移動アニメーションなし） */}
       <div
         ref={containerRef}
-        className={`flex-1 relative bg-white ${mode === '日' ? 'overflow-y-auto' : 'overflow-hidden'}`}
+        className={`flex-1 relative bg-white ${mode === '日' || mode === '週' ? 'overflow-y-auto' : 'overflow-hidden'}`}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
       >
@@ -338,14 +338,14 @@ function WeekView({ current, deliveriesForDate, today, onSelectDelivery, fmt, ge
     .filter(r => r.show);
 
   return (
-    // 表示する曜日数でgridを厳密に等分（内容量に関わらず均等な行高にする）
-    <div className="h-full" style={{ display: 'grid', gridTemplateRows: `repeat(${rows.length}, minmax(0, 1fr))` }}>
+    // 内容に合わせて高さが決まる縦積み（上から詰める）。多い週は親がスクロールする。
+    <div>
       {rows.map(({ day, i, dateStr, items, isSat, isSun }) => {
         const isToday = dateStr === fmt(today);
         const isHoliday = HOLIDAYS.has(dateStr);
         return (
-          <div key={i} className={`flex gap-2 px-2 py-1 border-t border-gray-100 min-h-0 overflow-hidden ${isSat || isSun ? 'bg-gray-50/70' : 'bg-white'}`}>
-            <div className="w-10 flex-shrink-0 text-center">
+          <div key={i} className={`flex gap-2.5 px-3 py-2 border-t border-gray-100 ${isToday ? 'bg-slate-50' : isSat || isSun ? 'bg-gray-50/70' : 'bg-white'}`}>
+            <div className="w-10 flex-shrink-0 text-center pt-0.5">
               <div className={`text-xs font-medium ${(isSun || isHoliday) ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-500'}`}>{dayNames[i]}</div>
               <div className={`text-base font-bold mx-auto w-7 h-7 flex items-center justify-center rounded-full
                 ${isToday ? 'text-white' : (isSun || isHoliday) ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-800'}`}
@@ -354,20 +354,36 @@ function WeekView({ current, deliveriesForDate, today, onSelectDelivery, fmt, ge
                 {day.getDate()}
               </div>
             </div>
-            <div className="flex-1 flex flex-wrap gap-1 content-start overflow-hidden">
-              {items.length === 0 && <span className="text-xs text-gray-300 self-center">-</span>}
-              {items.map(item => (
-                <button
-                  key={item.id}
-                  className="flex items-center gap-1 text-left text-xs max-w-full overflow-hidden"
-                  onClick={() => onSelectDelivery(item)}
-                >
-                  <span className="flex-shrink-0 rounded-full" style={{ width: 8, height: 8, background: item.status === '納入済み' ? '#9ca3af' : getCategoryColor(item.item) }} />
-                  <span className="truncate" style={{ color: item.status === '納入済み' ? '#9ca3af' : '#1f2937', textDecoration: item.status === '納入済み' ? 'line-through' : 'none' }}>
-                    {item.status !== '納入済み' && item.is_partial && <Icon name="warning" size={10} className="inline-block mr-0.5 align-text-bottom" />}{item.project_name}
-                  </span>
-                </button>
-              ))}
+            <div className="flex-1 min-w-0 flex flex-col gap-1">
+              {items.length === 0 && <span className="text-xs text-gray-300 py-1">予定なし</span>}
+              {items.map(item => {
+                const done = item.status === '納入済み';
+                const barColor = done ? '#9ca3af' : getCategoryColor(item.item);
+                const time = timeKey(item.delivery_time) ? item.delivery_time : null;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => onSelectDelivery(item)}
+                    className="w-full text-left bg-white border border-gray-200 rounded-lg overflow-hidden flex hover:bg-gray-50 transition-colors"
+                    style={done ? { opacity: 0.9 } : undefined}
+                  >
+                    <div className="w-1.5 flex-shrink-0" style={{ background: barColor }} />
+                    <div className="flex-1 min-w-0 px-2.5 py-1.5 flex items-center gap-2">
+                      {time && <span className="font-mono font-bold text-xs text-gray-700 flex-shrink-0">{time}</span>}
+                      <span className={`font-bold text-sm truncate ${done ? 'text-gray-500 line-through' : 'text-gray-900'}`}>{item.project_name}</span>
+                      {!done && (
+                        <span className="flex-shrink-0 text-[10px] font-bold text-white px-1.5 py-0.5 rounded" style={{ background: barColor }}>{item.item}</span>
+                      )}
+                      <span
+                        className="ml-auto flex-shrink-0 inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full"
+                        style={done ? { background: 'var(--ok-bg)', color: 'var(--ok-tx)' } : item.is_partial ? { background: 'var(--late-bg)', color: 'var(--late-tx)' } : { background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
+                      >
+                        {done ? <><Icon name="check" size={11} /> 納入済み</> : item.is_partial ? <><Icon name="warning" size={11} /> 一部</> : '予定'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         );
