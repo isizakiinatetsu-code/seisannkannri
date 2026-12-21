@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import Icon from '@/components/Icon';
 
 // 画像・PDFをシステム内（アプリ内）で開いて、指やボタンで拡大・移動して見るビューア。
-// 新しいタブにはしない（＝閉じるで戻れる）。PDFは pdfjs で全ページを1枚に描画する。
+// 新しいタブにはしない（＝閉じるで戻れる）。
+// PDFは pdfjs で「1ページ＝1枚の画像」に分けて縦に並べる（巨大な単一canvasにしない）。
+//   → iPad/iOS の canvas サイズ上限で真っ白になるのを防ぎ、ネイティブの縦スクロールが効く。
 // DXF(CAD)は DxfCadViewer を使う（このビューアでは扱わない）。
 
 interface Props {
@@ -13,50 +15,31 @@ interface Props {
   onClose: () => void;
 }
 
-const BASE_W = 1200; // PDF描画の基準幅（論理px）
+const BASE_W = 1600; // PDF各ページを描画する基準幅（論理px）。拡大しても粗くなりにくいよう少し大きめ。
 const dpr = () => Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+const clampZoom = (z: number) => Math.min(8, Math.max(1, z));
 
 export default function MediaViewer({ url, name, isPdf, onClose }: Props) {
-  const wrapperRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const viewRef = useRef({ scale: 1, tx: 0, ty: 0 });
-  const gestureRef = useRef<
-    | { mode: 'pan'; sx: number; sy: number; tx0: number; ty0: number }
-    | { mode: 'pinch'; d0: number; s0: number; tx0: number; ty0: number; rl: number; rt: number; plx: number; ply: number }
-    | null
-  >(null);
+  const containerRef = useRef<HTMLDivElement>(null); // スクロールする外枠
+  const wrapperRef = useRef<HTMLDivElement>(null);   // 中身（幅を変えて拡大縮小）
+  const zoomRef = useRef(1);
+  const pinchRef = useRef<{ d0: number; z0: number } | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [pages, setPages] = useState<string[]>([]); // 各ページの画像URL（PDFのみ）
   const [loading, setLoading] = useState(isPdf);
   const [error, setError] = useState<string | null>(null);
 
+  // --- PDFを「ページごとの画像」に描画する ---
   useEffect(() => {
     if (!isPdf) return;
     let alive = true;
+    const created: string[] = [];
     (async () => {
       try {
         const pdfjs = await import('pdfjs-dist');
         pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
         const pdf = await pdfjs.getDocument(url).promise;
         const ratio = dpr();
-        const gap = 12;
-        const infos: { ph: number }[] = [];
-        let totalH = 0;
-        for (let p = 1; p <= pdf.numPages; p++) {
-          const page = await pdf.getPage(p);
-          const vp = page.getViewport({ scale: 1 });
-          const ph = (BASE_W * vp.height) / vp.width;
-          infos.push({ ph });
-          totalH += ph;
-        }
-        const h = Math.round(totalH + gap * (pdf.numPages - 1));
-        const canvas = canvasRef.current;
-        if (!canvas || !alive) return;
-        canvas.width = BASE_W * ratio;
-        canvas.height = h * ratio;
-        const ctx = canvas.getContext('2d')!;
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        let y = 0;
         for (let p = 1; p <= pdf.numPages; p++) {
           const page = await pdf.getPage(p);
           const vp1 = page.getViewport({ scale: 1 });
@@ -65,84 +48,111 @@ export default function MediaViewer({ url, name, isPdf, onClose }: Props) {
           const pc = document.createElement('canvas');
           pc.width = Math.ceil(vp.width);
           pc.height = Math.ceil(vp.height);
-          await page.render({ canvasContext: pc.getContext('2d')!, viewport: vp }).promise;
+          const ctx = pc.getContext('2d')!;
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, pc.width, pc.height);
+          await page.render({ canvasContext: ctx, viewport: vp }).promise;
           if (!alive) return;
-          ctx.drawImage(pc, 0, Math.round(y * ratio), BASE_W * ratio, Math.round(infos[p - 1].ph * ratio));
-          y += infos[p - 1].ph + gap;
+          const blobUrl: string = await new Promise((res) =>
+            pc.toBlob((b) => res(b ? URL.createObjectURL(b) : ''), 'image/png')
+          );
+          if (!alive) { if (blobUrl) URL.revokeObjectURL(blobUrl); return; }
+          created.push(blobUrl);
+          setPages((prev) => [...prev, blobUrl]); // 描けたページから順に表示
+          if (p === 1) setLoading(false);
         }
         if (alive) setLoading(false);
       } catch (e) {
         if (alive) { setError(`${e}`); setLoading(false); }
       }
     })();
-    return () => { alive = false; };
+    return () => { alive = false; created.forEach((u) => URL.revokeObjectURL(u)); };
   }, [isPdf, url]);
 
-  const applyView = () => {
+  // --- 拡大縮小は「中身の幅」を変える（＝ネイティブのスクロール範囲も一緒に広がる）---
+  const fitW = () => {
+    const c = containerRef.current;
+    return Math.max(100, (c ? c.clientWidth : BASE_W) - 24); // 左右に少し余白
+  };
+  const applyWidth = () => {
     const w = wrapperRef.current;
-    if (!w) return;
-    const v = viewRef.current;
-    w.style.transform = `translate(${v.tx}px, ${v.ty}px) scale(${v.scale})`;
+    if (w) w.style.width = `${Math.round(fitW() * zoomRef.current)}px`;
   };
-  const resetView = () => { viewRef.current = { scale: 1, tx: 0, ty: 0 }; applyView(); setZoom(1); };
-  const zoomBy = (f: number) => {
-    const v = viewRef.current;
-    v.scale = Math.min(8, Math.max(1, Math.round(v.scale * f * 10) / 10));
-    if (v.scale <= 1) { v.tx = 0; v.ty = 0; }
-    applyView();
-    setZoom(v.scale);
-  };
-  const dist = (a: React.Touch, b: React.Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 
-  function onTouchStart(e: React.TouchEvent) {
-    const t = e.touches;
-    if (t.length >= 2) {
-      const w = wrapperRef.current;
-      if (!w) return;
-      const r = w.getBoundingClientRect();
-      const mx = (t[0].clientX + t[1].clientX) / 2;
-      const my = (t[0].clientY + t[1].clientY) / 2;
-      const v = viewRef.current;
-      gestureRef.current = {
-        mode: 'pinch', d0: dist(t[0], t[1]), s0: v.scale, tx0: v.tx, ty0: v.ty,
-        rl: r.left, rt: r.top, plx: (mx - r.left) / v.scale, ply: (my - r.top) / v.scale,
-      };
-    } else if (t.length === 1 && viewRef.current.scale > 1) {
-      const v = viewRef.current;
-      gestureRef.current = { mode: 'pan', sx: t[0].clientX, sy: t[0].clientY, tx0: v.tx, ty0: v.ty };
-    }
-  }
-  function onTouchMove(e: React.TouchEvent) {
-    const g = gestureRef.current;
-    if (!g) return;
-    const t = e.touches;
-    const v = viewRef.current;
-    if (g.mode === 'pinch' && t.length >= 2) {
-      const mx = (t[0].clientX + t[1].clientX) / 2;
-      const my = (t[0].clientY + t[1].clientY) / 2;
-      const s1 = Math.min(8, Math.max(1, (g.s0 * dist(t[0], t[1])) / g.d0));
-      v.scale = s1;
-      v.tx = g.tx0 + (mx - s1 * g.plx) - g.rl;
-      v.ty = g.ty0 + (my - s1 * g.ply) - g.rt;
-      applyView();
-    } else if (g.mode === 'pan' && t.length === 1) {
-      v.tx = g.tx0 + (t[0].clientX - g.sx);
-      v.ty = g.ty0 + (t[0].clientY - g.sy);
-      applyView();
-    }
-  }
-  function onTouchEnd(e: React.TouchEvent) {
-    gestureRef.current = null;
-    if (e.touches.length === 0) {
-      const v = viewRef.current;
-      if (v.scale <= 1.01) { viewRef.current = { scale: 1, tx: 0, ty: 0 }; applyView(); }
-      setZoom(Math.round(viewRef.current.scale * 10) / 10);
-    }
-  }
+  // 焦点(fx,fy=画面座標)を保ったままズーム。省略時は表示領域の中央。
+  const zoomTo = (z: number, fx?: number, fy?: number) => {
+    const c = containerRef.current, w = wrapperRef.current;
+    if (!c || !w) return;
+    z = clampZoom(z);
+    const rect = c.getBoundingClientRect();
+    const px = (fx ?? rect.left + c.clientWidth / 2) - rect.left;
+    const py = (fy ?? rect.top + c.clientHeight / 2) - rect.top;
+    const contentX = c.scrollLeft + px;
+    const contentY = c.scrollTop + py;
+    const k = z / zoomRef.current;
+    zoomRef.current = z;
+    applyWidth(); // 幅は同期的に反映されるので、直後のスクロール調整が正しく効く
+    c.scrollLeft = contentX * k - px;
+    c.scrollTop = contentY * k - py;
+    setZoom(Math.round(z * 10) / 10);
+  };
+  const zoomBy = (f: number) => zoomTo(Math.round(zoomRef.current * f * 10) / 10);
+  const resetView = () => {
+    const c = containerRef.current;
+    zoomRef.current = 1;
+    applyWidth();
+    if (c) { c.scrollLeft = 0; c.scrollTop = 0; }
+    setZoom(1);
+  };
+
+  // 初期化・画面サイズ変化で中身幅を合わせる
+  useEffect(() => {
+    applyWidth();
+    const c = containerRef.current;
+    if (!c || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => applyWidth());
+    ro.observe(c);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { applyWidth(); /* ページが増えたら幅を再適用 */ // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pages.length]);
+
+  // --- タッチ: 1本指=ネイティブスクロール、2本指=ピンチ拡大（passive:falseで自前処理）---
+  useEffect(() => {
+    const c = containerRef.current;
+    if (!c) return;
+    const dist = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2) pinchRef.current = { d0: dist(e.touches[0], e.touches[1]), z0: zoomRef.current };
+    };
+    const onMove = (e: TouchEvent) => {
+      const g = pinchRef.current;
+      if (g && e.touches.length >= 2) {
+        e.preventDefault(); // 2本指のときだけ標準動作を止めてピンチズーム
+        const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        zoomTo(g.z0 * (dist(e.touches[0], e.touches[1]) / g.d0), mx, my);
+      }
+    };
+    const onEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinchRef.current = null; };
+    c.addEventListener('touchstart', onStart, { passive: true });
+    c.addEventListener('touchmove', onMove, { passive: false });
+    c.addEventListener('touchend', onEnd, { passive: true });
+    c.addEventListener('touchcancel', onEnd, { passive: true });
+    return () => {
+      c.removeEventListener('touchstart', onStart);
+      c.removeEventListener('touchmove', onMove);
+      c.removeEventListener('touchend', onEnd);
+      c.removeEventListener('touchcancel', onEnd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function onWheel(e: React.WheelEvent) {
-    if (!e.ctrlKey && !e.metaKey) return;
+    if (!e.ctrlKey && !e.metaKey) return; // 通常ホイールはネイティブスクロールに任せる
     e.preventDefault();
-    zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
+    zoomTo(zoomRef.current * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY);
   }
 
   const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700';
@@ -162,31 +172,35 @@ export default function MediaViewer({ url, name, isPdf, onClose }: Props) {
       </div>
 
       <div
-        className="flex-1 overflow-auto p-4 flex justify-center items-start"
-        style={{ touchAction: 'none' }}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={onTouchEnd}
-        onTouchCancel={onTouchEnd}
+        ref={containerRef}
+        className="flex-1 overflow-auto"
+        style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
         onWheel={onWheel}
       >
         {error ? (
-          <div className="text-red-600 mt-10 text-sm">表示できませんでした。「保存」でダウンロードしてご確認ください。</div>
+          <div className="text-red-600 mt-10 text-sm text-center px-4">表示できませんでした。「保存」でダウンロードしてご確認ください。</div>
         ) : (
-          <div ref={wrapperRef} className="relative bg-white shadow" style={{ maxWidth: '100%', width: BASE_W, transformOrigin: '0 0', willChange: 'transform' }}>
+          <div ref={wrapperRef} className="relative bg-white shadow" style={{ margin: '12px auto' }}>
             {isPdf ? (
               <>
-                <canvas ref={canvasRef} style={{ width: '100%', height: 'auto', display: 'block' }} />
-                {loading && <div className="absolute inset-0 flex items-center justify-center text-gray-400 gap-2 bg-white/70"><Icon name="spinner" size={24} className="animate-spin" /> 読み込み中...</div>}
+                {pages.map((src, i) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={i} src={src} alt={`${name} ${i + 1}ページ`} className="block w-full h-auto" style={{ marginTop: i === 0 ? 0 : 12 }} />
+                ))}
+                {loading && (
+                  <div className="flex items-center justify-center text-gray-400 gap-2 py-16">
+                    <Icon name="spinner" size={24} className="animate-spin" /> 読み込み中...
+                  </div>
+                )}
               </>
             ) : (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={url} alt={name} className="block" style={{ width: '100%', height: 'auto' }} />
+              <img src={url} alt={name} className="block w-full h-auto" />
             )}
           </div>
         )}
       </div>
-      <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">指2本でピンチ拡大／1本で移動（拡大中）</div>
+      <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">1本指で上下にスクロール／2本指でピンチ拡大</div>
     </div>
   );
 }
