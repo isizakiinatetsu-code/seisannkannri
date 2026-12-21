@@ -15,7 +15,7 @@ interface Props {
   onClose: () => void;
 }
 
-interface MPoint { cx: number; cy: number; dx: number; dy: number; snapped?: boolean }
+interface MPoint { cx: number; cy: number; dx: number; dy: number; snapped?: boolean; kind?: SnapKind }
 
 // 日本語CADのDXFは文字コードが Shift-JIS のことが多く、UTF-8で読むと日本語が化ける。
 // ファイルの $DWGCODEPAGE とバイト列から文字コードを自動判定する。
@@ -158,7 +158,82 @@ function collectSnapPoints(dxf: unknown): { x: number; y: number }[] {
   return pts;
 }
 
+// 図面上の「線分（辺）」をワールド座標で集める。線へのスナップ・垂線計測に使う。
+// 直線系（LINE/POLYLINE/LWPOLYLINE）のみ。曲線(ARC/CIRCLE)は中心の点スナップで対応する。
+type Seg = { x1: number; y1: number; x2: number; y2: number };
+function collectSnapSegments(dxf: unknown): Seg[] {
+  const segs: Seg[] = [];
+  const d = dxf as { entities?: unknown[]; blocks?: Record<string, { entities?: unknown[]; position?: { x: number; y: number } }> } | null;
+  if (!d || !Array.isArray(d.entities)) return segs;
+  const blocks = d.blocks || {};
+  type P = { x: number; y: number };
+  const walk = (entities: unknown[], tf: (p: P) => P, path: Set<string>, depth: number) => {
+    for (const raw of entities) {
+      if (segs.length > 100000) return; // 安全弁（巨大図面）
+      const e = raw as Record<string, unknown>;
+      const type = e?.type as string | undefined;
+      switch (type) {
+        case 'LINE': case 'LWPOLYLINE': case 'POLYLINE': {
+          const vs = e.vertices as P[] | undefined;
+          if (Array.isArray(vs) && vs.length >= 2) {
+            for (let i = 0; i + 1 < vs.length; i++) {
+              const a = tf(vs[i]), b = tf(vs[i + 1]);
+              if (Number.isFinite(a.x) && Number.isFinite(b.x)) segs.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+            }
+            // 閉じたポリラインは最後→最初の辺も足す
+            if ((e.closed === true || e.shape === true) && vs.length >= 3) {
+              const a = tf(vs[vs.length - 1]), b = tf(vs[0]);
+              segs.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+            }
+          }
+          break;
+        }
+        case 'INSERT': {
+          const pos = e.position as P | undefined;
+          const bl = blocks[e.name as string];
+          if (pos && bl && Array.isArray(bl.entities) && depth < 4 && !path.has(e.name as string)) {
+            const base = bl.position || { x: 0, y: 0 };
+            const xs = (e.xScale as number) || 1, ys = (e.yScale as number) || 1;
+            const rot = (((e.rotation as number) || 0) * Math.PI) / 180;
+            const cos = Math.cos(rot), sin = Math.sin(rot);
+            const insTf = (p: P): P => {
+              const x = (p.x - base.x) * xs, y = (p.y - base.y) * ys;
+              return tf({ x: (x * cos - y * sin) + pos.x, y: (x * sin + y * cos) + pos.y });
+            };
+            const np = new Set(path); np.add(e.name as string);
+            walk(bl.entities, insTf, np, depth + 1);
+          }
+          break;
+        }
+      }
+    }
+  };
+  walk(d.entities, (p) => p, new Set(), 0);
+  return segs;
+}
+
+// 点(px,py)から線分ABへの最近点（線分内にクランプ）。
+function nearestOnSegment(px: number, py: number, s: Seg): { x: number; y: number; d2: number } {
+  const vx = s.x2 - s.x1, vy = s.y2 - s.y1;
+  const len2 = vx * vx + vy * vy;
+  let t = len2 > 0 ? ((px - s.x1) * vx + (py - s.y1) * vy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  const x = s.x1 + t * vx, y = s.y1 + t * vy;
+  const dx = px - x, dy = py - y;
+  return { x, y, d2: dx * dx + dy * dy };
+}
+
+// 点Pから線分の「無限直線」への垂線の足（線分の外でも可）。
+function footOnLine(px: number, py: number, s: Seg): { x: number; y: number } {
+  const vx = s.x2 - s.x1, vy = s.y2 - s.y1;
+  const len2 = vx * vx + vy * vy;
+  if (len2 === 0) return { x: s.x1, y: s.y1 };
+  const t = ((px - s.x1) * vx + (py - s.y1) * vy) / len2;
+  return { x: s.x1 + t * vx, y: s.y1 + t * vy };
+}
+
 type MeasureMode = 'dist' | 'angle';
+type SnapKind = 'point' | 'perp' | 'online' | 'ortho-h' | 'ortho-v' | 'free';
 
 export default function DxfCadViewer({ url, name, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -168,7 +243,10 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
   const [measuring, setMeasuring] = useState(false);
   const [mode, setMode] = useState<MeasureMode>('dist');
   const [points, setPoints] = useState<MPoint[]>([]);
+  const [hover, setHover] = useState<MPoint | null>(null); // カーソル追従のプレビュー点
   const snapRef = useRef<{ x: number; y: number }[]>([]);
+  const segRef = useRef<Seg[]>([]);
+  const rafRef = useRef<number>(0);
 
   useEffect(() => {
     let alive = true;
@@ -201,7 +279,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         }
         if (!alive) { viewer.Destroy(); return; }
         // 計測スナップ用の点を抽出（失敗しても計測は生タップで動く）
-        try { snapRef.current = collectSnapPoints(viewer.GetDxf()); } catch { snapRef.current = []; }
+        try { const dxf = viewer.GetDxf(); snapRef.current = collectSnapPoints(dxf); segRef.current = collectSnapSegments(dxf); } catch { snapRef.current = []; segRef.current = []; }
         setLoading(false);
       } catch (e) {
         if (alive) { setError(`${e}`); setLoading(false); }
@@ -224,62 +302,121 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     if (b) v.FitView(b.minX - o.x, b.maxX - o.x, b.minY - o.y, b.maxY - o.y);
   }
 
+  // プレビュー描画のrAFは、閉じるときに後片付けする
+  useEffect(() => () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); }, []);
+
   function toggleMeasure() {
-    setPoints([]);
+    setPoints([]); setHover(null);
     setMeasuring((m) => !m);
   }
   function changeMode(m: MeasureMode) {
     setMode(m);
-    setPoints([]);
+    setPoints([]); setHover(null);
   }
 
-  // ポインタイベントで統一し、タッチ時の「touchend→合成click」による二重計測を防ぐ
-  function onMeasureTap(e: React.PointerEvent) {
+  const SNAP_PX = 18;
+  const ORTHO_DEG = 4; // 水平/垂直とみなす許容角度
+
+  // カーソル位置を、図面の幾何に合わせて吸着（スナップ）して1点に解決する。
+  // 優先順位: 端点/頂点/中心(point) > 直前の点からの垂線の足(perp) > 線上の最近点(online)
+  //           > 水平/垂直への整列(ortho)。どれも無ければ素のカーソル(free)。
+  function resolve(cx: number, cy: number): MPoint | null {
     const v = viewerRef.current;
-    if (!v) return;
-    const canvas = v.GetCanvas();
-    const r = canvas.getBoundingClientRect();
-    const cx = e.clientX - r.left;
-    const cy = e.clientY - r.top;
+    if (!v) return null;
     const scene = v.CanvasToSceneCoord(cx, cy);
     const o = v.GetOrigin();
-    let dx = scene.x + o.x, dy = scene.y + o.y;
-    let scx = cx, scy = cy, snapped = false;
+    const owx = scene.x + o.x, owy = scene.y + o.y; // 素のカーソルのワールド座標
+    const s1 = v.CanvasToSceneCoord(cx + 1, cy);
+    const upp = Math.abs(s1.x - scene.x) || 1; // 1pxあたりの図面単位
+    const thr = SNAP_PX * upp;
+    const anchor = points.length > 0 ? points[points.length - 1] : null; // 垂線/整列の基準点
 
-    // 近くの図面上の点（端点・頂点・中心など）に吸着（スナップ）する
-    const pts = snapRef.current;
-    if (pts.length) {
-      // 1px あたりの図面単位（倍率）を局所的に求める
-      const s1 = v.CanvasToSceneCoord(cx + 1, cy);
-      const upp = Math.abs(s1.x - scene.x) || 1;
-      const SNAP_PX = 18;
-      const thr = SNAP_PX * upp;
-      let best: { x: number; y: number } | null = null;
-      let bestD = thr;
-      for (const p of pts) {
-        const d = Math.hypot(p.x - dx, p.y - dy);
-        if (d < bestD) { bestD = d; best = p; }
+    let wx = owx, wy = owy;
+    let kind: SnapKind = 'free';
+
+    // 1) 端点・頂点・中心へのスナップ
+    let bestP: { x: number; y: number } | null = null;
+    let bestD = thr;
+    for (const p of snapRef.current) {
+      const d = Math.hypot(p.x - owx, p.y - owy);
+      if (d < bestD) { bestD = d; bestP = p; }
+    }
+    if (bestP) {
+      wx = bestP.x; wy = bestP.y; kind = 'point';
+    } else {
+      // 2) 近くの線分を探す
+      let bestSeg: Seg | null = null; let bestSegD2 = thr * thr; let bestNear = { x: owx, y: owy, d2: Infinity };
+      for (const s of segRef.current) {
+        const np = nearestOnSegment(owx, owy, s);
+        if (np.d2 < bestSegD2) { bestSegD2 = np.d2; bestSeg = s; bestNear = np; }
       }
-      if (best) {
-        scx = cx + (best.x - dx) / upp;
-        scy = cy - (best.y - dy) / upp; // 画面Yは下向きなので反転
-        dx = best.x; dy = best.y; snapped = true;
+      if (bestSeg) {
+        if (anchor) {
+          // 直前の点から、その線への垂線の足（＝線に垂直に測る）
+          const f = footOnLine(anchor.dx, anchor.dy, bestSeg);
+          wx = f.x; wy = f.y; kind = 'perp';
+        } else {
+          // 1点目は線上の最近点にスナップ
+          wx = bestNear.x; wy = bestNear.y; kind = 'online';
+        }
+      } else if (anchor) {
+        // 3) 水平/垂直への整列（直角が分かるように）
+        const ddx = owx - anchor.dx, ddy = owy - anchor.dy;
+        const absDeg = Math.atan2(Math.abs(ddy), Math.abs(ddx)) * 180 / Math.PI;
+        if (absDeg <= ORTHO_DEG) { wy = anchor.dy; kind = 'ortho-h'; }
+        else if (absDeg >= 90 - ORTHO_DEG) { wx = anchor.dx; kind = 'ortho-v'; }
       }
     }
 
-    const p: MPoint = { cx: scx, cy: scy, dx, dy, snapped };
-    const max = mode === 'angle' ? 3 : 2;
-    setPoints((prev) => (prev.length >= max ? [p] : [...prev, p]));
+    const scx = cx + (wx - owx) / upp;
+    const scy = cy - (wy - owy) / upp; // 画面Yは下向きなので反転
+    return { cx: scx, cy: scy, dx: wx, dy: wy, snapped: kind !== 'free', kind };
   }
 
-  const distance = mode === 'dist' && points.length === 2
-    ? Math.hypot(points[1].dx - points[0].dx, points[1].dy - points[0].dy)
+  function pointerToCanvas(e: React.PointerEvent): { cx: number; cy: number } | null {
+    const v = viewerRef.current; if (!v) return null;
+    const r = v.GetCanvas().getBoundingClientRect();
+    return { cx: e.clientX - r.left, cy: e.clientY - r.top };
+  }
+
+  // カーソル追従プレビュー（PCはホバー、タッチはドラッグ中に反応）。rAFで間引く。
+  function onMeasureMove(e: React.PointerEvent) {
+    const c = pointerToCanvas(e); if (!c) return;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => setHover(resolve(c.cx, c.cy)));
+  }
+  function onMeasureDown(e: React.PointerEvent) {
+    const c = pointerToCanvas(e); if (!c) return;
+    setHover(resolve(c.cx, c.cy)); // タッチ時も押した瞬間にプレビュー
+  }
+  function onMeasureUp(e: React.PointerEvent) {
+    const c = pointerToCanvas(e); if (!c) return;
+    const p = resolve(c.cx, c.cy); if (!p) return;
+    const max = mode === 'angle' ? 3 : 2;
+    setPoints((prev) => (prev.length >= max ? [p] : [...prev, p]));
+    setHover(null);
+  }
+
+  // 計測の確定点＋プレビュー点を合わせた「実効的な点列」。ライブ表示に使う。
+  const effPoints: MPoint[] = (() => {
+    const max = mode === 'angle' ? 3 : 2;
+    if (points.length < max && hover) return [...points, hover];
+    return points;
+  })();
+
+  const distance = mode === 'dist' && effPoints.length === 2
+    ? Math.hypot(effPoints[1].dx - effPoints[0].dx, effPoints[1].dy - effPoints[0].dy)
     : null;
+  // 横(ΔX)・縦(ΔY) の差。直角（水平・垂直）かが一目で分かるように表示する。
+  const delta = mode === 'dist' && effPoints.length === 2
+    ? { dx: Math.abs(effPoints[1].dx - effPoints[0].dx), dy: Math.abs(effPoints[1].dy - effPoints[0].dy) }
+    : null;
+  const liveKind = effPoints.length === 2 ? effPoints[1].kind : undefined;
 
   // 角度（2点目＝頂点としたときの内角, 0〜180°）
   const angle = (() => {
-    if (mode !== 'angle' || points.length < 3) return null;
-    const [a, b, c] = points;
+    if (mode !== 'angle' || effPoints.length < 3) return null;
+    const [a, b, c] = effPoints;
     const a1 = Math.atan2(a.dy - b.dy, a.dx - b.dx);
     const a2 = Math.atan2(c.dy - b.dy, c.dx - b.dx);
     let deg = Math.abs(a1 - a2) * 180 / Math.PI;
@@ -311,29 +448,54 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         {/* dxf-viewer がこの中に canvas を作る。サイズ確定のため absolute で親いっぱいに。 */}
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
 
-        {/* 計測モード: 上に透明レイヤーを重ねてタップ点を取る（この間は移動/拡大は止まる） */}
+        {/* 計測モード: 上に透明レイヤーを重ね、カーソル追従でスナップ・計測する（この間は移動/拡大は止まる） */}
         {measuring && !loading && !error && (
           <div
             className="absolute inset-0 cursor-crosshair"
             style={{ touchAction: 'none' }}
-            onPointerUp={onMeasureTap}
+            onPointerDown={onMeasureDown}
+            onPointerMove={onMeasureMove}
+            onPointerUp={onMeasureUp}
+            onPointerLeave={() => setHover(null)}
           >
             <svg className="absolute inset-0 w-full h-full pointer-events-none">
-              {/* 距離: 2点を結ぶ / 角度: 2点目(頂点)から両側へ */}
-              {mode === 'dist' && points.length === 2 && (
-                <line x1={points[0].cx} y1={points[0].cy} x2={points[1].cx} y2={points[1].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
-              )}
-              {mode === 'angle' && points.length >= 2 && (
-                <line x1={points[1].cx} y1={points[1].cy} x2={points[0].cx} y2={points[0].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
-              )}
-              {mode === 'angle' && points.length === 3 && (
-                <line x1={points[1].cx} y1={points[1].cy} x2={points[2].cx} y2={points[2].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
-              )}
-              {points.map((p, i) => (
-                p.snapped
-                  ? <rect key={i} x={p.cx - 6} y={p.cy - 6} width={12} height={12} fill="none" stroke="#16a34a" strokeWidth={2} />
-                  : <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />
-              ))}
+              {(() => {
+                // 整列ガイド: 確定した直前の点を通る水平・垂直の補助線（直角が分かるように）
+                const max = mode === 'angle' ? 3 : 2;
+                const anchor = points.length > 0 && points.length < max ? points[points.length - 1] : null;
+                if (!anchor) return null;
+                return (
+                  <g stroke="#60a5fa" strokeWidth={1} strokeDasharray="4 5" opacity={0.6}>
+                    <line x1={0} y1={anchor.cy} x2={99999} y2={anchor.cy} />
+                    <line x1={anchor.cx} y1={0} x2={anchor.cx} y2={99999} />
+                  </g>
+                );
+              })()}
+
+              {/* 計測線（距離=2点 / 角度=頂点から両側）。整列・垂直時は緑で強調 */}
+              {(() => {
+                const aligned = liveKind === 'perp' || liveKind === 'ortho-h' || liveKind === 'ortho-v';
+                const col = aligned ? '#16a34a' : '#2563eb';
+                if (mode === 'dist' && effPoints.length === 2) {
+                  return <line x1={effPoints[0].cx} y1={effPoints[0].cy} x2={effPoints[1].cx} y2={effPoints[1].cy} stroke={col} strokeWidth={2} strokeDasharray="6 4" />;
+                }
+                if (mode === 'angle') {
+                  return <>
+                    {effPoints.length >= 2 && <line x1={effPoints[1].cx} y1={effPoints[1].cy} x2={effPoints[0].cx} y2={effPoints[0].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />}
+                    {effPoints.length === 3 && <line x1={effPoints[1].cx} y1={effPoints[1].cy} x2={effPoints[2].cx} y2={effPoints[2].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />}
+                  </>;
+                }
+                return null;
+              })()}
+
+              {/* スナップ記号: □端点・⊥垂線・×線上・○その他 */}
+              {effPoints.map((p, i) => {
+                const k = p.kind;
+                if (k === 'point') return <rect key={i} x={p.cx - 6} y={p.cy - 6} width={12} height={12} fill="none" stroke="#16a34a" strokeWidth={2} />;
+                if (k === 'perp') return <g key={i} stroke="#16a34a" strokeWidth={2} fill="none"><path d={`M ${p.cx - 8} ${p.cy - 8} L ${p.cx - 8} ${p.cy} L ${p.cx} ${p.cy}`} /><rect x={p.cx - 3} y={p.cy - 3} width={6} height={6} fill="#16a34a" stroke="none" /></g>;
+                if (k === 'online') return <g key={i} stroke="#16a34a" strokeWidth={2}><line x1={p.cx - 6} y1={p.cy - 6} x2={p.cx + 6} y2={p.cy + 6} /><line x1={p.cx - 6} y1={p.cy + 6} x2={p.cx + 6} y2={p.cy - 6} /></g>;
+                return <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />;
+              })}
             </svg>
           </div>
         )}
@@ -346,15 +508,22 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
               <button onClick={() => changeMode('angle')} className={`px-2.5 py-1 font-medium border-l border-gray-300 ${mode === 'angle' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'angle' ? { background: 'var(--accent-blue)' } : undefined}>角度</button>
             </div>
             {mode === 'dist' ? (
-              distance !== null
-                ? <span>距離 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{Math.round(distance).toLocaleString()}</b> mm<span className="text-gray-400 text-xs ml-1">（参考値）</span></span>
-                : <span className="text-gray-500">{points.length === 0 ? '1点目をタップ' : '2点目をタップ'}</span>
+              distance !== null ? (
+                <span className="flex items-center gap-2">
+                  <span>距離 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{Math.round(distance).toLocaleString()}</b> mm</span>
+                  {delta && <span className="text-xs text-gray-500">横 {Math.round(delta.dx).toLocaleString()} ・ 縦 {Math.round(delta.dy).toLocaleString()}</span>}
+                  {liveKind === 'perp' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>⊥ 垂直</span>}
+                  {liveKind === 'ortho-h' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>水平</span>}
+                  {liveKind === 'ortho-v' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>垂直</span>}
+                  {points.length === 2 && <span className="text-gray-400 text-xs">（参考値）</span>}
+                </span>
+              ) : <span className="text-gray-500">{points.length === 0 ? '1点目：線や点を指す' : '2点目：対辺や点を指す（線上は垂線）'}</span>
             ) : (
               angle !== null
                 ? <span>角度 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{angle.toFixed(1)}</b> °<span className="text-gray-400 text-xs ml-1">（頂点＝2点目）</span></span>
                 : <span className="text-gray-500">{points.length === 0 ? '1点目（辺の先）' : points.length === 1 ? '2点目（角の頂点）' : '3点目（辺の先）'}</span>
             )}
-            <button onClick={() => setPoints([])} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">やり直す</button>
+            <button onClick={() => { setPoints([]); setHover(null); }} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">やり直す</button>
           </div>
         )}
 
@@ -372,7 +541,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
       </div>
 
       <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">
-        指2本でピンチ拡大／1本で移動・PCはホイールで拡大{measuring ? '／計測は近くの点に自動で吸着（緑□）' : ''}
+        指2本でピンチ拡大／1本で移動・PCはホイールで拡大{measuring ? '／計測：□端点・⊥垂線・×線上に吸着、水平/垂直は自動整列（緑）' : ''}
       </div>
     </div>
   );
