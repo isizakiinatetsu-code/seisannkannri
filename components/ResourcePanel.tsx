@@ -20,6 +20,8 @@ interface Doc {
   subfolder: string | null; // '' = フォルダ直下
   uploaded_by: string | null;
   created_at: string;
+  model_path?: string | null; // IFCの事前変換GLBの配信URL
+  model_status?: string | null; // null | 'pending' | 'ready' | 'failed'
 }
 interface Folder {
   id: number;
@@ -547,7 +549,7 @@ export default function ResourcePanel({
         viewDoc.kind === 'dxf' ? (
           <DxfCadViewer url={viewDoc.file_path} name={viewDoc.file_name} onClose={() => setViewDoc(null)} />
         ) : viewDoc.kind === 'ifc' ? (
-          <IfcViewer url={viewDoc.file_path} name={viewDoc.file_name} onClose={() => setViewDoc(null)} />
+          <IfcViewer url={viewDoc.file_path} name={viewDoc.file_name} docId={viewDoc.id} modelPath={viewDoc.model_path} modelStatus={viewDoc.model_status} onClose={() => setViewDoc(null)} />
         ) : (
           <MediaViewer url={viewDoc.file_path} name={viewDoc.file_name} isPdf={viewDoc.kind === 'pdf'} onClose={() => setViewDoc(null)} />
         )

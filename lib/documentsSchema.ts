@@ -19,6 +19,10 @@ create table if not exists documents (
   created_at   timestamptz not null default now()
 );
 alter table documents add column if not exists subfolder text not null default '';
+-- IFC の事前変換(GLB)用。model_status: null(=対象外/未処理) | 'pending'(変換中) | 'ready' | 'failed'
+-- model_path: 変換済みGLBの配信パス（/slips/doc_...glb）。IFC行以外は常にnull。
+alter table documents add column if not exists model_path text;
+alter table documents add column if not exists model_status text;
 create index if not exists idx_documents_project on documents (project_name);
 
 create table if not exists document_folders (

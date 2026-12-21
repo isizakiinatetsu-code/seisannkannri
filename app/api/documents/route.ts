@@ -3,6 +3,7 @@ import { one, query } from '@/lib/db';
 import { saveFile, publicPath, deleteFile } from '@/lib/storage';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema';
+import { enqueueIfcConversion } from '@/lib/ifcConvertQueue';
 
 // 「資料」タブ: 物件別/共通の資料(PDF/DXF/JPG等)の一覧取得・アップロード。
 // GET : ログイン必須。全資料を返す（クライアントで物件ごとに束ねる）。
@@ -27,7 +28,8 @@ export async function GET(req: NextRequest) {
   try {
     await ensureDocumentsSchema();
     const rows = await query(
-      `select id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at
+      `select id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at,
+              model_path, model_status
          from documents
         order by created_at desc`,
     );
@@ -73,18 +75,28 @@ export async function POST(req: NextRequest) {
     const user = await getCurrentUser(req);
     const uploadedBy = user?.displayName || user?.loginId || null;
 
+    // IFC は事前にGLBへ変換する（iPad含め軽く開ける）。登録時は 'pending'、変換完了で 'ready'。
+    const modelStatus = kind === 'ifc' ? 'pending' : null;
+
     let data;
     try {
-      data = await one(
-        `insert into documents (project_name, file_name, file_path, kind, subfolder, uploaded_by)
-           values ($1, $2, $3, $4, $5, $6)
-         returning id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at`,
-        [projectName, file.name.slice(0, 200), publicPath(filename), kind, subfolder, uploadedBy],
+      data = await one<{ id: number }>(
+        `insert into documents (project_name, file_name, file_path, kind, subfolder, uploaded_by, model_status)
+           values ($1, $2, $3, $4, $5, $6, $7)
+         returning id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at,
+                   model_path, model_status`,
+        [projectName, file.name.slice(0, 200), publicPath(filename), kind, subfolder, uploadedBy, modelStatus],
       );
     } catch (insertError) {
       await deleteFile(filename);
       savedName = null;
       throw insertError;
+    }
+
+    // IFC は裏でGLB変換を起動（別プロセス・直列）。応答はすぐ返す。
+    if (kind === 'ifc' && data?.id) {
+      const glbName = filename.replace(/\.ifc$/i, '.glb');
+      enqueueIfcConversion(data.id, filename, glbName);
     }
 
     return NextResponse.json(data);

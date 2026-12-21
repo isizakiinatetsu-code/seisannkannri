@@ -13,6 +13,7 @@ const CONTENT_TYPE: Record<string, string> = {
   png: 'image/png',
   webp: 'image/webp',
   pdf: 'application/pdf',
+  glb: 'model/gltf-binary',
 };
 
 // ファイル名規則: order_/slip_/recv_/doc_ で始まり、英数と . _ - のみ。
@@ -34,6 +35,13 @@ export function safeName(name: string): string | null {
 /** 配信URL（/slips/<filename>）を返す。DB保存用の相対パス。 */
 export function publicPath(filename: string): string {
   return `/slips/${filename}`;
+}
+
+/** IMAGE_DIR 配下のファイルの絶対パス。別プロセス（IFC→GLB変換）に渡す用。不正名は null。 */
+export function fsPath(filename: string): string | null {
+  const name = safeName(filename);
+  if (!name) return null;
+  return path.join(IMAGE_DIR, name);
 }
 
 function contentTypeOf(filename: string): string {

@@ -34,6 +34,12 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+# IFC→GLB 変換は別プロセス(scripts/ifc-to-glb.cjs)で実行する。standalone には
+# このスクリプトと依存(web-ifc node版 / gltf-transform / meshoptimizer)が含まれないため、
+# スクリプト本体と完全な node_modules を同梱する（trimmed版の上に上書き）。
+COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
+COPY --from=deps --chown=nextjs:nodejs /app/node_modules ./node_modules
+
 USER nextjs
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
