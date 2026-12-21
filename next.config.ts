@@ -7,6 +7,10 @@ const nextConfig: NextConfig = {
     serverActions: {
       bodySizeLimit: '10mb',
     },
+    // Next.js 16 はリクエスト本体をメモリにバッファして複数回読めるようにする際、
+    // 既定で10MBを超える分を捨てる（超過分は読めず req.formData() が解析失敗する）。
+    // 資料(最大30MB)・IFC(最大300MB)のアップロードを通すため上限を引き上げる。
+    proxyClientMaxBodySize: '350mb',
   },
   async headers() {
     // iOSのホーム画面追加(standalone PWA)は通常のSafariタブと別のキャッシュを持ち、
