@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js';
 import Icon from '@/components/Icon';
 
 // IFC（BIM 3Dモデル）をシステム内で3D表示する。
@@ -28,6 +29,8 @@ export default function IfcViewer({ url, name, onClose }: Props) {
     const worker = new Worker(new URL('../workers/ifcParse.worker.ts', import.meta.url));
     let renderer: THREE.WebGLRenderer | null = null;
     let controls: OrbitControls | null = null;
+    let viewHelper: ViewHelper | null = null;
+    let gizmoCleanup: (() => void) | null = null;
     let raf = 0;
     let ro: ResizeObserver | null = null;
     const disposables: { geometry?: THREE.BufferGeometry; material?: THREE.Material }[] = [];
@@ -134,6 +137,13 @@ export default function IfcViewer({ url, name, onClose }: Props) {
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
 
+      // 画面右下に「向きを示す座標軸ジャイロ」を表示する。
+      // 回しても上下(Y=緑)・方角(X=赤/Z=青)が分かり、各軸をタップすると真上・正面などに整列する。
+      viewHelper = new ViewHelper(camera, renderer.domElement);
+      const onGizmoClick = (e: PointerEvent) => { viewHelper?.handleClick(e); };
+      renderer.domElement.addEventListener('pointerup', onGizmoClick);
+      gizmoCleanup = () => renderer?.domElement.removeEventListener('pointerup', onGizmoClick);
+
       const fit = () => {
         const fov = (camera.fov * Math.PI) / 180;
         const dist = (radius / Math.sin(fov / 2)) * 1.25;
@@ -148,10 +158,14 @@ export default function IfcViewer({ url, name, onClose }: Props) {
       fit();
       fitRef.current = fit;
 
+      const clock = new THREE.Clock();
       const animate = () => {
         raf = requestAnimationFrame(animate);
+        const delta = clock.getDelta();
+        if (viewHelper?.animating) viewHelper.update(delta); // 軸クリック時の整列アニメ
         controls!.update();
         renderer!.render(scene, camera);
+        viewHelper?.render(renderer!); // 本体描画の後に隅のジャイロを重ねる
       };
       animate();
 
@@ -171,6 +185,8 @@ export default function IfcViewer({ url, name, onClose }: Props) {
       cancelAnimationFrame(raf);
       try { worker.terminate(); } catch { /* ignore */ }
       try { ro?.disconnect(); } catch { /* ignore */ }
+      try { gizmoCleanup?.(); } catch { /* ignore */ }
+      try { viewHelper?.dispose(); } catch { /* ignore */ }
       try { controls?.dispose(); } catch { /* ignore */ }
       for (const d of disposables) { d.geometry?.dispose(); d.material?.dispose(); }
       if (renderer) {
@@ -225,7 +241,7 @@ export default function IfcViewer({ url, name, onClose }: Props) {
       </div>
 
       <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">
-        ドラッグで回転／ホイールで拡大・縮小／右ドラッグ（2本指）で移動
+        ドラッグで回転／ホイールで拡大・縮小／右ドラッグ（2本指）で移動／右下の軸（上=緑）をタップで真上・正面に整列
       </div>
     </div>
   );
