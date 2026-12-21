@@ -15,7 +15,7 @@ interface Props {
   onClose: () => void;
 }
 
-interface MPoint { cx: number; cy: number; dx: number; dy: number }
+interface MPoint { cx: number; cy: number; dx: number; dy: number; snapped?: boolean }
 
 // 日本語CADのDXFは文字コードが Shift-JIS のことが多く、UTF-8で読むと日本語が化ける。
 // ファイルの $DWGCODEPAGE とバイト列から文字コードを自動判定する。
@@ -106,13 +106,69 @@ function transformVerticalText(dxfText: string): string | null {
   return serial.join('\r\n') + '\r\n';
 }
 
+// 計測のスナップ用に、図面内の「点」（線の端点・頂点、円/円弧/楕円の中心、点、
+// ブロック挿入点）を図面座標で集める。ブロック(INSERT)は中身も展開して座標変換する。
+// ※ここで集めるのはスナップ候補の点だけ。表示そのものは dxf-viewer が行う。
+function collectSnapPoints(dxf: unknown): { x: number; y: number }[] {
+  const pts: { x: number; y: number }[] = [];
+  const d = dxf as { entities?: unknown[]; blocks?: Record<string, { entities?: unknown[]; position?: { x: number; y: number } }> } | null;
+  if (!d || !Array.isArray(d.entities)) return pts;
+  const blocks = d.blocks || {};
+  type P = { x: number; y: number };
+  const push = (v: P | undefined) => { if (v && Number.isFinite(v.x) && Number.isFinite(v.y)) pts.push({ x: v.x, y: v.y }); };
+  const walk = (entities: unknown[], tf: (p: P) => P, path: Set<string>, depth: number) => {
+    for (const raw of entities) {
+      if (pts.length > 200000) return; // 安全弁（巨大図面）
+      const e = raw as Record<string, unknown>;
+      const type = e?.type as string | undefined;
+      switch (type) {
+        case 'LINE': case 'LWPOLYLINE': case 'POLYLINE': {
+          const vs = e.vertices as P[] | undefined;
+          if (Array.isArray(vs)) for (const vv of vs) push(tf(vv));
+          break;
+        }
+        case 'CIRCLE': case 'ARC': case 'ELLIPSE':
+          push(tf(e.center as P));
+          break;
+        case 'POINT':
+          push(tf(e.position as P));
+          break;
+        case 'INSERT': {
+          const pos = e.position as P | undefined;
+          if (pos) push(tf(pos));
+          const bl = blocks[e.name as string];
+          if (pos && bl && Array.isArray(bl.entities) && depth < 4 && !path.has(e.name as string)) {
+            const base = bl.position || { x: 0, y: 0 };
+            const xs = (e.xScale as number) || 1, ys = (e.yScale as number) || 1;
+            const rot = (((e.rotation as number) || 0) * Math.PI) / 180;
+            const cos = Math.cos(rot), sin = Math.sin(rot);
+            const insTf = (p: P): P => {
+              const x = (p.x - base.x) * xs, y = (p.y - base.y) * ys;
+              return tf({ x: (x * cos - y * sin) + pos.x, y: (x * sin + y * cos) + pos.y });
+            };
+            const np = new Set(path); np.add(e.name as string);
+            walk(bl.entities, insTf, np, depth + 1);
+          }
+          break;
+        }
+      }
+    }
+  };
+  walk(d.entities, (p) => p, new Set(), 0);
+  return pts;
+}
+
+type MeasureMode = 'dist' | 'angle';
+
 export default function DxfCadViewer({ url, name, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<DxfViewerType | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
+  const [mode, setMode] = useState<MeasureMode>('dist');
   const [points, setPoints] = useState<MPoint[]>([]);
+  const snapRef = useRef<{ x: number; y: number }[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -133,7 +189,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           loadUrl = blobUrl; loadEnc = 'utf-8';
         }
         if (!alive || !hostRef.current) return;
-        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, fileEncoding: loadEnc });
+        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, fileEncoding: loadEnc, retainParsedDxf: true });
         viewer.SetClearColor(0x111317); // 図面は濃色背景の方が線が見やすい
         viewerRef.current = viewer;
         // 文字・寸法を表示するため日本語対応フォントを読み込む。失敗しても図形は出す。
@@ -144,6 +200,8 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           await viewer.Load({ url: loadUrl, fonts: null });
         }
         if (!alive) { viewer.Destroy(); return; }
+        // 計測スナップ用の点を抽出（失敗しても計測は生タップで動く）
+        try { snapRef.current = collectSnapPoints(viewer.GetDxf()); } catch { snapRef.current = []; }
         setLoading(false);
       } catch (e) {
         if (alive) { setError(`${e}`); setLoading(false); }
@@ -170,6 +228,10 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     setPoints([]);
     setMeasuring((m) => !m);
   }
+  function changeMode(m: MeasureMode) {
+    setMode(m);
+    setPoints([]);
+  }
 
   // ポインタイベントで統一し、タッチ時の「touchend→合成click」による二重計測を防ぐ
   function onMeasureTap(e: React.PointerEvent) {
@@ -181,13 +243,49 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     const cy = e.clientY - r.top;
     const scene = v.CanvasToSceneCoord(cx, cy);
     const o = v.GetOrigin();
-    const p: MPoint = { cx, cy, dx: scene.x + o.x, dy: scene.y + o.y };
-    setPoints((prev) => (prev.length >= 2 ? [p] : [...prev, p]));
+    let dx = scene.x + o.x, dy = scene.y + o.y;
+    let scx = cx, scy = cy, snapped = false;
+
+    // 近くの図面上の点（端点・頂点・中心など）に吸着（スナップ）する
+    const pts = snapRef.current;
+    if (pts.length) {
+      // 1px あたりの図面単位（倍率）を局所的に求める
+      const s1 = v.CanvasToSceneCoord(cx + 1, cy);
+      const upp = Math.abs(s1.x - scene.x) || 1;
+      const SNAP_PX = 18;
+      const thr = SNAP_PX * upp;
+      let best: { x: number; y: number } | null = null;
+      let bestD = thr;
+      for (const p of pts) {
+        const d = Math.hypot(p.x - dx, p.y - dy);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      if (best) {
+        scx = cx + (best.x - dx) / upp;
+        scy = cy - (best.y - dy) / upp; // 画面Yは下向きなので反転
+        dx = best.x; dy = best.y; snapped = true;
+      }
+    }
+
+    const p: MPoint = { cx: scx, cy: scy, dx, dy, snapped };
+    const max = mode === 'angle' ? 3 : 2;
+    setPoints((prev) => (prev.length >= max ? [p] : [...prev, p]));
   }
 
-  const distance = points.length === 2
+  const distance = mode === 'dist' && points.length === 2
     ? Math.hypot(points[1].dx - points[0].dx, points[1].dy - points[0].dy)
     : null;
+
+  // 角度（2点目＝頂点としたときの内角, 0〜180°）
+  const angle = (() => {
+    if (mode !== 'angle' || points.length < 3) return null;
+    const [a, b, c] = points;
+    const a1 = Math.atan2(a.dy - b.dy, a.dx - b.dx);
+    const a2 = Math.atan2(c.dy - b.dy, c.dx - b.dx);
+    let deg = Math.abs(a1 - a2) * 180 / Math.PI;
+    if (deg > 180) deg = 360 - deg;
+    return deg;
+  })();
 
   // このアプリのビューア(MediaViewer)と同じボタン作法（白ヘッダー＋淡いボタン）
   const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700 hover:bg-gray-50';
@@ -201,7 +299,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         <span className="text-[11px] text-gray-400 hidden sm:inline">CAD図面</span>
         <div className="ml-auto flex items-center gap-2">
           <button onClick={toggleMeasure} className={measuring ? btnOn : btn} style={measuring ? { background: 'var(--accent-blue)', borderColor: 'transparent' } : undefined}>
-            <Icon name="tag" size={15} /> 測る
+            <Icon name="tag" size={15} /> 計測
           </button>
           <button className={btn} onClick={fitView}>全体表示</button>
           <a href={url} download={name} className={btn}><Icon name="download" size={15} /> 保存</a>
@@ -221,21 +319,41 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
             onPointerUp={onMeasureTap}
           >
             <svg className="absolute inset-0 w-full h-full pointer-events-none">
-              {points.map((p, i) => (
-                <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />
-              ))}
-              {points.length === 2 && (
+              {/* 距離: 2点を結ぶ / 角度: 2点目(頂点)から両側へ */}
+              {mode === 'dist' && points.length === 2 && (
                 <line x1={points[0].cx} y1={points[0].cy} x2={points[1].cx} y2={points[1].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
               )}
+              {mode === 'angle' && points.length >= 2 && (
+                <line x1={points[1].cx} y1={points[1].cy} x2={points[0].cx} y2={points[0].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
+              )}
+              {mode === 'angle' && points.length === 3 && (
+                <line x1={points[1].cx} y1={points[1].cy} x2={points[2].cx} y2={points[2].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
+              )}
+              {points.map((p, i) => (
+                p.snapped
+                  ? <rect key={i} x={p.cx - 6} y={p.cy - 6} width={12} height={12} fill="none" stroke="#16a34a" strokeWidth={2} />
+                  : <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />
+              ))}
             </svg>
           </div>
         )}
 
         {measuring && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 bg-white text-gray-800 text-sm rounded-xl px-4 py-2.5 shadow-lg border border-gray-200 flex items-center gap-3">
-            {distance !== null
-              ? <span>距離 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{Math.round(distance).toLocaleString()}</b> mm<span className="text-gray-400 text-xs ml-1">（図面寸法）</span></span>
-              : <span className="text-gray-500">{points.length === 0 ? '1点目をタップ' : '2点目をタップ'}</span>}
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 bg-white text-gray-800 text-sm rounded-xl px-3 py-2 shadow-lg border border-gray-200 flex items-center gap-3">
+            {/* 距離 / 角度 の切り替え */}
+            <div className="flex rounded-lg overflow-hidden border border-gray-300 text-xs">
+              <button onClick={() => changeMode('dist')} className={`px-2.5 py-1 font-medium ${mode === 'dist' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'dist' ? { background: 'var(--accent-blue)' } : undefined}>距離</button>
+              <button onClick={() => changeMode('angle')} className={`px-2.5 py-1 font-medium border-l border-gray-300 ${mode === 'angle' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'angle' ? { background: 'var(--accent-blue)' } : undefined}>角度</button>
+            </div>
+            {mode === 'dist' ? (
+              distance !== null
+                ? <span>距離 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{Math.round(distance).toLocaleString()}</b> mm<span className="text-gray-400 text-xs ml-1">（参考値）</span></span>
+                : <span className="text-gray-500">{points.length === 0 ? '1点目をタップ' : '2点目をタップ'}</span>
+            ) : (
+              angle !== null
+                ? <span>角度 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{angle.toFixed(1)}</b> °<span className="text-gray-400 text-xs ml-1">（頂点＝2点目）</span></span>
+                : <span className="text-gray-500">{points.length === 0 ? '1点目（辺の先）' : points.length === 1 ? '2点目（角の頂点）' : '3点目（辺の先）'}</span>
+            )}
             <button onClick={() => setPoints([])} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">やり直す</button>
           </div>
         )}
@@ -254,7 +372,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
       </div>
 
       <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">
-        指2本でピンチ拡大／1本で移動・PCはホイールで拡大
+        指2本でピンチ拡大／1本で移動・PCはホイールで拡大{measuring ? '／計測は近くの点に自動で吸着（緑□）' : ''}
       </div>
     </div>
   );
