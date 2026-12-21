@@ -65,6 +65,21 @@ export default function ResourcePanel({
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [folderError, setFolderError] = useState('');
 
+  // ドラッグ＆ドロップ
+  const [dragOver, setDragOver] = useState(false);
+
+  // 資料タブを開いている間は、ファイルを画面外へドロップしても
+  // ブラウザがそのファイルを開いて画面が飛ばないようにする（既定動作を抑止）。
+  useEffect(() => {
+    const prevent = (e: DragEvent) => { e.preventDefault(); };
+    window.addEventListener('dragover', prevent);
+    window.addEventListener('drop', prevent);
+    return () => {
+      window.removeEventListener('dragover', prevent);
+      window.removeEventListener('drop', prevent);
+    };
+  }, []);
+
   async function load() {
     try {
       const [dRes, fRes] = await Promise.all([
@@ -251,6 +266,30 @@ export default function ResourcePanel({
     else alert('フォルダの削除に失敗しました');
   }
 
+  // ドラッグ＆ドロップでアップロード
+  function onDragOverRoot(e: React.DragEvent) {
+    if (!canEdit) return;
+    if (Array.from(e.dataTransfer.types).includes('Files')) {
+      e.preventDefault();
+      setDragOver(true);
+    }
+  }
+  function onDragLeaveRoot(e: React.DragEvent) {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+  }
+  function onDropRoot(e: React.DragEvent) {
+    e.preventDefault();
+    setDragOver(false);
+    if (!canEdit) return;
+    const files = e.dataTransfer.files;
+    if (!files || files.length === 0) return;
+    if (openFolder == null) {
+      alert('先にフォルダを開いてから、その中へドロップしてください。');
+      return;
+    }
+    handleUpload(files);
+  }
+
   function toggleSelect(id: number) {
     setSelected(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }
@@ -277,7 +316,21 @@ export default function ResourcePanel({
   const empty = openFolder != null && childFolders.length === 0 && currentFiles.length === 0;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div
+      className="flex-1 min-h-0 flex flex-col overflow-hidden relative"
+      onDragOver={onDragOverRoot}
+      onDragLeave={onDragLeaveRoot}
+      onDrop={onDropRoot}
+    >
+      {/* ドラッグ中のドロップ案内 */}
+      {dragOver && canEdit && (
+        <div className="absolute inset-0 z-30 bg-blue-600/10 border-4 border-dashed border-blue-400 rounded-xl flex items-center justify-center pointer-events-none">
+          <div className="bg-white rounded-xl shadow-lg px-5 py-3 text-sm font-bold text-blue-700 flex items-center gap-2">
+            <Icon name="paperclip" size={16} />
+            {openFolder == null ? 'フォルダを開いてからドロップしてください' : `ここにドロップして追加（${labelOf(openFolder)}${subPath ? ` / ${subPath}` : ''}）`}
+          </div>
+        </div>
+      )}
       {/* ヘッダー（パンくず） */}
       <div className="flex-shrink-0 px-4 py-2 bg-white border-b flex items-center gap-1.5 flex-wrap">
         <button onClick={goRoot} className="inline-flex items-center gap-1 font-bold text-gray-800 text-sm hover:text-blue-700">

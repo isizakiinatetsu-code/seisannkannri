@@ -124,7 +124,9 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         // ファイルを1回だけ取得し、文字コード判定＋縦書き補正を行う
         const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
         const encoding = detectEncodingFromBytes(bytes);
-        const fixed = transformVerticalText(new TextDecoder(encoding).decode(bytes));
+        // 縦書き補正は万一失敗しても表示を止めない（元ファイルで読み込む）
+        let fixed: string | null = null;
+        try { fixed = transformVerticalText(new TextDecoder(encoding).decode(bytes)); } catch { fixed = null; }
         let loadUrl = url, loadEnc = encoding;
         if (fixed) {
           blobUrl = URL.createObjectURL(new Blob([fixed], { type: 'text/plain' }));
@@ -169,20 +171,14 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     setMeasuring((m) => !m);
   }
 
-  function onMeasureTap(e: React.MouseEvent | React.TouchEvent) {
+  // ポインタイベントで統一し、タッチ時の「touchend→合成click」による二重計測を防ぐ
+  function onMeasureTap(e: React.PointerEvent) {
     const v = viewerRef.current;
     if (!v) return;
-    let clientX: number, clientY: number;
-    if ('changedTouches' in e) {
-      const t = e.changedTouches[0];
-      clientX = t.clientX; clientY = t.clientY;
-    } else {
-      clientX = e.clientX; clientY = e.clientY;
-    }
     const canvas = v.GetCanvas();
     const r = canvas.getBoundingClientRect();
-    const cx = clientX - r.left;
-    const cy = clientY - r.top;
+    const cx = e.clientX - r.left;
+    const cy = e.clientY - r.top;
     const scene = v.CanvasToSceneCoord(cx, cy);
     const o = v.GetOrigin();
     const p: MPoint = { cx, cy, dx: scene.x + o.x, dy: scene.y + o.y };
@@ -222,8 +218,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           <div
             className="absolute inset-0 cursor-crosshair"
             style={{ touchAction: 'none' }}
-            onClick={onMeasureTap}
-            onTouchEnd={onMeasureTap}
+            onPointerUp={onMeasureTap}
           >
             <svg className="absolute inset-0 w-full h-full pointer-events-none">
               {points.map((p, i) => (
