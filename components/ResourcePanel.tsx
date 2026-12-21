@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Icon from '@/components/Icon';
 import MediaViewer from '@/components/MediaViewer';
 import DxfCadViewer from '@/components/DxfCadViewer';
+import IfcViewer from '@/components/IfcViewer';
 
 // 「資料」タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
 // 「フォルダ」が並び、フォルダを開くとその物件の関連資料が出てくる。
@@ -28,7 +29,7 @@ interface Folder {
 
 const COMMON = '__common__'; // 共通フォルダのキー
 const labelOf = (key: string) => (key === COMMON ? '全物件共通' : key);
-const isPreviewable = (kind: string) => kind === 'jpg' || kind === 'png' || kind === 'pdf' || kind === 'dxf';
+const isPreviewable = (kind: string) => kind === 'jpg' || kind === 'png' || kind === 'pdf' || kind === 'dxf' || kind === 'ifc';
 const sameProj = (a: string | null, b: string | null) => (a ?? '') === (b ?? '');
 
 // このパネルは「資料(docs)」と「IFC(ifc)」の両方で使う。scope で扱うファイル種別を切り替える。
@@ -531,6 +532,8 @@ export default function ResourcePanel({
       {viewDoc && (
         viewDoc.kind === 'dxf' ? (
           <DxfCadViewer url={viewDoc.file_path} name={viewDoc.file_name} onClose={() => setViewDoc(null)} />
+        ) : viewDoc.kind === 'ifc' ? (
+          <IfcViewer url={viewDoc.file_path} name={viewDoc.file_name} onClose={() => setViewDoc(null)} />
         ) : (
           <MediaViewer url={viewDoc.file_path} name={viewDoc.file_name} isPdf={viewDoc.kind === 'pdf'} onClose={() => setViewDoc(null)} />
         )
@@ -585,7 +588,9 @@ function ResourceCard({
       <div className="px-3 py-2 flex items-center gap-2 flex-wrap mt-auto">
         {canPreview && !selectMode && (
           <button onClick={onView} className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1 rounded-lg text-white" style={{ background: '#0d2c66' }}>
-            <Icon name="search" size={13} /> 開く（拡大）
+            {doc.kind === 'ifc'
+              ? <><Icon name="building" size={13} /> 3Dで開く</>
+              : <><Icon name="search" size={13} /> 開く（拡大）</>}
           </button>
         )}
         <a href={doc.file_path} download={doc.file_name} className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">
