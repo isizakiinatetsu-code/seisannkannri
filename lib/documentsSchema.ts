@@ -37,6 +37,19 @@ create table if not exists document_folders (
 alter table document_folders add column if not exists scope text not null default 'docs';
 drop index if exists idx_docfolders_uniq;
 create unique index if not exists idx_docfolders_uniq_v2 on document_folders (coalesce(project_name, ''), path, scope);
+
+-- 資料への「自分用の書き込み」。ログインユーザーごと・資料1つにつき1レコード。
+-- 本人だけが見える個人用のレイヤーで、共有資料の原本(documents / ファイル本体)には一切反映しない。
+create table if not exists document_annotations (
+  id          bigint generated always as identity primary key,
+  document_id bigint not null references documents (id) on delete cascade,
+  user_id     bigint not null,            -- 書き込んだ本人（app_users.id）
+  strokes     jsonb not null default '[]'::jsonb,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (document_id, user_id)
+);
+create index if not exists idx_docannot_doc_user on document_annotations (document_id, user_id);
 `;
 
 /**

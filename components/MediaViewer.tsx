@@ -13,13 +13,14 @@ interface Props {
   name: string;
   isPdf: boolean;
   onClose: () => void;
+  onAnnotate?: () => void; // 指定時、ツールバーに「書き込み」ボタンを出す（資料への自分用書き込み）
 }
 
 const BASE_W = 1600; // PDF各ページを描画する基準幅（論理px）。拡大しても粗くなりにくいよう少し大きめ。
 const dpr = () => Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
 const clampZoom = (z: number) => Math.min(8, Math.max(1, z));
 
-export default function MediaViewer({ url, name, isPdf, onClose }: Props) {
+export default function MediaViewer({ url, name, isPdf, onClose, onAnnotate }: Props) {
   const containerRef = useRef<HTMLDivElement>(null); // スクロールする外枠
   const wrapperRef = useRef<HTMLDivElement>(null);   // 中身（幅を変えて拡大縮小）
   const zoomRef = useRef(1);
@@ -166,6 +167,15 @@ export default function MediaViewer({ url, name, isPdf, onClose }: Props) {
           <button className={btn} onClick={() => zoomBy(1 / 1.25)} aria-label="縮小">−</button>
           <button className={btn} onClick={resetView}>{Math.round(zoom * 100)}%</button>
           <button className={btn} onClick={() => zoomBy(1.25)} aria-label="拡大">＋</button>
+          {onAnnotate && (
+            <button
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-sm text-white font-medium"
+              style={{ background: 'var(--accent-blue)' }}
+              onClick={onAnnotate}
+            >
+              <Icon name="edit" size={15} /> 書き込み
+            </button>
+          )}
           <a href={url} download={name} className={btn}><Icon name="download" size={15} /> 保存</a>
           <button onClick={onClose} className={btn}><Icon name="close" size={15} /> 閉じる</button>
         </div>

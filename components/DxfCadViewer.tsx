@@ -500,30 +500,49 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           </div>
         )}
 
+        {/* 計測の情報バー（右サイド・縦）。数値が大きく常に同じ位置に出て見やすい。 */}
         {measuring && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 bg-white text-gray-800 text-sm rounded-xl px-3 py-2 shadow-lg border border-gray-200 flex items-center gap-3">
-            {/* 距離 / 角度 の切り替え */}
-            <div className="flex rounded-lg overflow-hidden border border-gray-300 text-xs">
-              <button onClick={() => changeMode('dist')} className={`px-2.5 py-1 font-medium ${mode === 'dist' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'dist' ? { background: 'var(--accent-blue)' } : undefined}>距離</button>
-              <button onClick={() => changeMode('angle')} className={`px-2.5 py-1 font-medium border-l border-gray-300 ${mode === 'angle' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'angle' ? { background: 'var(--accent-blue)' } : undefined}>角度</button>
+          <div className="absolute top-3 right-3 w-56 max-w-[72vw] bg-white text-gray-800 rounded-xl shadow-lg border border-gray-200 p-3 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-gray-500">計測</span>
+              <button onClick={() => { setPoints([]); setHover(null); }} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">やり直す</button>
             </div>
+            {/* 距離 / 角度 の切り替え（横いっぱい） */}
+            <div className="flex rounded-lg overflow-hidden border border-gray-300 text-sm">
+              <button onClick={() => changeMode('dist')} className={`flex-1 px-2.5 py-1.5 font-medium ${mode === 'dist' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'dist' ? { background: 'var(--accent-blue)' } : undefined}>距離</button>
+              <button onClick={() => changeMode('angle')} className={`flex-1 px-2.5 py-1.5 font-medium border-l border-gray-300 ${mode === 'angle' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'angle' ? { background: 'var(--accent-blue)' } : undefined}>角度</button>
+            </div>
+
             {mode === 'dist' ? (
               distance !== null ? (
-                <span className="flex items-center gap-2">
-                  <span>距離 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{Math.round(distance).toLocaleString()}</b> mm</span>
-                  {delta && <span className="text-xs text-gray-500">横 {Math.round(delta.dx).toLocaleString()} ・ 縦 {Math.round(delta.dy).toLocaleString()}</span>}
-                  {liveKind === 'perp' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>⊥ 垂直</span>}
-                  {liveKind === 'ortho-h' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>水平</span>}
-                  {liveKind === 'ortho-v' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>垂直</span>}
-                  {points.length === 2 && <span className="text-gray-400 text-xs">（参考値）</span>}
-                </span>
-              ) : <span className="text-gray-500">{points.length === 0 ? '1点目：線や点を指す' : '2点目：対辺や点を指す（線上は垂線）'}</span>
+                <div className="flex flex-col gap-1.5">
+                  <div>
+                    <div className="text-[11px] text-gray-500">距離</div>
+                    <div className="leading-none"><b className="text-3xl" style={{ color: 'var(--accent-blue)' }}>{Math.round(distance).toLocaleString()}</b><span className="text-sm text-gray-500 ml-1">mm</span></div>
+                  </div>
+                  {delta && (
+                    <div className="flex gap-3 text-xs text-gray-600">
+                      <span>横 <b className="text-gray-800">{Math.round(delta.dx).toLocaleString()}</b></span>
+                      <span>縦 <b className="text-gray-800">{Math.round(delta.dy).toLocaleString()}</b></span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-1">
+                    {liveKind === 'perp' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>⊥ 垂直</span>}
+                    {liveKind === 'ortho-h' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>水平</span>}
+                    {liveKind === 'ortho-v' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>垂直</span>}
+                    {points.length === 2 && <span className="text-gray-400 text-[11px]">（参考値）</span>}
+                  </div>
+                </div>
+              ) : <div className="text-sm text-gray-500">{points.length === 0 ? '1点目：線や点を指す' : '2点目：対辺や点を指す（線上は垂線）'}</div>
             ) : (
-              angle !== null
-                ? <span>角度 <b className="text-lg" style={{ color: 'var(--accent-blue)' }}>{angle.toFixed(1)}</b> °<span className="text-gray-400 text-xs ml-1">（頂点＝2点目）</span></span>
-                : <span className="text-gray-500">{points.length === 0 ? '1点目（辺の先）' : points.length === 1 ? '2点目（角の頂点）' : '3点目（辺の先）'}</span>
+              angle !== null ? (
+                <div>
+                  <div className="text-[11px] text-gray-500">角度</div>
+                  <div className="leading-none"><b className="text-3xl" style={{ color: 'var(--accent-blue)' }}>{angle.toFixed(1)}</b><span className="text-sm text-gray-500 ml-1">°</span></div>
+                  <div className="text-[11px] text-gray-400 mt-1">頂点＝2点目</div>
+                </div>
+              ) : <div className="text-sm text-gray-500">{points.length === 0 ? '1点目（辺の先）' : points.length === 1 ? '2点目（角の頂点）' : '3点目（辺の先）'}</div>
             )}
-            <button onClick={() => { setPoints([]); setHover(null); }} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">やり直す</button>
           </div>
         )}
 

@@ -4,6 +4,7 @@ import Icon from '@/components/Icon';
 import MediaViewer from '@/components/MediaViewer';
 import DxfCadViewer from '@/components/DxfCadViewer';
 import IfcViewer from '@/components/IfcViewer';
+import DocumentAnnotator from '@/components/DocumentAnnotator';
 
 // 「資料」タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
 // 「フォルダ」が並び、フォルダを開くとその物件の関連資料が出てくる。
@@ -74,6 +75,7 @@ export default function ResourcePanel({
   const [openFolder, setOpenFolder] = useState<string | null>(null); // null=物件フォルダ一覧
   const [subPath, setSubPath] = useState(''); // フォルダ内のパス（'' = 直下）
   const [viewDoc, setViewDoc] = useState<Doc | null>(null);
+  const [annotateDoc, setAnnotateDoc] = useState<Doc | null>(null); // 資料への「自分用の書き込み」中の資料
 
   // 選択削除
   const [selectMode, setSelectMode] = useState(false);
@@ -551,8 +553,28 @@ export default function ResourcePanel({
         ) : viewDoc.kind === 'ifc' ? (
           <IfcViewer url={viewDoc.file_path} name={viewDoc.file_name} docId={viewDoc.id} modelPath={viewDoc.model_path} modelStatus={viewDoc.model_status} onClose={() => setViewDoc(null)} />
         ) : (
-          <MediaViewer url={viewDoc.file_path} name={viewDoc.file_name} isPdf={viewDoc.kind === 'pdf'} onClose={() => setViewDoc(null)} />
+          <MediaViewer
+            url={viewDoc.file_path}
+            name={viewDoc.file_name}
+            isPdf={viewDoc.kind === 'pdf'}
+            onClose={() => setViewDoc(null)}
+            onAnnotate={
+              viewDoc.kind === 'pdf' || viewDoc.kind === 'jpg' || viewDoc.kind === 'png'
+                ? () => setAnnotateDoc(viewDoc)
+                : undefined
+            }
+          />
         )
+      )}
+
+      {/* 資料への「自分用の書き込み」（共有資料の原本には反映しない） */}
+      {annotateDoc && (
+        <DocumentAnnotator
+          docId={annotateDoc.id}
+          url={annotateDoc.file_path}
+          name={annotateDoc.file_name}
+          onClose={() => setAnnotateDoc(null)}
+        />
       )}
     </div>
   );
