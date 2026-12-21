@@ -208,10 +208,14 @@ export default function ResourcePanel({
     if (!name) { setFolderError('フォルダ名を入力してください'); return; }
     setCreatingFolder(true); setFolderError('');
     try {
+      // トップ階層は「大分類フォルダ（物件など）」をファイルなしで作成
+      const body = openFolder == null
+        ? { top: true, name }
+        : { project_name: proj ?? '', parent: subPath, name };
       const res = await fetch('/api/document-folders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_name: proj ?? '', parent: subPath, name }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d?.error || '作成に失敗しました'); }
       await load();
@@ -221,6 +225,19 @@ export default function ResourcePanel({
     } finally {
       setCreatingFolder(false);
     }
+  }
+
+  // 大分類フォルダ（物件）ごと削除
+  async function deleteProject(key: string) {
+    if (key === COMMON) return;
+    if (!confirm(`フォルダ「${key}」を中の資料ごと削除しますか？（元に戻せません）`)) return;
+    const res = await fetch('/api/document-folders', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_name: key, path: '' }),
+    });
+    if (res.ok) load();
+    else alert('フォルダの削除に失敗しました');
   }
 
   async function deleteFolder(full: string, name: string) {
@@ -282,11 +299,9 @@ export default function ResourcePanel({
 
         {canEdit && (
           <div className="ml-auto flex items-center gap-2">
-            {openFolder != null && (
-              <button onClick={() => { setShowNewFolder(v => !v); setFolderError(''); }} className="inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 bg-white hover:bg-gray-50">
-                <FolderGlyph size={15} /> 新しいフォルダ
-              </button>
-            )}
+            <button onClick={() => { setShowNewFolder(v => !v); setFolderError(''); setNewFolderName(''); }} className="inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 bg-white hover:bg-gray-50">
+              <FolderGlyph size={15} /> 新しいフォルダ
+            </button>
             <button onClick={openAdd} className="inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg text-white font-bold" style={{ background: 'var(--accent-blue, #2563eb)' }}>
               <Icon name="plus" size={15} /> 資料を追加
             </button>
@@ -295,13 +310,15 @@ export default function ResourcePanel({
       </div>
 
       {/* 新しいフォルダ入力 */}
-      {showNewFolder && canEdit && openFolder != null && (
+      {showNewFolder && canEdit && (
         <div className="flex-shrink-0 px-4 py-3 bg-amber-50 border-b border-amber-200 flex items-center gap-2 flex-wrap">
           <FolderGlyph size={18} />
-          <span className="text-sm text-gray-600">{labelOf(openFolder)}{subPath ? ` / ${subPath}` : ''} の中に作成:</span>
+          <span className="text-sm text-gray-600">
+            {openFolder == null ? '大分類フォルダ（物件など）を作成:' : `${labelOf(openFolder)}${subPath ? ` / ${subPath}` : ''} の中に作成:`}
+          </span>
           <input autoFocus value={newFolderName} onChange={e => setNewFolderName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') createFolder(); }}
-            placeholder="フォルダ名（例: 一般図）" className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-gray-300 text-sm" />
+            placeholder={openFolder == null ? 'フォルダ名（例: GRAND HOSTEL）' : 'フォルダ名（例: 一般図）'} className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-gray-300 text-sm" />
           <button onClick={createFolder} disabled={creatingFolder} className="inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg text-white font-bold disabled:opacity-50" style={{ background: '#0d2c66' }}>
             <Icon name={creatingFolder ? 'spinner' : 'check'} size={15} className={creatingFolder ? 'animate-spin' : ''} /> 作成
           </button>
@@ -368,13 +385,18 @@ export default function ResourcePanel({
           // 物件フォルダ一覧
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-x-3 gap-y-5">
             {projectFolders.map(f => (
-              <button key={f.key} onClick={() => enterProject(f.key)} className="flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-blue-50 focus:bg-blue-50 transition-colors" title={labelOf(f.key)}>
-                <div className="relative">
-                  <FolderGlyph size={56} />
-                  {f.count > 0 && <span className="absolute -right-1 -top-1 min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">{f.count}</span>}
-                </div>
-                <span className="text-xs text-gray-700 text-center leading-tight line-clamp-2 break-all w-full">{labelOf(f.key)}</span>
-              </button>
+              <div key={f.key} className="relative group">
+                <button onClick={() => enterProject(f.key)} className="flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-blue-50 focus:bg-blue-50 w-full transition-colors" title={labelOf(f.key)}>
+                  <div className="relative">
+                    <FolderGlyph size={56} />
+                    {f.count > 0 && <span className="absolute -right-1 -top-1 min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">{f.count}</span>}
+                  </div>
+                  <span className="text-xs text-gray-700 text-center leading-tight line-clamp-2 break-all w-full">{labelOf(f.key)}</span>
+                </button>
+                {canEdit && f.key !== COMMON && (
+                  <button onClick={() => deleteProject(f.key)} title="フォルダを削除" className="absolute right-0 top-0 w-5 h-5 rounded-full bg-white border border-gray-300 text-gray-400 hover:text-red-500 text-xs leading-none opacity-0 group-hover:opacity-100">×</button>
+                )}
+              </div>
             ))}
           </div>
         ) : (

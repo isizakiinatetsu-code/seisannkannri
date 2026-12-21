@@ -28,13 +28,25 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
   try {
     const body = await req.json().catch(() => ({}));
-    const rawProject = (body.project_name as string | null)?.trim() || '';
-    const projectName = rawProject.length > 0 ? rawProject : null;
-    const parent = sanitizeSubfolder(body.parent as string | null);
-    const name = sanitizeSubfolder(body.name as string | null); // 1階層ぶんの名前も整える
-    if (!name) return NextResponse.json({ error: 'フォルダ名を入力してください' }, { status: 400 });
-    const path = sanitizeSubfolder(parent ? `${parent}/${name}` : name);
-    if (!path) return NextResponse.json({ error: 'フォルダ名が不正です' }, { status: 400 });
+
+    // top=true: 大分類フォルダ（物件など）をファイルなしで作成する。
+    //   このとき name が物件名そのものになり、path は '' （フォルダ自身＝直下）。
+    let projectName: string | null;
+    let path: string;
+    if (body.top === true) {
+      const folderName = (body.name as string | null)?.trim().slice(0, 100) || '';
+      if (!folderName) return NextResponse.json({ error: 'フォルダ名を入力してください' }, { status: 400 });
+      projectName = folderName;
+      path = '';
+    } else {
+      const rawProject = (body.project_name as string | null)?.trim() || '';
+      projectName = rawProject.length > 0 ? rawProject : null;
+      const parent = sanitizeSubfolder(body.parent as string | null);
+      const name = sanitizeSubfolder(body.name as string | null); // 1階層ぶんの名前も整える
+      if (!name) return NextResponse.json({ error: 'フォルダ名を入力してください' }, { status: 400 });
+      path = sanitizeSubfolder(parent ? `${parent}/${name}` : name);
+      if (!path) return NextResponse.json({ error: 'フォルダ名が不正です' }, { status: 400 });
+    }
 
     await ensureDocumentsSchema();
     const user = await getCurrentUser(req);
@@ -65,11 +77,15 @@ export async function DELETE(req: NextRequest) {
     const rawProject = (body.project_name as string | null)?.trim() || '';
     const projectName = rawProject.length > 0 ? rawProject : null;
     const path = sanitizeSubfolder(body.path as string | null);
-    if (!path) return NextResponse.json({ error: 'フォルダ指定が不正です' }, { status: 400 });
+    // path 空＝物件フォルダ（大分類）ごと削除。物件名が無いと対象が決まらないので不可。
+    const wholeProject = !path;
+    if (wholeProject && !projectName) {
+      return NextResponse.json({ error: 'フォルダ指定が不正です' }, { status: 400 });
+    }
 
     await ensureDocumentsSchema();
     const prefix = `${path}/`;
-    const under = (p: string | null) => (p ?? '') === path || (p ?? '').startsWith(prefix);
+    const under = (p: string | null) => wholeProject || (p ?? '') === path || (p ?? '').startsWith(prefix);
 
     // 配下の資料を削除（ファイル本体も）
     const docs = await query<{ id: number; file_path: string; subfolder: string | null }>(
@@ -92,7 +108,7 @@ export async function DELETE(req: NextRequest) {
       [projectName],
     );
     for (const f of folders) {
-      if (f.path === path || f.path.startsWith(prefix)) {
+      if (wholeProject || f.path === path || f.path.startsWith(prefix)) {
         await run('delete from document_folders where id = $1', [f.id]);
       }
     }
