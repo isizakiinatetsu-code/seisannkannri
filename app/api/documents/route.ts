@@ -8,8 +8,9 @@ import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema'
 // GET : ログイン必須。全資料を返す（クライアントで物件ごとに束ねる）。
 // POST: 編集権限必須。ファイル＋物件名(空＝共通)を保存する。
 
-const MAX_SIZE = 30 * 1024 * 1024; // 30MB（DXF/PDFは大きめを許容）
-// 許可する拡張子と種別。dxf はダウンロード専用（プレビューしない）。
+const MAX_SIZE = 30 * 1024 * 1024; // 30MB（DXF/PDF/画像）
+const MAX_SIZE_IFC = 300 * 1024 * 1024; // 300MB（IFC 3Dモデルは非常に大きい）
+// 許可する拡張子と種別。
 const EXT_KIND: Record<string, string> = {
   pdf: 'pdf',
   jpg: 'jpg',
@@ -17,6 +18,7 @@ const EXT_KIND: Record<string, string> = {
   png: 'png',
   webp: 'png',
   dxf: 'dxf',
+  ifc: 'ifc',
 };
 
 export async function GET(req: NextRequest) {
@@ -51,13 +53,15 @@ export async function POST(req: NextRequest) {
     // 小分類フォルダ（'' = フォルダ直下）
     const subfolder = sanitizeSubfolder(formData.get('subfolder') as string | null);
 
-    if (file.size > MAX_SIZE) {
-      return NextResponse.json({ error: 'ファイルが大きすぎます（最大30MB）' }, { status: 400 });
-    }
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     const kind = EXT_KIND[ext];
     if (!kind) {
-      return NextResponse.json({ error: '対応形式: PDF, DXF, JPG, PNG' }, { status: 400 });
+      return NextResponse.json({ error: '対応形式: PDF, DXF, JPG, PNG, IFC' }, { status: 400 });
+    }
+    const maxSize = kind === 'ifc' ? MAX_SIZE_IFC : MAX_SIZE;
+    if (file.size > maxSize) {
+      const mb = Math.round(maxSize / 1024 / 1024);
+      return NextResponse.json({ error: `ファイルが大きすぎます（最大${mb}MB）` }, { status: 400 });
     }
 
     const filename = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;

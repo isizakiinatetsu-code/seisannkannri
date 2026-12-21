@@ -31,13 +31,36 @@ const labelOf = (key: string) => (key === COMMON ? '全物件共通' : key);
 const isPreviewable = (kind: string) => kind === 'jpg' || kind === 'png' || kind === 'pdf' || kind === 'dxf';
 const sameProj = (a: string | null, b: string | null) => (a ?? '') === (b ?? '');
 
+// このパネルは「資料(docs)」と「IFC(ifc)」の両方で使う。scope で扱うファイル種別を切り替える。
+const SCOPE = {
+  docs: {
+    rootLabel: '資料',
+    rootHint: '物件ごと・全物件共通のPDF / DXF / 画像',
+    accept: '.pdf,.dxf,.jpg,.jpeg,.png,.webp',
+    uploadHint: 'PDF / DXF / JPG / PNG（最大30MB）',
+    rootIcon: 'inbox' as const,
+    match: (kind: string) => kind !== 'ifc',
+  },
+  ifc: {
+    rootLabel: 'IFC（3Dモデル）',
+    rootHint: '物件ごと・全物件共通のIFC（BIM 3Dモデル）',
+    accept: '.ifc',
+    uploadHint: 'IFC（最大300MB）',
+    rootIcon: 'building' as const,
+    match: (kind: string) => kind === 'ifc',
+  },
+};
+
 export default function ResourcePanel({
   canEdit,
   projectSuggestions,
+  scope = 'docs',
 }: {
   canEdit: boolean;
   projectSuggestions: string[];
+  scope?: 'docs' | 'ifc';
 }) {
+  const cfg = SCOPE[scope];
   const [docs, setDocs] = useState<Doc[] | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,12 +122,15 @@ export default function ResourcePanel({
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, []);
 
+  // このパネルの対象（資料 or IFC）のファイルだけに絞る
+  const scopedDocs = useMemo(() => (docs ?? []).filter(d => cfg.match(d.kind)), [docs, cfg]);
+
   const projects = useMemo(() => {
     const s = new Set<string>();
-    (docs ?? []).forEach(d => { if (d.project_name) s.add(d.project_name); });
+    scopedDocs.forEach(d => { if (d.project_name) s.add(d.project_name); });
     folders.forEach(f => { if (f.project_name) s.add(f.project_name); });
     return Array.from(s).sort((a, b) => a.localeCompare(b, 'ja'));
-  }, [docs, folders]);
+  }, [scopedDocs, folders]);
 
   const suggestions = useMemo(() => {
     const s = new Set<string>([...projectSuggestions, ...projects]);
@@ -114,18 +140,18 @@ export default function ResourcePanel({
   // 物件フォルダ一覧（COMMON + 各物件）
   const projectFolders = useMemo(() => {
     const countFor = (key: string) =>
-      (docs ?? []).filter(d => key === COMMON ? !d.project_name : d.project_name === key).length;
+      scopedDocs.filter(d => key === COMMON ? !d.project_name : d.project_name === key).length;
     return [
       { key: COMMON, count: countFor(COMMON) },
       ...projects.map(p => ({ key: p, count: countFor(p) })),
     ];
-  }, [docs, projects]);
+  }, [scopedDocs, projects]);
 
   const proj = openFolder === COMMON ? null : openFolder; // 現在の物件（null=共通）
 
   const docsInScope = useMemo(
-    () => openFolder == null ? [] : (docs ?? []).filter(d => sameProj(d.project_name, proj)),
-    [docs, openFolder, proj],
+    () => openFolder == null ? [] : scopedDocs.filter(d => sameProj(d.project_name, proj)),
+    [scopedDocs, openFolder, proj],
   );
 
   // 現在パスの小分類フォルダ（直下の子）と、その中の資料
@@ -334,7 +360,7 @@ export default function ResourcePanel({
       {/* ヘッダー（パンくず） */}
       <div className="flex-shrink-0 px-4 py-2 bg-white border-b flex items-center gap-1.5 flex-wrap">
         <button onClick={goRoot} className="inline-flex items-center gap-1 font-bold text-gray-800 text-sm hover:text-blue-700">
-          <Icon name="inbox" size={18} className="text-gray-500" /> 資料
+          <Icon name={cfg.rootIcon} size={18} className="text-gray-500" /> {cfg.rootLabel}
         </button>
         {openFolder != null && (
           <>
@@ -348,7 +374,7 @@ export default function ResourcePanel({
             <button onClick={() => gotoCrumb(i)} className="font-bold text-gray-800 text-sm hover:text-blue-700">{seg}</button>
           </span>
         ))}
-        {openFolder == null && <span className="text-xs text-gray-400 ml-1">物件ごと・全物件共通のPDF / DXF / 画像</span>}
+        {openFolder == null && <span className="text-xs text-gray-400 ml-1">{cfg.rootHint}</span>}
 
         {canEdit && (
           <div className="ml-auto flex items-center gap-2">
@@ -404,9 +430,9 @@ export default function ResourcePanel({
             <label className="inline-flex items-center gap-1 text-sm font-bold text-white px-3 py-1.5 rounded-lg cursor-pointer" style={{ background: '#0d2c66' }}>
               <Icon name={uploading ? 'spinner' : 'paperclip'} size={15} className={uploading ? 'animate-spin' : ''} />
               {uploading ? 'アップロード中...' : 'ファイルを選ぶ（複数可）'}
-              <input type="file" multiple accept=".pdf,.dxf,.jpg,.jpeg,.png,.webp" className="hidden" disabled={uploading} onChange={e => handleUpload(e.target.files)} />
+              <input type="file" multiple accept={cfg.accept} className="hidden" disabled={uploading} onChange={e => handleUpload(e.target.files)} />
             </label>
-            <span className="text-xs text-gray-500">PDF / DXF / JPG / PNG（最大30MB）</span>
+            <span className="text-xs text-gray-500">{cfg.uploadHint}</span>
           </div>
           {addError && <div className="text-xs text-red-600">{addError}</div>}
         </div>
