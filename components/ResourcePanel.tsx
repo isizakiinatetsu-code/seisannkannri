@@ -318,7 +318,9 @@ export default function ResourcePanel({
           </span>
           <input autoFocus value={newFolderName} onChange={e => setNewFolderName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') createFolder(); }}
-            placeholder={openFolder == null ? 'フォルダ名（例: GRAND HOSTEL）' : 'フォルダ名（例: 一般図）'} className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-gray-300 text-sm" />
+            list={openFolder == null ? 'resource-projects-nf' : undefined}
+            placeholder={openFolder == null ? '物件名を選ぶ / 自由に入力' : 'フォルダ名（例: 一般図）'} className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-gray-300 text-sm" />
+          {openFolder == null && <datalist id="resource-projects-nf">{suggestions.map(p => <option key={p} value={p} />)}</datalist>}
           <button onClick={createFolder} disabled={creatingFolder} className="inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg text-white font-bold disabled:opacity-50" style={{ background: '#0d2c66' }}>
             <Icon name={creatingFolder ? 'spinner' : 'check'} size={15} className={creatingFolder ? 'animate-spin' : ''} /> 作成
           </button>
