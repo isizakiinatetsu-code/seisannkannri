@@ -227,22 +227,33 @@ export default function ResourcePanel({
     setAddError('');
     setUploading(true);
     try {
+      // 1枚が失敗しても残りは続ける。どのファイルが何MBで失敗したかを後でまとめて表示。
+      let ok = 0;
+      const failed: string[] = [];
       for (const file of Array.from(files)) {
-        const fd = new FormData();
-        fd.append('file', file);
-        if (projectName) fd.append('project_name', projectName);
-        if (sub) fd.append('subfolder', sub);
-        const res = await fetch('/api/documents', { method: 'POST', body: fd });
-        if (!res.ok) {
-          const d = await res.json().catch(() => ({}));
-          throw new Error(d?.error || 'アップロードに失敗しました');
+        try {
+          const fd = new FormData();
+          fd.append('file', file);
+          if (projectName) fd.append('project_name', projectName);
+          if (sub) fd.append('subfolder', sub);
+          const res = await fetch('/api/documents', { method: 'POST', body: fd });
+          if (!res.ok) {
+            const d = await res.json().catch(() => ({}));
+            throw new Error(d?.error || `HTTP ${res.status}`);
+          }
+          ok++;
+        } catch {
+          failed.push(`${file.name}（${(file.size / 1024 / 1024).toFixed(1)}MB）`);
         }
       }
       await load();
-      if (openFolder == null) setOpenFolder(projectName == null ? COMMON : projectName);
-      setShowAdd(false); setAddProject(''); setAddCommon(false);
-    } catch (e) {
-      setAddError(`${e instanceof Error ? e.message : e}`);
+      if (ok > 0 && openFolder == null) setOpenFolder(projectName == null ? COMMON : projectName);
+      if (failed.length === 0) {
+        setShowAdd(false); setAddProject(''); setAddCommon(false);
+      } else {
+        // 失敗分は画面に残して知らせる（大きいファイルはサイズ上限に当たっている可能性）。
+        setAddError(`${ok}件を追加しました。${failed.length}件が失敗: ${failed.join('、')}`);
+      }
     } finally {
       setUploading(false);
     }
