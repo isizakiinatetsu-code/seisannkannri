@@ -25,10 +25,14 @@ create table if not exists document_folders (
   id           bigint generated always as identity primary key,
   project_name text,                    -- null = 全物件共通
   path         text not null,           -- フォルダのパス（'一般図' や '一般図/アンカー'）
+  scope        text not null default 'docs', -- 'docs'（資料） | 'ifc'（IFC）。タブごとにフォルダを分ける
   created_by   text,
   created_at   timestamptz not null default now()
 );
-create unique index if not exists idx_docfolders_uniq on document_folders (coalesce(project_name, ''), path);
+-- 既存DBにも安全に適用：scope 列を足し、ユニーク制約を (物件, パス, scope) に張り替える
+alter table document_folders add column if not exists scope text not null default 'docs';
+drop index if exists idx_docfolders_uniq;
+create unique index if not exists idx_docfolders_uniq_v2 on document_folders (coalesce(project_name, ''), path, scope);
 `;
 
 /**

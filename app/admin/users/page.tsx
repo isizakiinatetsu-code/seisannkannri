@@ -181,7 +181,7 @@ export default function AdminUsersPage() {
   if (!ready) return null;
 
   return (
-    <div style={{ background: 'var(--bg-app)', minHeight: '100vh', padding: '20px 24px' }}>
+    <div style={{ background: 'var(--bg-app)', height: '100vh', overflowY: 'auto', WebkitOverflowScrolling: 'touch', padding: '20px 24px' }}>
       <div style={{ maxWidth: 1100, margin: '0 auto' }}>
         <div className="flex items-center justify-between mb-4">
           <h1 className="font-bold text-lg" style={{ color: 'var(--t1)' }}>

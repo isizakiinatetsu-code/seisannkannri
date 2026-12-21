@@ -40,6 +40,7 @@ const SCOPE = {
     accept: '.pdf,.dxf,.jpg,.jpeg,.png,.webp',
     uploadHint: 'PDF / DXF / JPG / PNG（最大30MB）',
     rootIcon: 'inbox' as const,
+    multi: true,
     match: (kind: string) => kind !== 'ifc',
   },
   ifc: {
@@ -48,6 +49,7 @@ const SCOPE = {
     accept: '.ifc',
     uploadHint: 'IFC（最大300MB）',
     rootIcon: 'building' as const,
+    multi: false,
     match: (kind: string) => kind === 'ifc',
   },
 };
@@ -108,7 +110,7 @@ export default function ResourcePanel({
     try {
       const [dRes, fRes] = await Promise.all([
         fetch('/api/documents', { cache: 'no-store' }),
-        fetch('/api/document-folders', { cache: 'no-store' }),
+        fetch(`/api/document-folders?scope=${scope}`, { cache: 'no-store' }),
       ]);
       const dData = await dRes.json();
       const fData = await fRes.json().catch(() => []);
@@ -120,7 +122,8 @@ export default function ResourcePanel({
     } catch { setError(true); }
     finally { setLoading(false); }
   }
-  // eslint-disable-next-line react-hooks/set-state-in-effect
+  // このパネルは scope（資料/IFC）ごとに別インスタンスで、scope は固定。初回マウント時に読み込む。
+  // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps
   useEffect(() => { load(); }, []);
 
   // このパネルの対象（資料 or IFC）のファイルだけに絞る
@@ -252,8 +255,8 @@ export default function ResourcePanel({
     try {
       // トップ階層は「大分類フォルダ（物件など）」をファイルなしで作成
       const body = openFolder == null
-        ? { top: true, name }
-        : { project_name: proj ?? '', parent: subPath, name };
+        ? { top: true, name, scope }
+        : { project_name: proj ?? '', parent: subPath, name, scope };
       const res = await fetch('/api/document-folders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -276,7 +279,7 @@ export default function ResourcePanel({
     const res = await fetch('/api/document-folders', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project_name: key, path: '' }),
+      body: JSON.stringify({ project_name: key, path: '', scope }),
     });
     if (res.ok) load();
     else alert('フォルダの削除に失敗しました');
@@ -287,7 +290,7 @@ export default function ResourcePanel({
     const res = await fetch('/api/document-folders', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project_name: proj ?? '', path: full }),
+      body: JSON.stringify({ project_name: proj ?? '', path: full, scope }),
     });
     if (res.ok) load();
     else alert('フォルダの削除に失敗しました');
@@ -430,8 +433,8 @@ export default function ResourcePanel({
           <div className="flex items-center gap-2 flex-wrap">
             <label className="inline-flex items-center gap-1 text-sm font-bold text-white px-3 py-1.5 rounded-lg cursor-pointer" style={{ background: '#0d2c66' }}>
               <Icon name={uploading ? 'spinner' : 'paperclip'} size={15} className={uploading ? 'animate-spin' : ''} />
-              {uploading ? 'アップロード中...' : 'ファイルを選ぶ（複数可）'}
-              <input type="file" multiple accept={cfg.accept} className="hidden" disabled={uploading} onChange={e => handleUpload(e.target.files)} />
+              {uploading ? 'アップロード中...' : (cfg.multi ? 'ファイルを選ぶ（複数可）' : 'ファイルを選ぶ')}
+              <input type="file" multiple={cfg.multi} accept={cfg.accept} className="hidden" disabled={uploading} onChange={e => handleUpload(e.target.files)} />
             </label>
             <span className="text-xs text-gray-500">{cfg.uploadHint}</span>
           </div>

@@ -13,8 +13,12 @@ export async function GET(req: NextRequest) {
   if (denied) return denied;
   try {
     await ensureDocumentsSchema();
+    // scope（docs=資料 / ifc=IFC）ごとにフォルダを分ける。未指定は docs。
+    const scope = req.nextUrl.searchParams.get('scope') === 'ifc' ? 'ifc' : 'docs';
     const rows = await query(
-      `select id, project_name, path, created_at from document_folders order by path asc`,
+      `select id, project_name, path, scope, created_at from document_folders
+        where scope = $1 order by path asc`,
+      [scope],
     );
     return NextResponse.json(rows);
   } catch (e) {
@@ -28,6 +32,7 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
   try {
     const body = await req.json().catch(() => ({}));
+    const scope = body.scope === 'ifc' ? 'ifc' : 'docs';
 
     // top=true: 大分類フォルダ（物件など）をファイルなしで作成する。
     //   このとき name が物件名そのものになり、path は '' （フォルダ自身＝直下）。
@@ -52,11 +57,11 @@ export async function POST(req: NextRequest) {
     const user = await getCurrentUser(req);
     const createdBy = user?.displayName || user?.loginId || null;
     const row = await one(
-      `insert into document_folders (project_name, path, created_by)
-         values ($1, $2, $3)
-       on conflict (coalesce(project_name, ''), path) do nothing
-       returning id, project_name, path, created_at`,
-      [projectName, path, createdBy],
+      `insert into document_folders (project_name, path, scope, created_by)
+         values ($1, $2, $3, $4)
+       on conflict (coalesce(project_name, ''), path, scope) do nothing
+       returning id, project_name, path, scope, created_at`,
+      [projectName, path, scope, createdBy],
     );
     // 既に同名フォルダがある場合も成功扱い（on conflict で row は null）
     return NextResponse.json(row ?? { ok: true, existed: true });
@@ -74,6 +79,7 @@ export async function DELETE(req: NextRequest) {
   if (denied) return denied;
   try {
     const body = await req.json().catch(() => ({}));
+    const scope = body.scope === 'ifc' ? 'ifc' : 'docs';
     const rawProject = (body.project_name as string | null)?.trim() || '';
     const projectName = rawProject.length > 0 ? rawProject : null;
     const path = sanitizeSubfolder(body.path as string | null);
@@ -87,10 +93,12 @@ export async function DELETE(req: NextRequest) {
     const prefix = `${path}/`;
     const under = (p: string | null) => wholeProject || (p ?? '') === path || (p ?? '').startsWith(prefix);
 
-    // 配下の資料を削除（ファイル本体も）
+    // 配下のファイルを削除（ファイル本体も）。scope（資料/IFC）に属する種別だけを対象にする。
+    // 資料タブの削除で IFC を消したり、その逆が起きないようにする。
+    const kindCond = scope === 'ifc' ? "kind = 'ifc'" : "kind <> 'ifc'";
     const docs = await query<{ id: number; file_path: string; subfolder: string | null }>(
       `select id, file_path, subfolder from documents
-        where coalesce(project_name, '') = coalesce($1, '')`,
+        where coalesce(project_name, '') = coalesce($1, '') and ${kindCond}`,
       [projectName],
     );
     let removed = 0;
@@ -102,10 +110,11 @@ export async function DELETE(req: NextRequest) {
       removed++;
     }
 
-    // 配下のフォルダ行を削除
+    // 配下のフォルダ行を削除（同じ scope のものだけ）
     const folders = await query<{ id: number; path: string }>(
-      `select id, path from document_folders where coalesce(project_name, '') = coalesce($1, '')`,
-      [projectName],
+      `select id, path from document_folders
+        where coalesce(project_name, '') = coalesce($1, '') and scope = $2`,
+      [projectName, scope],
     );
     for (const f of folders) {
       if (wholeProject || f.path === path || f.path.startsWith(prefix)) {
