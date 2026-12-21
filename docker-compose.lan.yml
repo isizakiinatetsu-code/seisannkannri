@@ -74,6 +74,28 @@ services:
         condition: service_healthy
     command: sh -c "npm ci && node scripts/migrate-from-supabase.mjs"
 
+  # 引継ぎで取りこぼした「納入済み（完納）」を、Googleスプレッドシートの緑セルを正として
+  # DBへ反映する（予定→納入済みの一方向のみ）。通常の up では起動しない。
+  #   下見: docker compose -f docker-compose.lan.yml --profile import-delivered run --rm import-delivered
+  #   反映: docker compose -f docker-compose.lan.yml --profile import-delivered run --rm -e APPLY=1 import-delivered
+  # ※ .env に GOOGLE_SPREADSHEET_ID と GOOGLE_SERVICE_ACCOUNT_KEY が入っていること（アプリと同じ）。
+  import-delivered:
+    profiles: ["import-delivered"]
+    image: node:22-alpine
+    working_dir: /repo
+    volumes:
+      - .:/repo
+      - /repo/node_modules
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-nouhin}:${POSTGRES_PASSWORD:-nouhin}@db:5432/${POSTGRES_DB:-nouhin}
+      GOOGLE_SPREADSHEET_ID: ${GOOGLE_SPREADSHEET_ID}
+      GOOGLE_SERVICE_ACCOUNT_KEY: ${GOOGLE_SERVICE_ACCOUNT_KEY}
+      APPLY: ${APPLY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: sh -c "npm ci && node scripts/import-delivered-from-sheet.mjs"
+
 volumes:
   db-data:
   slips-data:
