@@ -247,6 +247,11 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
   const snapRef = useRef<{ x: number; y: number }[]>([]);
   const segRef = useRef<Seg[]>([]);
   const rafRef = useRef<number>(0);
+  // ネイティブのcanvasリスナーから最新の確定点列/モードを参照するためのミラー（再アタッチ不要にする）
+  const pointsRef = useRef<MPoint[]>([]);
+  const modeRef = useRef<MeasureMode>('dist');
+  useEffect(() => { pointsRef.current = points; }, [points]);
+  useEffect(() => { modeRef.current = mode; }, [mode]);
 
   useEffect(() => {
     let alive = true;
@@ -329,7 +334,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     const s1 = v.CanvasToSceneCoord(cx + 1, cy);
     const upp = Math.abs(s1.x - scene.x) || 1; // 1pxあたりの図面単位
     const thr = SNAP_PX * upp;
-    const anchor = points.length > 0 ? points[points.length - 1] : null; // 垂線/整列の基準点
+    const anchor = pointsRef.current.length > 0 ? pointsRef.current[pointsRef.current.length - 1] : null; // 垂線/整列の基準点
 
     let wx = owx, wy = owy;
     let kind: SnapKind = 'free';
@@ -373,29 +378,73 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     return { cx: scx, cy: scy, dx: wx, dy: wy, snapped: kind !== 'free', kind };
   }
 
-  function pointerToCanvas(e: React.PointerEvent): { cx: number; cy: number } | null {
-    const v = viewerRef.current; if (!v) return null;
-    const r = v.GetCanvas().getBoundingClientRect();
-    return { cx: e.clientX - r.left, cy: e.clientY - r.top };
-  }
+  // 計測中も「拡大・移動」ができるよう、dxf-viewer のキャンバスに直接リスナーを付ける。
+  // ・タップ（ほぼ動かさずに離す・1本指）＝ 計測点を置く
+  // ・ドラッグ（1本指）＝ 図面の移動、2本指＝ピンチ拡大、ホイール＝拡大
+  //   → これらは preventDefault/stopPropagation せず dxf-viewer(OrbitControls) にそのまま通す。
+  useEffect(() => {
+    if (!measuring || loading || error) return;
+    const v = viewerRef.current;
+    const canvas = v?.GetCanvas?.() as HTMLCanvasElement | undefined;
+    if (!canvas) return;
 
-  // カーソル追従プレビュー（PCはホバー、タッチはドラッグ中に反応）。rAFで間引く。
-  function onMeasureMove(e: React.PointerEvent) {
-    const c = pointerToCanvas(e); if (!c) return;
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(() => setHover(resolve(c.cx, c.cy)));
-  }
-  function onMeasureDown(e: React.PointerEvent) {
-    const c = pointerToCanvas(e); if (!c) return;
-    setHover(resolve(c.cx, c.cy)); // タッチ時も押した瞬間にプレビュー
-  }
-  function onMeasureUp(e: React.PointerEvent) {
-    const c = pointerToCanvas(e); if (!c) return;
-    const p = resolve(c.cx, c.cy); if (!p) return;
-    const max = mode === 'angle' ? 3 : 2;
-    setPoints((prev) => (prev.length >= max ? [p] : [...prev, p]));
-    setHover(null);
-  }
+    const TAP_PX = 6; // これ以上動いたら「移動」とみなし点は置かない
+    const rectPt = (e: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      return { cx: e.clientX - r.left, cy: e.clientY - r.top };
+    };
+    const schedule = (cx: number, cy: number) => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(() => setHover(resolve(cx, cy)));
+    };
+
+    const active = new Set<number>();
+    let downId = -1, downX = 0, downY = 0, moved = false;
+    const prevCursor = canvas.style.cursor;
+    canvas.style.cursor = 'crosshair';
+
+    const onDown = (e: PointerEvent) => {
+      active.add(e.pointerId);
+      if (active.size > 1) { moved = true; return; } // 2本指以上＝ピンチ/移動。点は置かない
+      downId = e.pointerId; downX = e.clientX; downY = e.clientY; moved = false;
+      const c = rectPt(e); schedule(c.cx, c.cy); // 押した瞬間にプレビュー
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerId === downId && Math.hypot(e.clientX - downX, e.clientY - downY) > TAP_PX) moved = true;
+      if (active.size <= 1) { const c = rectPt(e); schedule(c.cx, c.cy); }
+    };
+    const onFinish = (e: PointerEvent) => {
+      const wasDown = e.pointerId === downId;
+      active.delete(e.pointerId);
+      if (wasDown) {
+        if (!moved && active.size === 0) {
+          const c = rectPt(e);
+          const p = resolve(c.cx, c.cy);
+          if (p) {
+            const max = modeRef.current === 'angle' ? 3 : 2;
+            setPoints((prev) => (prev.length >= max ? [p] : [...prev, p]));
+            setHover(null);
+          }
+        }
+        downId = -1;
+      }
+    };
+    const onLeave = () => { if (active.size === 0) setHover(null); };
+
+    canvas.addEventListener('pointerdown', onDown);
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerup', onFinish);
+    canvas.addEventListener('pointercancel', onFinish);
+    canvas.addEventListener('pointerleave', onLeave);
+    return () => {
+      canvas.style.cursor = prevCursor;
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onFinish);
+      canvas.removeEventListener('pointercancel', onFinish);
+      canvas.removeEventListener('pointerleave', onLeave);
+    };
+  }, [measuring, loading, error]);
 
   // 計測の確定点＋プレビュー点を合わせた「実効的な点列」。ライブ表示に使う。
   const effPoints: MPoint[] = (() => {
@@ -448,17 +497,12 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         {/* dxf-viewer がこの中に canvas を作る。サイズ確定のため absolute で親いっぱいに。 */}
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
 
-        {/* 計測モード: 上に透明レイヤーを重ね、カーソル追従でスナップ・計測する（この間は移動/拡大は止まる） */}
+        {/* 計測モードのプレビュー層。入力は透過（pointer-events:none）し、タップ/移動/拡大は
+            dxf-viewer のキャンバスが直接受け取る（＝計測中もズーム・移動できる）。点を置く処理は
+            上の useEffect がキャンバスに付けたリスナーで行う。 */}
         {measuring && !loading && !error && (
-          <div
-            className="absolute inset-0 cursor-crosshair"
-            style={{ touchAction: 'none' }}
-            onPointerDown={onMeasureDown}
-            onPointerMove={onMeasureMove}
-            onPointerUp={onMeasureUp}
-            onPointerLeave={() => setHover(null)}
-          >
-            <svg className="absolute inset-0 w-full h-full pointer-events-none">
+          <div className="absolute inset-0 pointer-events-none">
+            <svg className="absolute inset-0 w-full h-full">
               {(() => {
                 // 整列ガイド: 確定した直前の点を通る水平・垂直の補助線（直角が分かるように）
                 const max = mode === 'angle' ? 3 : 2;
@@ -560,7 +604,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
       </div>
 
       <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">
-        指2本でピンチ拡大／1本で移動・PCはホイールで拡大{measuring ? '／計測：□端点・⊥垂線・×線上に吸着、水平/垂直は自動整列（緑）' : ''}
+        指2本でピンチ拡大／1本で移動・PCはホイールで拡大{measuring ? '／計測中も拡大・移動できます：タップで点を置く・ドラッグで移動・ピンチ/ホイールで拡大（□端点・⊥垂線・×線上に吸着）' : ''}
       </div>
     </div>
   );
