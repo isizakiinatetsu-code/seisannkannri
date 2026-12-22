@@ -244,6 +244,9 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
   const [mode, setMode] = useState<MeasureMode>('dist');
   const [points, setPoints] = useState<MPoint[]>([]);
   const [hover, setHover] = useState<MPoint | null>(null); // カーソル追従のプレビュー点
+  // 現在の表示(拡大・移動)を表すアフィン変換。viewChanged のたびに更新し、描画はこれだけを使う
+  // （描画中にビューアのrefを読まないため、ワールド→画素の変換をstateに持たせる）。
+  const [xform, setXform] = useState<{ ox: number; oy: number; s0x: number; s0y: number; ex: number; ey: number } | null>(null);
   const snapRef = useRef<{ x: number; y: number }[]>([]);
   const segRef = useRef<Seg[]>([]);
   const rafRef = useRef<number>(0);
@@ -305,6 +308,16 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     const b = v.GetBounds();
     const o = v.GetOrigin();
     if (b) v.FitView(b.minX - o.x, b.maxX - o.x, b.minY - o.y, b.maxY - o.y);
+  }
+
+  // ワールド座標(dx,dy)を、保持している表示変換(xform)でキャンバス画素(CSS px)へ変換する。
+  // xform は viewChanged のたびに readXform() で更新するので、拡大・移動しても追従する。
+  // （描画中はこの純粋計算のみ。ビューアのrefは読まない。）
+  function project(dx: number, dy: number): { cx: number; cy: number } | null {
+    if (!xform) return null;
+    const cx = (dx - xform.ox - xform.s0x) / xform.ex;
+    const cy = (dy - xform.oy - xform.s0y) / xform.ey;
+    return { cx, cy };
   }
 
   // プレビュー描画のrAFは、閉じるときに後片付けする
@@ -446,6 +459,33 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     };
   }, [measuring, loading, error]);
 
+  // 拡大・移動(viewChanged)のたびに、現在の表示変換(xform)を取り込んで計測線を描き直す。
+  // 点はワールド座標(dx,dy)で保持し、描画は xform で画素へ変換するので、計測位置が図面に
+  // ぴったり貼り付いたまま追従する（ズレ防止）。
+  useEffect(() => {
+    if (!measuring || loading || error) return;
+    const v = viewerRef.current;
+    if (!v) return;
+    const readXform = () => {
+      const o = v.GetOrigin();
+      const s0 = v.CanvasToSceneCoord(0, 0);
+      const sx = v.CanvasToSceneCoord(1, 0);
+      const sy = v.CanvasToSceneCoord(0, 1);
+      setXform({ ox: o.x, oy: o.y, s0x: s0.x, s0y: s0.y, ex: (sx.x - s0.x) || 1, ey: (sy.y - s0.y) || 1 });
+    };
+    readXform(); // 計測開始時に一度取り込む
+    let raf = 0;
+    const onViewChanged = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(readXform);
+    };
+    v.Subscribe('viewChanged', onViewChanged);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      try { v.Unsubscribe('viewChanged', onViewChanged); } catch { /* ignore */ }
+    };
+  }, [measuring, loading, error]);
+
   // 計測の確定点＋プレビュー点を合わせた「実効的な点列」。ライブ表示に使う。
   const effPoints: MPoint[] = (() => {
     const max = mode === 'angle' ? 3 : 2;
@@ -504,42 +544,50 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           <div className="absolute inset-0 pointer-events-none">
             <svg className="absolute inset-0 w-full h-full">
               {(() => {
-                // 整列ガイド: 確定した直前の点を通る水平・垂直の補助線（直角が分かるように）
+                // 点はワールド座標(dx,dy)で保持。描画時に現在の表示倍率へ変換するので、
+                // 拡大・移動しても計測線が図面にぴったり貼り付いたまま追従する。
+                const sp = effPoints.map((p) => {
+                  const q = project(p.dx, p.dy);
+                  return { cx: q ? q.cx : p.cx, cy: q ? q.cy : p.cy, kind: p.kind };
+                });
                 const max = mode === 'angle' ? 3 : 2;
-                const anchor = points.length > 0 && points.length < max ? points[points.length - 1] : null;
-                if (!anchor) return null;
-                return (
-                  <g stroke="#60a5fa" strokeWidth={1} strokeDasharray="4 5" opacity={0.6}>
-                    <line x1={0} y1={anchor.cy} x2={99999} y2={anchor.cy} />
-                    <line x1={anchor.cx} y1={0} x2={anchor.cx} y2={99999} />
-                  </g>
-                );
-              })()}
-
-              {/* 計測線（距離=2点 / 角度=頂点から両側）。整列・垂直時は緑で強調 */}
-              {(() => {
+                const anchorP = points.length > 0 && points.length < max ? points[points.length - 1] : null;
+                const aq = anchorP ? project(anchorP.dx, anchorP.dy) : null;
+                const anchor = anchorP ? (aq ?? { cx: anchorP.cx, cy: anchorP.cy }) : null;
                 const aligned = liveKind === 'perp' || liveKind === 'ortho-h' || liveKind === 'ortho-v';
                 const col = aligned ? '#16a34a' : '#2563eb';
-                if (mode === 'dist' && effPoints.length === 2) {
-                  return <line x1={effPoints[0].cx} y1={effPoints[0].cy} x2={effPoints[1].cx} y2={effPoints[1].cy} stroke={col} strokeWidth={2} strokeDasharray="6 4" />;
-                }
-                if (mode === 'angle') {
-                  return <>
-                    {effPoints.length >= 2 && <line x1={effPoints[1].cx} y1={effPoints[1].cy} x2={effPoints[0].cx} y2={effPoints[0].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />}
-                    {effPoints.length === 3 && <line x1={effPoints[1].cx} y1={effPoints[1].cy} x2={effPoints[2].cx} y2={effPoints[2].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />}
-                  </>;
-                }
-                return null;
-              })()}
+                return (
+                  <>
+                    {/* 整列ガイド: 確定した直前の点を通る水平・垂直の補助線（直角が分かるように） */}
+                    {anchor && (
+                      <g stroke="#60a5fa" strokeWidth={1} strokeDasharray="4 5" opacity={0.6}>
+                        <line x1={0} y1={anchor.cy} x2={99999} y2={anchor.cy} />
+                        <line x1={anchor.cx} y1={0} x2={anchor.cx} y2={99999} />
+                      </g>
+                    )}
 
-              {/* スナップ記号: □端点・⊥垂線・×線上・○その他 */}
-              {effPoints.map((p, i) => {
-                const k = p.kind;
-                if (k === 'point') return <rect key={i} x={p.cx - 6} y={p.cy - 6} width={12} height={12} fill="none" stroke="#16a34a" strokeWidth={2} />;
-                if (k === 'perp') return <g key={i} stroke="#16a34a" strokeWidth={2} fill="none"><path d={`M ${p.cx - 8} ${p.cy - 8} L ${p.cx - 8} ${p.cy} L ${p.cx} ${p.cy}`} /><rect x={p.cx - 3} y={p.cy - 3} width={6} height={6} fill="#16a34a" stroke="none" /></g>;
-                if (k === 'online') return <g key={i} stroke="#16a34a" strokeWidth={2}><line x1={p.cx - 6} y1={p.cy - 6} x2={p.cx + 6} y2={p.cy + 6} /><line x1={p.cx - 6} y1={p.cy + 6} x2={p.cx + 6} y2={p.cy - 6} /></g>;
-                return <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />;
-              })}
+                    {/* 計測線（距離=2点 / 角度=頂点から両側）。整列・垂直時は緑で強調 */}
+                    {mode === 'dist' && sp.length === 2 && (
+                      <line x1={sp[0].cx} y1={sp[0].cy} x2={sp[1].cx} y2={sp[1].cy} stroke={col} strokeWidth={2} strokeDasharray="6 4" />
+                    )}
+                    {mode === 'angle' && sp.length >= 2 && (
+                      <line x1={sp[1].cx} y1={sp[1].cy} x2={sp[0].cx} y2={sp[0].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
+                    )}
+                    {mode === 'angle' && sp.length === 3 && (
+                      <line x1={sp[1].cx} y1={sp[1].cy} x2={sp[2].cx} y2={sp[2].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
+                    )}
+
+                    {/* スナップ記号: □端点・⊥垂線・×線上・○その他 */}
+                    {sp.map((p, i) => {
+                      const k = p.kind;
+                      if (k === 'point') return <rect key={i} x={p.cx - 6} y={p.cy - 6} width={12} height={12} fill="none" stroke="#16a34a" strokeWidth={2} />;
+                      if (k === 'perp') return <g key={i} stroke="#16a34a" strokeWidth={2} fill="none"><path d={`M ${p.cx - 8} ${p.cy - 8} L ${p.cx - 8} ${p.cy} L ${p.cx} ${p.cy}`} /><rect x={p.cx - 3} y={p.cy - 3} width={6} height={6} fill="#16a34a" stroke="none" /></g>;
+                      if (k === 'online') return <g key={i} stroke="#16a34a" strokeWidth={2}><line x1={p.cx - 6} y1={p.cy - 6} x2={p.cx + 6} y2={p.cy + 6} /><line x1={p.cx - 6} y1={p.cy + 6} x2={p.cx + 6} y2={p.cy - 6} /></g>;
+                      return <circle key={i} cx={p.cx} cy={p.cy} r={5} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />;
+                    })}
+                  </>
+                );
+              })()}
             </svg>
           </div>
         )}
