@@ -5,6 +5,9 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
+# dxf-viewer への線種(破線)対応パッチ。postinstall(patch-package)が npm ci 時に適用するため、
+# patches/ を npm ci より前に用意しておく必要がある。
+COPY patches ./patches
 RUN npm ci
 
 # ---- 2. ビルド ----
