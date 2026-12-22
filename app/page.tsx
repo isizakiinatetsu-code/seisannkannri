@@ -8,7 +8,7 @@ import DuplicateCheck from '@/components/DuplicateCheck';
 import DeliveryForm from '@/components/DeliveryForm';
 import SearchPanel from '@/components/SearchPanel';
 import NotificationPanel from '@/components/NotificationPanel';
-import ContactPanel, { formatContact } from '@/components/ContactPanel';
+import ContactPanel, { formatContact, formatContactParts } from '@/components/ContactPanel';
 import SlipGallery from '@/components/SlipGallery';
 import ReceiptGallery from '@/components/ReceiptGallery';
 import ResourcePanel from '@/components/ResourcePanel';
@@ -622,9 +622,11 @@ export default function HomePage() {
             <Icon name="phone" size={18} className="shrink-0 mt-0.5" />
             <span className="flex-1 min-w-0">
               <span className="block whitespace-nowrap">荷下ろし者</span>
-              {formatContact(todayContact) && (
-                <span className="block text-xs font-bold mt-1 leading-snug break-words" style={{ color: '#fff' }}>
-                  {formatContact(todayContact)}
+              {formatContactParts(todayContact).length > 0 && (
+                <span className="block text-xs font-bold mt-1 leading-snug" style={{ color: '#fff' }}>
+                  {formatContactParts(todayContact).map((p, i) => (
+                    <span key={i} className="block break-words">{p}</span>
+                  ))}
                 </span>
               )}
             </span>

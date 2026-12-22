@@ -26,8 +26,8 @@ export function parseContact(raw: string | null): Record<string, ContactVal> {
   return { その他: raw };
 }
 
-// 表示用に「出:小野 生:石崎」のように短くまとめる（午前午後が違えば「午前→午後」）
-export function formatContact(raw: string | null): string {
+// 表示用：担当を1件ずつの配列にする（午前午後が違えば「午前→午後」）
+export function formatContactParts(raw: string | null): string[] {
   const o = parseContact(raw);
   const parts: string[] = [];
   for (const g of UNLOAD_CONTACT_GROUPS) {
@@ -43,7 +43,12 @@ export function formatContact(raw: string | null): string {
       else if (pm) parts.push(`午後${pm}`);
     }
   }
-  return parts.join('／');
+  return parts;
+}
+
+// 表示用に「出:小野 生:石崎」のように短くまとめる（午前午後が違えば「午前→午後」）
+export function formatContact(raw: string | null): string {
+  return formatContactParts(raw).join('／');
 }
 
 // 表示用（詳細）：グループごとの1行分の文字列
