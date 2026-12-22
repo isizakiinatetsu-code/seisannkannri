@@ -616,16 +616,18 @@ export default function HomePage() {
           {/* 荷下ろし連絡先（その日の連絡担当）。メニューの一番下に配置。 */}
           <button
             onClick={() => setShowContact(true)}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm font-medium transition-colors"
+            className="flex items-start gap-3 w-full px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left"
             style={{ color: 'rgba(255,255,255,0.6)' }}
           >
-            <Icon name="phone" size={18} />
-            <span className="flex-1 text-left">荷下ろし者</span>
-            {formatContact(todayContact) && (
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: 'rgba(255,255,255,0.15)', color: '#fff' }}>
-                {formatContact(todayContact)}
-              </span>
-            )}
+            <Icon name="phone" size={18} className="shrink-0 mt-0.5" />
+            <span className="flex-1 min-w-0">
+              <span className="block whitespace-nowrap">荷下ろし者</span>
+              {formatContact(todayContact) && (
+                <span className="block text-xs font-bold mt-1 leading-snug break-words" style={{ color: '#fff' }}>
+                  {formatContact(todayContact)}
+                </span>
+              )}
+            </span>
           </button>
         </nav>
         <div className="p-2 space-y-2 border-t border-white/10">
