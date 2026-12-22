@@ -93,12 +93,15 @@ export async function getUserById(id: number): Promise<AppUser | null> {
   return row ? mapUser(row) : null;
 }
 
-export async function listUsers(): Promise<AppUser[]> {
+/** 管理画面一覧用。invitePending = パスワード未設定（＝まだ招待を受諾していない）。 */
+export type AdminUser = AppUser & { invitePending: boolean };
+
+export async function listUsers(): Promise<AdminUser[]> {
   const rows = await query<UserRow>(
     `select * from app_users
      order by case role when 'admin' then 0 when 'edit' then 1 else 2 end, login_id`,
   );
-  return rows.map(mapUser);
+  return rows.map((r) => ({ ...mapUser(r), invitePending: !r.password_hash }));
 }
 
 export interface UpdateUserPatch {

@@ -12,6 +12,7 @@ interface User {
   role: Role;
   disabled: boolean;
   lastLoginAt: string | null;
+  invitePending: boolean;
 }
 
 const ROLE_LABEL: Record<Role, string> = { admin: '管理者', edit: '編集できる', view: '見るだけ' };
@@ -170,10 +171,14 @@ export default function AdminUsersPage() {
 
   function statusLabel(u: User) {
     if (u.disabled) return <span className="badge badge-late">無効</span>;
-    if (!u.lastLoginAt) return <span className="badge badge-warn">招待中</span>;
+    // 「招待中」はパスワード未設定（＝まだ招待を受諾していない）人だけ。
+    // 受諾済みなら、最終ログイン日時があれば表示、無くても「利用中」とする。
+    if (u.invitePending) return <span className="badge badge-warn">招待中</span>;
     return (
       <span style={{ color: 'var(--t2)', fontSize: 12 }}>
-        利用中 ・ {new Date(u.lastLoginAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' })}
+        {u.lastLoginAt
+          ? `利用中 ・ ${new Date(u.lastLoginAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' })}`
+          : '利用中'}
       </span>
     );
   }
