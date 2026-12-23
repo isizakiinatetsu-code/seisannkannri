@@ -3,6 +3,9 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   // Docker(自社サーバー/VPS)用に最小構成の server.js を出力する。Vercel でもそのまま動く。
   output: 'standalone',
+  // next/image は使っていないので、縮小画像の入口（/_next/image）を閉じる。
+  // 開けておくと、作り置きの縮小版をログインの確認なしで返してしまう。
+  images: { unoptimized: true },
   experimental: {
     serverActions: {
       bodySizeLimit: '10mb',

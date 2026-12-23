@@ -71,6 +71,18 @@ export async function readFile(
   }
 }
 
+/** ファイルの版（サイズと更新時刻から作る）。差し替わったかどうかの判定用。存在しなければ null。 */
+export async function fileVersion(filename: string): Promise<string | null> {
+  const name = safeName(filename);
+  if (!name) return null;
+  try {
+    const st = await fs.stat(path.join(IMAGE_DIR, name));
+    return `${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}`;
+  } catch {
+    return null;
+  }
+}
+
 /** IMAGE_DIR 配下のファイル名一覧。ディレクトリが無ければ空配列。 */
 export async function listFiles(): Promise<string[]> {
   try {
