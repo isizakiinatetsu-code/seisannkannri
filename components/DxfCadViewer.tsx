@@ -2,11 +2,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DxfViewer as DxfViewerType } from 'dxf-viewer';
 import Icon from '@/components/Icon';
+import { collectCircles, nearestCircle, slopeOf, type Circle } from '@/lib/cadMeasure';
 
 // DXFを本物のCADビューア（dxf-viewer / WebGL）でシステム内表示する。
 // デザインはこのアプリの画像/PDFビューア(MediaViewer)と同じ作法に揃える。
 // - 指のピンチで拡大、1本指のドラッグで移動。PCはホイールで拡大・ドラッグで移動。
-// - 「測る」で2点をタップして距離(mm)を計測できる。
+// - 「計測」で 寸法・水平・垂直・半径/直径・角度・勾配 を測れる。
 // - 文字・寸法は日本語対応フォント(IPAexゴシック)で表示。文字コードは自動判定。
 
 interface Props {
@@ -15,7 +16,7 @@ interface Props {
   onClose: () => void;
 }
 
-interface MPoint { cx: number; cy: number; dx: number; dy: number; snapped?: boolean; kind?: SnapKind }
+interface MPoint { cx: number; cy: number; dx: number; dy: number; snapped?: boolean; kind?: SnapKind; circle?: Circle }
 
 // 日本語CADのDXFは文字コードが Shift-JIS のことが多く、UTF-8で読むと日本語が化ける。
 // ファイルの $DWGCODEPAGE とバイト列から文字コードを自動判定する。
@@ -232,8 +233,30 @@ function footOnLine(px: number, py: number, s: Seg): { x: number; y: number } {
   return { x: s.x1 + t * vx, y: s.y1 + t * vy };
 }
 
-type MeasureMode = 'dist' | 'angle';
+type MeasureMode = 'dist' | 'horiz' | 'vert' | 'radius' | 'angle' | 'slope';
+// 計測の種類。points=必要な点数、hints=次に何を指すかの案内（置いた点数の順）、icon=24x24の線画
+const MODES: { key: MeasureMode; label: string; points: number; hints: string[]; icon: string }[] = [
+  { key: 'dist', label: '寸法', points: 2, hints: ['1点目：線や点を指す', '2点目：対辺や点を指す（線上は垂線）'], icon: 'M4 5v14M20 5v14M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3' },
+  { key: 'horiz', label: '水平', points: 2, hints: ['1点目を指す', '2点目を指す（横方向の距離）'], icon: 'M4 4v9M20 9v4M4 18h16M7 15l-3 3 3 3M17 15l3 3-3 3' },
+  { key: 'vert', label: '垂直', points: 2, hints: ['1点目を指す', '2点目を指す（縦方向の距離）'], icon: 'M4 4h9M9 20h4M18 4v16M15 7l3-3 3 3M15 17l3 3 3-3' },
+  { key: 'radius', label: '半径・直径', points: 1, hints: ['円・円弧の線を指す'], icon: 'M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 12l5.6-5.6M10 12h4M12 10v4' },
+  { key: 'angle', label: '角度', points: 3, hints: ['1点目（辺の先）', '2点目（角の頂点）', '3点目（辺の先）'], icon: 'M15 4L4 19h16M9 12.2a9 9 0 0 1 4 6.8' },
+  { key: 'slope', label: '勾配', points: 2, hints: ['1点目：傾いた線の上を指す', '2点目：同じ線の離れた所を指す'], icon: 'M3 19h18V8zM17 19v-4h4' },
+];
+const modeOf = (m: MeasureMode) => MODES.find((x) => x.key === m)!;
 type SnapKind = 'point' | 'perp' | 'online' | 'ortho-h' | 'ortho-v' | 'free';
+
+// 半径・直径は小数1桁まで（整数なら小数を付けない）
+const mm1 = (v: number) => Number(v.toFixed(1)).toLocaleString();
+
+function BigValue({ label, value, unit }: { label: string; value: string; unit: string }) {
+  return (
+    <div>
+      <div className="text-[11px] text-gray-500">{label}</div>
+      <div className="leading-none"><b className="text-3xl" style={{ color: 'var(--accent-blue)' }}>{value}</b><span className="text-sm text-gray-500 ml-1">{unit}</span></div>
+    </div>
+  );
+}
 
 export default function DxfCadViewer({ url, name, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -249,6 +272,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
   const [xform, setXform] = useState<{ ox: number; oy: number; s0x: number; s0y: number; ex: number; ey: number } | null>(null);
   const snapRef = useRef<{ x: number; y: number }[]>([]);
   const segRef = useRef<Seg[]>([]);
+  const circleRef = useRef<Circle[]>([]);
   const rafRef = useRef<number>(0);
   // ネイティブのcanvasリスナーから最新の確定点列/モードを参照するためのミラー（再アタッチ不要にする）
   const pointsRef = useRef<MPoint[]>([]);
@@ -287,7 +311,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         }
         if (!alive) { viewer.Destroy(); return; }
         // 計測スナップ用の点を抽出（失敗しても計測は生タップで動く）
-        try { const dxf = viewer.GetDxf(); snapRef.current = collectSnapPoints(dxf); segRef.current = collectSnapSegments(dxf); } catch { snapRef.current = []; segRef.current = []; }
+        try { const dxf = viewer.GetDxf(); snapRef.current = collectSnapPoints(dxf); segRef.current = collectSnapSegments(dxf); circleRef.current = collectCircles(dxf); } catch { snapRef.current = []; segRef.current = []; circleRef.current = []; }
         setLoading(false);
       } catch (e) {
         if (alive) { setError(`${e}`); setLoading(false); }
@@ -352,6 +376,17 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     let wx = owx, wy = owy;
     let kind: SnapKind = 'free';
 
+    // 半径・直径: 円や円弧の線そのものを拾う。無ければ点は置けない。
+    if (modeRef.current === 'radius') {
+      const c = nearestCircle(circleRef.current, owx, owy, thr);
+      if (!c) return null;
+      const a = Math.atan2(owy - c.y, owx - c.x);
+      return { cx, cy, dx: c.x + c.r * Math.cos(a), dy: c.y + c.r * Math.sin(a), snapped: true, kind: 'online', circle: c };
+    }
+    // 垂線の足・水平垂直への吸着は「寸法」「角度」だけ。勾配などでは、わずかな傾きが
+    // 0に丸められたり、指していない場所に点が動いたりするので使わない。
+    const assist = modeRef.current === 'dist' || modeRef.current === 'angle';
+
     // 1) 端点・頂点・中心へのスナップ
     let bestP: { x: number; y: number } | null = null;
     let bestD = thr;
@@ -369,15 +404,15 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         if (np.d2 < bestSegD2) { bestSegD2 = np.d2; bestSeg = s; bestNear = np; }
       }
       if (bestSeg) {
-        if (anchor) {
+        if (anchor && assist) {
           // 直前の点から、その線への垂線の足（＝線に垂直に測る）
           const f = footOnLine(anchor.dx, anchor.dy, bestSeg);
           wx = f.x; wy = f.y; kind = 'perp';
         } else {
-          // 1点目は線上の最近点にスナップ
+          // 線上の最近点にスナップ
           wx = bestNear.x; wy = bestNear.y; kind = 'online';
         }
-      } else if (anchor) {
+      } else if (anchor && assist) {
         // 3) 水平/垂直への整列（直角が分かるように）
         const ddx = owx - anchor.dx, ddy = owy - anchor.dy;
         const absDeg = Math.atan2(Math.abs(ddy), Math.abs(ddx)) * 180 / Math.PI;
@@ -434,7 +469,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           const c = rectPt(e);
           const p = resolve(c.cx, c.cy);
           if (p) {
-            const max = modeRef.current === 'angle' ? 3 : 2;
+            const max = modeOf(modeRef.current).points;
             setPoints((prev) => (prev.length >= max ? [p] : [...prev, p]));
             setHover(null);
           }
@@ -488,19 +523,25 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
 
   // 計測の確定点＋プレビュー点を合わせた「実効的な点列」。ライブ表示に使う。
   const effPoints: MPoint[] = (() => {
-    const max = mode === 'angle' ? 3 : 2;
+    const max = modeOf(mode).points;
     if (points.length < max && hover) return [...points, hover];
     return points;
   })();
 
-  const distance = mode === 'dist' && effPoints.length === 2
-    ? Math.hypot(effPoints[1].dx - effPoints[0].dx, effPoints[1].dy - effPoints[0].dy)
+  const distance = effPoints.length !== 2 ? null
+    : mode === 'dist' ? Math.hypot(effPoints[1].dx - effPoints[0].dx, effPoints[1].dy - effPoints[0].dy)
+    : mode === 'horiz' ? Math.abs(effPoints[1].dx - effPoints[0].dx)
+    : mode === 'vert' ? Math.abs(effPoints[1].dy - effPoints[0].dy)
     : null;
   // 横(ΔX)・縦(ΔY) の差。直角（水平・垂直）かが一目で分かるように表示する。
   const delta = mode === 'dist' && effPoints.length === 2
     ? { dx: Math.abs(effPoints[1].dx - effPoints[0].dx), dy: Math.abs(effPoints[1].dy - effPoints[0].dy) }
     : null;
   const liveKind = effPoints.length === 2 ? effPoints[1].kind : undefined;
+  const slope = mode === 'slope' && effPoints.length === 2
+    ? slopeOf({ x: effPoints[0].dx, y: effPoints[0].dy }, { x: effPoints[1].dx, y: effPoints[1].dy })
+    : null;
+  const circle = mode === 'radius' ? effPoints[0]?.circle ?? null : null;
 
   // 角度（2点目＝頂点としたときの内角, 0〜180°）
   const angle = (() => {
@@ -550,7 +591,9 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
                   const q = project(p.dx, p.dy);
                   return { cx: q ? q.cx : p.cx, cy: q ? q.cy : p.cy, kind: p.kind };
                 });
-                const max = mode === 'angle' ? 3 : 2;
+                const max = modeOf(mode).points;
+                const cq = circle ? project(circle.x, circle.y) : null;
+                const circlePx = circle && cq && xform ? { ...cq, r: circle.r / Math.abs(xform.ex) } : null;
                 const anchorP = points.length > 0 && points.length < max ? points[points.length - 1] : null;
                 const aq = anchorP ? project(anchorP.dx, anchorP.dy) : null;
                 const anchor = anchorP ? (aq ?? { cx: anchorP.cx, cy: anchorP.cy }) : null;
@@ -569,6 +612,26 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
                     {/* 計測線（距離=2点 / 角度=頂点から両側）。整列・垂直時は緑で強調 */}
                     {mode === 'dist' && sp.length === 2 && (
                       <line x1={sp[0].cx} y1={sp[0].cy} x2={sp[1].cx} y2={sp[1].cy} stroke={col} strokeWidth={2} strokeDasharray="6 4" />
+                    )}
+                    {/* 水平・垂直: 測っている方向に寸法線、もう一方へは補助線 / 勾配: 三角形で傾きを示す */}
+                    {(mode === 'horiz' || mode === 'vert' || mode === 'slope') && sp.length === 2 && (() => {
+                      const corner = mode === 'vert' ? { cx: sp[0].cx, cy: sp[1].cy } : { cx: sp[1].cx, cy: sp[0].cy };
+                      const isSlope = mode === 'slope';
+                      return (
+                        <g stroke="#2563eb" fill="none">
+                          <line x1={sp[0].cx} y1={sp[0].cy} x2={corner.cx} y2={corner.cy} strokeWidth={isSlope ? 1 : 2} strokeDasharray={isSlope ? '3 4' : undefined} />
+                          <line x1={corner.cx} y1={corner.cy} x2={sp[1].cx} y2={sp[1].cy} strokeWidth={1} strokeDasharray="3 4" />
+                          {isSlope && <line x1={sp[0].cx} y1={sp[0].cy} x2={sp[1].cx} y2={sp[1].cy} strokeWidth={2} />}
+                        </g>
+                      );
+                    })()}
+                    {/* 半径・直径: 拾った円と、中心から線までの半径 */}
+                    {circlePx && sp.length === 1 && (
+                      <g stroke="#2563eb" strokeWidth={2} fill="none">
+                        <circle cx={circlePx.cx} cy={circlePx.cy} r={circlePx.r} strokeDasharray="6 4" />
+                        <line x1={circlePx.cx} y1={circlePx.cy} x2={sp[0].cx} y2={sp[0].cy} />
+                        <path d={`M ${circlePx.cx - 6} ${circlePx.cy} h 12 M ${circlePx.cx} ${circlePx.cy - 6} v 12`} />
+                      </g>
                     )}
                     {mode === 'angle' && sp.length >= 2 && (
                       <line x1={sp[1].cx} y1={sp[1].cy} x2={sp[0].cx} y2={sp[0].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
@@ -599,41 +662,54 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
               <span className="text-xs font-bold text-gray-500">計測</span>
               <button onClick={() => { setPoints([]); setHover(null); }} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">やり直す</button>
             </div>
-            {/* 距離 / 角度 の切り替え（横いっぱい） */}
-            <div className="flex rounded-lg overflow-hidden border border-gray-300 text-sm">
-              <button onClick={() => changeMode('dist')} className={`flex-1 px-2.5 py-1.5 font-medium ${mode === 'dist' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'dist' ? { background: 'var(--accent-blue)' } : undefined}>距離</button>
-              <button onClick={() => changeMode('angle')} className={`flex-1 px-2.5 py-1.5 font-medium border-l border-gray-300 ${mode === 'angle' ? 'text-white' : 'text-gray-600 bg-white'}`} style={mode === 'angle' ? { background: 'var(--accent-blue)' } : undefined}>角度</button>
+            {/* 計測の種類 */}
+            <div className="grid grid-cols-3 gap-1">
+              {MODES.map((m) => (
+                <button key={m.key} onClick={() => changeMode(m.key)} aria-pressed={mode === m.key}
+                  className={`flex flex-col items-center gap-0.5 py-1.5 rounded-lg border text-[11px] font-medium ${mode === m.key ? 'text-white border-transparent' : 'text-gray-600 bg-white border-gray-300 hover:bg-gray-50'}`}
+                  style={mode === m.key ? { background: 'var(--accent-blue)' } : undefined}>
+                  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={m.icon} /></svg>
+                  {m.label}
+                </button>
+              ))}
             </div>
 
-            {mode === 'dist' ? (
-              distance !== null ? (
-                <div className="flex flex-col gap-1.5">
-                  <div>
-                    <div className="text-[11px] text-gray-500">距離</div>
-                    <div className="leading-none"><b className="text-3xl" style={{ color: 'var(--accent-blue)' }}>{Math.round(distance).toLocaleString()}</b><span className="text-sm text-gray-500 ml-1">mm</span></div>
+            {distance !== null ? (
+              <div className="flex flex-col gap-1.5">
+                <BigValue label={mode === 'horiz' ? '水平距離' : mode === 'vert' ? '垂直距離' : '距離'} value={Math.round(distance).toLocaleString()} unit="mm" />
+                {delta && (
+                  <div className="flex gap-3 text-xs text-gray-600">
+                    <span>横 <b className="text-gray-800">{Math.round(delta.dx).toLocaleString()}</b></span>
+                    <span>縦 <b className="text-gray-800">{Math.round(delta.dy).toLocaleString()}</b></span>
                   </div>
-                  {delta && (
-                    <div className="flex gap-3 text-xs text-gray-600">
-                      <span>横 <b className="text-gray-800">{Math.round(delta.dx).toLocaleString()}</b></span>
-                      <span>縦 <b className="text-gray-800">{Math.round(delta.dy).toLocaleString()}</b></span>
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-1">
-                    {liveKind === 'perp' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>⊥ 垂直</span>}
-                    {liveKind === 'ortho-h' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>水平</span>}
-                    {liveKind === 'ortho-v' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>垂直</span>}
-                    {points.length === 2 && <span className="text-gray-400 text-[11px]">（参考値）</span>}
-                  </div>
+                )}
+                <div className="flex flex-wrap gap-1">
+                  {liveKind === 'perp' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>⊥ 垂直</span>}
+                  {liveKind === 'ortho-h' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>水平</span>}
+                  {liveKind === 'ortho-v' && <span className="text-[11px] font-bold px-1.5 py-0.5 rounded" style={{ background: '#dcfce7', color: '#15803d' }}>垂直</span>}
+                  {points.length === 2 && <span className="text-gray-400 text-[11px]">（参考値）</span>}
                 </div>
-              ) : <div className="text-sm text-gray-500">{points.length === 0 ? '1点目：線や点を指す' : '2点目：対辺や点を指す（線上は垂線）'}</div>
+              </div>
+            ) : circle ? (
+              <div className="flex flex-col gap-2">
+                <BigValue label="半径" value={`R ${mm1(circle.r)}`} unit="mm" />
+                <BigValue label="直径" value={`φ ${mm1(circle.r * 2)}`} unit="mm" />
+              </div>
+            ) : angle !== null ? (
+              <div>
+                <BigValue label="角度" value={angle.toFixed(1)} unit="°" />
+                <div className="text-[11px] text-gray-400 mt-1">頂点＝2点目</div>
+              </div>
+            ) : slope ? (
+              <div className="flex flex-col gap-1.5">
+                <BigValue label="勾配（水平からの角度）" value={slope.deg.toFixed(2)} unit="°" />
+                <div className="flex gap-3 text-xs text-gray-600">
+                  <span>勾配 <b className="text-gray-800">{slope.percent === null ? '—（垂直）' : `${slope.percent.toFixed(2)}%`}</b></span>
+                  <span>比 <b className="text-gray-800">{slope.ratio === null ? '水平' : `1:${Number(slope.ratio.toFixed(2)).toLocaleString()}`}</b></span>
+                </div>
+              </div>
             ) : (
-              angle !== null ? (
-                <div>
-                  <div className="text-[11px] text-gray-500">角度</div>
-                  <div className="leading-none"><b className="text-3xl" style={{ color: 'var(--accent-blue)' }}>{angle.toFixed(1)}</b><span className="text-sm text-gray-500 ml-1">°</span></div>
-                  <div className="text-[11px] text-gray-400 mt-1">頂点＝2点目</div>
-                </div>
-              ) : <div className="text-sm text-gray-500">{points.length === 0 ? '1点目（辺の先）' : points.length === 1 ? '2点目（角の頂点）' : '3点目（辺の先）'}</div>
+              <div className="text-sm text-gray-500">{modeOf(mode).hints[points.length] ?? modeOf(mode).hints[0]}</div>
             )}
           </div>
         )}

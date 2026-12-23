@@ -8,9 +8,10 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import Icon from '@/components/Icon';
 
 // IFC（BIM 3Dモデル）をシステム内で3D表示する。
-// 既定は「事前変換したGLB」を読む（軽量・iPadでも数秒で開く）。GLBが無い/失敗時のみ
-// 従来の Web Worker によるIFC直接解析にフォールバックする。
-// 見た目は鋼材グレー＋柔らかい陰影。向きは高さ軸を判定して「柱ベースが下」に補正する。
+// 「事前変換したGLB」を読む（軽量・iPadでも数秒で開く）。まだ無ければサーバーの変換を待つ。
+// IFCをブラウザで直接解析するのは、大きいモデルだと数分かかり落ちることもあるため、
+// 利用者が自分で選んだときだけにする。
+// 見た目は鋼材グレー＋面ごとの陰影。「色分け」でIFCに付いている色に切り替えられる。
 
 interface Props {
   url: string; // IFCの配信URL（フォールバック用）
@@ -23,17 +24,15 @@ interface Props {
 
 type DoneGroup = { color: number[]; positions: Float32Array; normals: Float32Array; indices: Uint32Array };
 
-// 鋼材グレーの均一マテリアル（原色は使わない）
-const greyMat = () => new THREE.MeshStandardMaterial({ color: 0x939ba4, roughness: 0.72, metalness: 0.14, side: THREE.DoubleSide });
+// flatShading: 法線を持たないGLBでも、鋼材の角がくっきり出る。
+const steel = (p: THREE.MeshStandardMaterialParameters) =>
+  new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.14, side: THREE.DoubleSide, flatShading: true, ...p });
+const GREY = 0x939ba4;
 
-// バウンディングボックスの最長軸を高さとみなし、+Y・ベース下向きへの回転をグループに適用する。
-function orientGroupByBox(group: THREE.Object3D, box: THREE.Box3) {
-  const size = box.getSize(new THREE.Vector3());
-  const ext = [size.x, size.y, size.z];
-  let up = 0; if (ext[1] > ext[up]) up = 1; if (ext[2] > ext[up]) up = 2;
-  if (up === 2) group.rotation.x = -Math.PI / 2; // Z-up → +Y
-  else if (up === 0) group.rotation.z = Math.PI / 2; // X-up → +Y
-  // up===1 (Y-up) はそのまま
+// 1つの形状に「グレー」と「IFCの色」の両方の材質を用意し、切り替えはどちらを使うかだけにする。
+interface Look { mesh: THREE.Mesh; grey: THREE.Material; color: THREE.Material }
+function applyLook(looks: Look[], colored: boolean) {
+  for (const l of looks) l.mesh.material = colored ? l.color : l.grey;
 }
 
 export default function IfcViewer({ url, name, onClose, docId, modelPath, modelStatus }: Props) {
@@ -41,31 +40,50 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
   const fitRef = useRef<() => void>(() => {});
   const [pct, setPct] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const looksRef = useRef<Look[]>([]);
+  const [colored, setColored] = useState(false);
+  const coloredRef = useRef(false);
 
-  // 表示ソースの決定: ready なら GLB、pending は待機(ポーリング)、それ以外は IFC 直接解析。
+  // 表示ソース: 変換済みならGLB、それ以外はサーバーの変換を待つ（ポーリング）。
   const [glbUrl, setGlbUrl] = useState<string | null>(modelStatus === 'ready' && modelPath ? modelPath : null);
-  const [useFallback, setUseFallback] = useState<boolean>(modelStatus !== 'ready' && modelStatus !== 'pending');
-  const waiting = !glbUrl && !useFallback; // 変換中の待機表示
+  const [useFallback, setUseFallback] = useState(!docId && !glbUrl);
+  const [failed, setFailed] = useState(false);
+  const [job, setJob] = useState<{ progress: number; waiting: number } | null>(null);
+  const waiting = !glbUrl && !useFallback && !failed; // 変換中の待機表示
   const [phase, setPhase] = useState<'idle' | 'loading' | 'parsing' | 'building' | 'done' | 'error'>('idle');
 
-  // --- 変換中ならポーリングして ready を待つ ---
+  // --- 変換が終わるのを待つ。中断されていた変換は、この問い合わせでサーバーが再開する ---
   useEffect(() => {
-    if (glbUrl || useFallback || !docId) return;
+    if (!waiting || !docId) return;
     let stop = false;
     const tick = async () => {
       try {
-        const res = await fetch(`/api/documents/${docId}/status`);
-        if (!res.ok) return;
-        const j = await res.json() as { model_status?: string | null; model_path?: string | null };
+        const res = await fetch(`/api/documents/${docId}/status`, { cache: 'no-store' });
+        if (!res.ok || stop) return;
+        const j = await res.json() as { model_status?: string | null; model_path?: string | null; progress?: number; waiting?: number };
         if (stop) return;
         if (j.model_status === 'ready' && j.model_path) setGlbUrl(j.model_path);
-        else if (j.model_status === 'failed') setUseFallback(true);
+        else if (j.model_status === 'failed') setFailed(true);
+        else setJob(j.progress === undefined ? null : { progress: j.progress, waiting: j.waiting ?? 0 });
       } catch { /* ネットワーク一時エラーは次回再試行 */ }
     };
     tick();
-    const iv = setInterval(tick, 4000);
+    const iv = setInterval(tick, 3000);
     return () => { stop = true; clearInterval(iv); };
-  }, [glbUrl, useFallback, docId]);
+  }, [waiting, docId]);
+
+  async function retryConversion() {
+    try {
+      const res = await fetch(`/api/documents/${docId}/status`, { method: 'POST' });
+      if (res.ok) { setJob(null); setFailed(false); }
+    } catch { /* 失敗表示のまま。もう一度押せる */ }
+  }
+
+  function toggleColor() {
+    coloredRef.current = !coloredRef.current;
+    setColored(coloredRef.current);
+    applyLook(looksRef.current, coloredRef.current);
+  }
 
   // --- three.js の共通セットアップ。戻り値の add に Object3D を足して frame() で画角合わせ ---
   function initThree(host: HTMLDivElement) {
@@ -78,9 +96,9 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
     renderer.setSize(w, h);
     host.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xeaf0f6, 0x2d3138, 1.25));
-    const d1 = new THREE.DirectionalLight(0xffffff, 0.55); d1.position.set(0.6, 1, 0.5); scene.add(d1);
-    const d2 = new THREE.DirectionalLight(0xdfe6ef, 0.28); d2.position.set(-0.6, 0.4, -0.7); scene.add(d2);
+    scene.add(new THREE.HemisphereLight(0xeaf0f6, 0x4a5058, 2.4));
+    const d1 = new THREE.DirectionalLight(0xffffff, 2.2); d1.position.set(0.6, 1, 0.5); scene.add(d1);
+    const d2 = new THREE.DirectionalLight(0xdfe6ef, 0.9); d2.position.set(-0.6, 0.4, -0.7); scene.add(d2);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true; controls.dampingFactor = 0.08;
@@ -94,12 +112,13 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
       obj.position.sub(center); // 原点中心へ
-      radius = Math.max(size.x, size.y, size.z) * 0.5 || 1;
+      radius = size.length() * 0.5 || 1; // 全体を包む球
       fit();
     };
     const fit = () => {
-      const fov = (camera.fov * Math.PI) / 180;
-      const dist = (radius / Math.sin(fov / 2)) * 1.2;
+      // 縦長の画面（スマホ・縦持ちiPad）では横の画角の方が狭いので、狭い方に合わせる
+      const half = Math.tan((camera.fov * Math.PI) / 360) * Math.min(1, camera.aspect);
+      const dist = (radius / Math.sin(Math.atan(half))) * 0.95;
       camera.near = Math.max(dist / 1000, 0.01);
       camera.far = dist * 1000;
       camera.updateProjectionMatrix();
@@ -117,7 +136,10 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
       if (viewHelper.animating) viewHelper.update(delta);
       controls.update();
       renderer.render(scene, camera);
+      // 軸は建物の絵に重ねて描く。自動消去を切らないと、建物ごと消えて真っ黒になる。
+      renderer.autoClear = false;
       viewHelper.render(renderer);
+      renderer.autoClear = true;
     };
     animate();
 
@@ -154,11 +176,20 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
       glbUrl,
       (gltf) => {
         if (disposed) return;
-        const mat = greyMat();
+        const grey = steel({ color: GREY });
+        const colors = new Map<THREE.Material, THREE.Material>();
+        const looks: Look[] = [];
         gltf.scene.traverse((o) => {
           const mesh = o as THREE.Mesh;
-          if (mesh.isMesh) { mesh.material = mat; disposables.push(mesh.geometry as THREE.BufferGeometry); }
+          if (!mesh.isMesh) return;
+          const src = mesh.material as THREE.MeshStandardMaterial;
+          let color = colors.get(src);
+          if (!color) { color = steel({ color: src.color, transparent: src.transparent, opacity: src.opacity }); colors.set(src, color); }
+          looks.push({ mesh, grey, color });
+          disposables.push(mesh.geometry as THREE.BufferGeometry);
         });
+        looksRef.current = looks;
+        applyLook(looks, coloredRef.current);
         three.scene.add(gltf.scene);
         three.frame(gltf.scene);
         setPhase('done');
@@ -207,17 +238,22 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
         try {
           three = initThree(host);
           const model = new THREE.Group();
-          const mat = greyMat();
+          const grey = steel({ color: GREY });
+          const looks: Look[] = [];
           for (const g of (msg.groups ?? [])) {
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
             geom.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
             geom.setIndex(new THREE.BufferAttribute(g.indices, 1));
-            model.add(new THREE.Mesh(geom, mat));
+            const [cr, cg, cb, ca] = g.color;
+            const mesh = new THREE.Mesh(geom, grey);
+            looks.push({ mesh, grey, color: steel({ color: new THREE.Color(cr, cg, cb), transparent: ca < 0.98, opacity: ca }) });
+            model.add(mesh);
             disposables.push(geom);
           }
-          // 向き補正（回転前のボックスで高さ軸を判定）
-          orientGroupByBox(model, new THREE.Box3().setFromObject(model));
+          looksRef.current = looks;
+          applyLook(looks, coloredRef.current);
+          // web-ifc は常に Y が上で出力するので、向きの補正は不要。
           three.scene.add(model);
           three.frame(model);
           setPhase('done');
@@ -245,6 +281,7 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
         <span className="font-bold text-sm text-gray-800 truncate">{name}</span>
         <span className="text-[11px] text-gray-400 hidden sm:inline">3Dモデル</span>
         <div className="ml-auto flex items-center gap-2">
+          <button className={btn} onClick={toggleColor} disabled={phase !== 'done'} aria-pressed={colored}>{colored ? 'グレー表示' : '色分け'}</button>
           <button className={btn} onClick={() => fitRef.current()} disabled={phase !== 'done'}>全体表示</button>
           <a href={url} download={name} className={btn}><Icon name="download" size={15} /> 保存</a>
           <button onClick={onClose} className={btn}><Icon name="close" size={15} /> 閉じる</button>
@@ -257,9 +294,24 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
         {waiting && !error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-200 gap-3 px-6 text-center">
             <Icon name="spinner" size={28} className="animate-spin" />
-            <div className="text-sm">3Dモデルを準備中…（初回のみ・サーバーで変換しています）</div>
-            <div className="text-xs text-gray-400">完了すると自動で表示されます。大きいモデルは数分かかります。</div>
-            <button className={btn} onClick={() => setUseFallback(true)}>今すぐ表示（変換を待たず直接開く・重い）</button>
+            <div className="text-sm">
+              {job && job.waiting > 0 ? `順番待ちです（あと${job.waiting}件）` : `3Dモデルを準備中… ${job ? `${job.progress}%` : ''}`}
+            </div>
+            <div className="w-64 h-2 rounded-full bg-gray-700 overflow-hidden">
+              <div className="h-full rounded-full" style={{ width: `${job?.progress ?? 0}%`, background: 'var(--accent-blue, #2563eb)', transition: 'width .2s' }} />
+            </div>
+            <div className="text-xs text-gray-400">準備は最初の1回だけです。閉じてもサーバーで続き、終われば次からすぐ開きます。</div>
+          </div>
+        )}
+
+        {failed && !useFallback && !glbUrl && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-200 gap-3 px-6 text-center">
+            <div className="text-sm">3Dモデルの準備に失敗しました。</div>
+            <div className="flex gap-2">
+              <button className={btn} onClick={retryConversion}>もう一度準備する</button>
+              <button className={btn} onClick={() => setUseFallback(true)}>この端末で直接開く</button>
+            </div>
+            <div className="text-xs text-gray-400">直接開く場合は数分かかります（PC推奨）</div>
           </div>
         )}
 
@@ -276,7 +328,7 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
                 <div className="h-full rounded-full" style={{ width: `${pct}%`, background: 'var(--accent-blue, #2563eb)', transition: 'width .2s' }} />
               </div>
             )}
-            {useFallback && <div className="text-xs text-gray-400">変換前のため直接解析中（PC推奨）</div>}
+            {useFallback && <div className="text-xs text-gray-400">この端末で直接解析しています（PC推奨）</div>}
           </div>
         )}
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { one, query, run } from '@/lib/db';
 import { deleteFile } from '@/lib/storage';
+import { filesOf } from '@/lib/ifcModel';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema';
 
@@ -96,8 +97,8 @@ export async function DELETE(req: NextRequest) {
     // 配下のファイルを削除（ファイル本体も）。scope（資料/IFC）に属する種別だけを対象にする。
     // 資料タブの削除で IFC を消したり、その逆が起きないようにする。
     const kindCond = scope === 'ifc' ? "kind = 'ifc'" : "kind <> 'ifc'";
-    const docs = await query<{ id: number; file_path: string; subfolder: string | null }>(
-      `select id, file_path, subfolder from documents
+    const docs = await query<{ id: number; kind: string; file_path: string; model_path: string | null; subfolder: string | null }>(
+      `select id, kind, file_path, model_path, subfolder from documents
         where coalesce(project_name, '') = coalesce($1, '') and ${kindCond}`,
       [projectName],
     );
@@ -105,8 +106,7 @@ export async function DELETE(req: NextRequest) {
     for (const d of docs) {
       if (!under(d.subfolder)) continue;
       await run('delete from documents where id = $1', [d.id]);
-      const name = d.file_path.split('/').pop();
-      if (name) await deleteFile(name);
+      for (const name of filesOf(d)) await deleteFile(name);
       removed++;
     }
 

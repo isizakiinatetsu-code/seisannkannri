@@ -98,28 +98,6 @@ services:
         condition: service_healthy
     command: sh -c "npm ci && node scripts/import-delivered-from-sheet.mjs"
 
-  # 既存IFC(アップロード時にGLB化されていない古い分)を一括でGLBへ事前変換する。
-  # 実行後は既存IFCも新規同様に数秒で開ける。通常の up では起動しない。
-  #   docker compose -f docker-compose.lan.yml --profile convert-ifc run --rm convert-ifc
-  #   全件作り直す場合: 上記に -e FORCE=1 を付ける
-  convert-ifc:
-    profiles: ["convert-ifc"]
-    image: node:22-alpine
-    working_dir: /repo
-    volumes:
-      - .:/repo
-      - /repo/node_modules
-      - slips-data:/data/slips       # IFC本体とGLBの保存先（appと同じボリューム）
-    environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-nouhin}:${POSTGRES_PASSWORD:-nouhin}@db:5432/${POSTGRES_DB:-nouhin}
-      IMAGE_DIR: /data/slips
-      IFC_CONVERT_HEAP_MB: ${IFC_CONVERT_HEAP_MB:-6144}
-      FORCE: ${FORCE:-}
-    depends_on:
-      db:
-        condition: service_healthy
-    command: sh -c "npm ci && node scripts/convert-existing-ifc.mjs"
-
 volumes:
   db-data:
   slips-data:

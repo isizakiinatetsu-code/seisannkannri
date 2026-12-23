@@ -2,29 +2,38 @@ import { NextRequest, NextResponse } from 'next/server';
 import { one } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { ensureDocumentsSchema } from '@/lib/documentsSchema';
+import { conversionProgress, ensureIfcConversion } from '@/lib/ifcConvertQueue';
+import type { IfcModelRow } from '@/lib/ifcModel';
 
-// IFCの事前変換(GLB)の状況を返す。ビューアが「変換中…」の間ポーリングし、ready になったらGLBを読む。
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
+// IFCの事前変換(GLB)の状況。
+// GET : ビューアが「準備中」の間ポーリングする。中断されていた変換はここで再開する。
+// POST: 失敗した変換をもう一度行う。
+async function handle(req: NextRequest, params: Promise<{ id: string }>, retry: boolean) {
   const denied = await requireUser(req);
   if (denied) return denied;
-  const { id } = await params;
-  const docId = Number(id);
+  const docId = Number((await params).id);
   if (!Number.isInteger(docId) || docId <= 0) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
   try {
     await ensureDocumentsSchema();
-    const row = await one<{ model_status: string | null; model_path: string | null }>(
-      'select model_status, model_path from documents where id = $1',
+    const row = await one<IfcModelRow & { id: number }>(
+      'select id, kind, file_path, model_status, model_path from documents where id = $1',
       [docId],
     );
     if (!row) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    return NextResponse.json({ model_status: row.model_status, model_path: row.model_path });
+    await ensureIfcConversion(row, retry);
+    return NextResponse.json({
+      model_status: row.model_status,
+      model_path: row.model_path,
+      ...conversionProgress(docId),
+    });
   } catch (e) {
     console.error(e);
     return NextResponse.json({ error: `${e}` }, { status: 500 });
   }
 }
+
+type Ctx = { params: Promise<{ id: string }> };
+export const GET = (req: NextRequest, { params }: Ctx) => handle(req, params, false);
+export const POST = (req: NextRequest, { params }: Ctx) => handle(req, params, true);
