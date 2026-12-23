@@ -29,6 +29,26 @@ export function needsConversion(row: IfcModelRow): boolean {
   return !(row.model_status === 'ready' && fileNameOf(row.model_path ?? '') === glbNameFor(fileNameOf(row.file_path)));
 }
 
+/** /api/documents/[id]/status の応答 */
+export interface ModelStatus {
+  model_status?: string | null;
+  model_path?: string | null;
+  progress?: number; // 変換中・順番待ちのときだけ入る
+  waiting?: number;
+}
+
+export type RebuildState =
+  | { kind: 'running'; progress: number; waiting: number }
+  | { kind: 'ready'; path: string }
+  | { kind: 'stopped' };
+
+/** 旧版のモデル(currentUrl)を開いている間に、サーバーでの作り直しがどうなっているか。 */
+export function rebuildState(currentUrl: string, s: ModelStatus): RebuildState {
+  if (s.model_status === 'ready' && s.model_path && s.model_path !== currentUrl) return { kind: 'ready', path: s.model_path };
+  if (s.progress !== undefined) return { kind: 'running', progress: s.progress, waiting: s.waiting ?? 0 };
+  return { kind: 'stopped' };
+}
+
 /** 資料を消すときに一緒に消すファイル名（本体と、変換済みGLB）。 */
 export function filesOf(row: { kind: string; file_path: string; model_path: string | null }): string[] {
   const own = fileNameOf(row.file_path);

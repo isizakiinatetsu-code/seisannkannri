@@ -8,6 +8,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import Icon from '@/components/Icon';
 import { describePart, productRange, type PartInfo, type PartTable } from '@/lib/ifcParts';
 import { createHighlight, createPicker, withHighlight, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
+import { rebuildState, type ModelStatus, type RebuildState } from '@/lib/ifcModel';
 
 // IFC（BIM 3Dモデル）をシステム内で3D表示する。
 // 「事前変換したGLB」を読む（軽量・iPadでも数秒で開く）。まだ無ければサーバーの変換を待つ。
@@ -20,9 +21,7 @@ interface Props {
   url: string; // IFCの配信URL（フォールバック用）
   name: string;
   onClose: () => void;
-  docId?: number; // 変換状況のポーリング用
-  modelPath?: string | null; // 変換済みGLBの配信URL（/slips/doc_...glb）
-  modelStatus?: string | null; // null | 'pending' | 'ready' | 'failed'
+  docId?: number; // 変換済みモデルの問い合わせ用
 }
 
 type DoneGroup = { color: number[]; positions: Float32Array; normals: Float32Array; indices: Uint32Array };
@@ -38,7 +37,7 @@ function applyLook(looks: Look[], colored: boolean) {
   for (const l of looks) l.mesh.material = colored ? l.color : l.grey;
 }
 
-export default function IfcViewer({ url, name, onClose, docId, modelPath, modelStatus }: Props) {
+export default function IfcViewer({ url, name, onClose, docId }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const fitRef = useRef<() => void>(() => {});
   const [pct, setPct] = useState(0);
@@ -51,24 +50,29 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
   const tapRef = useRef<(x: number, y: number) => void>(() => {});
   const unselectRef = useRef<() => void>(() => {}); // 光っている部材を元に戻す
 
-  // 表示ソース: 変換済みならGLB、それ以外はサーバーの変換を待つ（ポーリング）。
-  const [glbUrl, setGlbUrl] = useState<string | null>(modelStatus === 'ready' && modelPath ? modelPath : null);
-  const [useFallback, setUseFallback] = useState(!docId && !glbUrl);
+  // 表示ソース: 開くたびにサーバーへ問い合わせ、変換済みならGLBを読む。まだなら変換を待つ（ポーリング）。
+  // 一覧が持っているパスは使わない。一覧を開いた後に作り直されると、古いモデルを開いてしまうため。
+  const [glbUrl, setGlbUrl] = useState<string | null>(null);
+  const [useFallback, setUseFallback] = useState(!docId);
   const [failed, setFailed] = useState(false);
   const [job, setJob] = useState<{ progress: number; waiting: number } | null>(null);
   const waiting = !glbUrl && !useFallback && !failed; // 変換中の待機表示
+  // 部材情報の無い旧版を開いてタップされたとき、作り直しの様子を案内する
+  const [rebuild, setRebuild] = useState<RebuildState | null>(null);
+  const oldModel = !!picked && !picked.info && !!glbUrl;
   const [phase, setPhase] = useState<'idle' | 'loading' | 'parsing' | 'building' | 'done' | 'error'>('idle');
 
   // --- 変換が終わるのを待つ。中断されていた変換は、この問い合わせでサーバーが再開する ---
   useEffect(() => {
-    if (!waiting || !docId) return;
+    if (!(waiting || oldModel) || !docId) return;
     let stop = false;
     const tick = async () => {
       try {
         const res = await fetch(`/api/documents/${docId}/status`, { cache: 'no-store' });
         if (!res.ok || stop) return;
-        const j = await res.json() as { model_status?: string | null; model_path?: string | null; progress?: number; waiting?: number };
+        const j = await res.json() as ModelStatus;
         if (stop) return;
+        if (glbUrl) { setRebuild(rebuildState(glbUrl, j)); return; }
         if (j.model_status === 'ready' && j.model_path) setGlbUrl(j.model_path);
         else if (j.model_status === 'failed') setFailed(true);
         else setJob(j.progress === undefined ? null : { progress: j.progress, waiting: j.waiting ?? 0 });
@@ -77,13 +81,19 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
     tick();
     const iv = setInterval(tick, 3000);
     return () => { stop = true; clearInterval(iv); };
-  }, [waiting, docId]);
+  }, [waiting, oldModel, glbUrl, docId]);
 
   async function retryConversion() {
     try {
       const res = await fetch(`/api/documents/${docId}/status`, { method: 'POST' });
-      if (res.ok) { setJob(null); setFailed(false); }
+      if (res.ok) { setJob(null); setFailed(false); setRebuild(null); }
     } catch { /* 失敗表示のまま。もう一度押せる */ }
+  }
+
+  function openRebuilt(path: string) {
+    setPicked(null);
+    setRebuild(null);
+    setGlbUrl(path);
   }
 
   function closeInfo() {
@@ -336,10 +346,30 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
         {picked && phase === 'done' && (
           <div className="absolute inset-x-2 bottom-2 max-h-[42%] sm:inset-x-auto sm:bottom-auto sm:top-3 sm:right-3 sm:w-64 sm:max-h-[calc(100%-160px)] overflow-y-auto bg-white text-gray-800 rounded-xl shadow-lg border border-gray-200 p-3 flex flex-col gap-3">
             <div className="flex items-start justify-between gap-2">
-              <span className="font-bold text-base leading-snug break-all">{picked.info ? picked.info.title : '部材情報がありません'}</span>
+              <span className="font-bold text-base leading-snug break-all">{picked.info ? picked.info.title : '部材情報がまだありません'}</span>
               <button onClick={closeInfo} aria-label="部材情報を閉じる" className="p-1 text-gray-400 hover:text-gray-700 flex-shrink-0"><Icon name="close" size={15} /></button>
             </div>
-            {!picked.info && <div className="text-xs text-gray-500">部材情報の準備がまだのモデルです。少し待ってから、一覧から開き直してください。</div>}
+            {!picked.info && (
+              <div className="text-xs text-gray-600 flex flex-col items-start gap-2">
+                {useFallback ? 'この端末で直接開いたモデルでは、部材情報を表示できません。'
+                  : rebuild?.kind === 'ready' ? (
+                    <>
+                      部材情報つきのモデルができました。
+                      <button className={btn} onClick={() => openRebuilt(rebuild.path)}>新しいモデルを開く</button>
+                    </>
+                  ) : rebuild?.kind === 'stopped' ? (
+                    <>
+                      部材情報つきのモデルを作れませんでした。
+                      <button className={btn} onClick={retryConversion}>もう一度作る</button>
+                    </>
+                  ) : (
+                    <>
+                      <span>部材情報つきのモデルをサーバーで作っています。IFCの入れ直しは不要です。</span>
+                      {rebuild && <span className="font-bold">{rebuild.waiting > 0 ? `順番待ち（あと${rebuild.waiting}件）` : `${rebuild.progress}%`}</span>}
+                    </>
+                  )}
+              </div>
+            )}
             {picked.info?.sections.map((sec) => (
               <div key={sec.title}>
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-gray-500 mb-1">
@@ -363,13 +393,15 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
         {waiting && !error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-200 gap-3 px-6 text-center">
             <Icon name="spinner" size={28} className="animate-spin" />
-            <div className="text-sm">
-              {job && job.waiting > 0 ? `順番待ちです（あと${job.waiting}件）` : `3Dモデルを準備中… ${job ? `${job.progress}%` : ''}`}
-            </div>
-            <div className="w-64 h-2 rounded-full bg-gray-700 overflow-hidden">
-              <div className="h-full rounded-full" style={{ width: `${job?.progress ?? 0}%`, background: 'var(--accent-blue, #2563eb)', transition: 'width .2s' }} />
-            </div>
-            <div className="text-xs text-gray-400">準備は最初の1回だけです。閉じてもサーバーで続き、終われば次からすぐ開きます。</div>
+            {!job ? <div className="text-sm">3Dモデルを読み込み中...</div> : (
+              <>
+                <div className="text-sm">{job.waiting > 0 ? `順番待ちです（あと${job.waiting}件）` : `3Dモデルを準備中… ${job.progress}%`}</div>
+                <div className="w-64 h-2 rounded-full bg-gray-700 overflow-hidden">
+                  <div className="h-full rounded-full" style={{ width: `${job.progress}%`, background: 'var(--accent-blue, #2563eb)', transition: 'width .2s' }} />
+                </div>
+                <div className="text-xs text-gray-400">準備は最初の1回だけです。閉じてもサーバーで続き、終われば次からすぐ開きます。</div>
+              </>
+            )}
           </div>
         )}
 
