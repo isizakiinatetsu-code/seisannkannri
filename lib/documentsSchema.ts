@@ -50,6 +50,17 @@ create table if not exists document_annotations (
   unique (document_id, user_id)
 );
 create index if not exists idx_docannot_doc_user on document_annotations (document_id, user_id);
+
+-- DXF図面に残した「自分用の計測」。書き込みと同じく本人だけが見え、原本のDXFには反映しない。
+-- 1件1行にして、PCとiPadなど同じIDの別端末から同時に使っても互いの計測を消さないようにする。
+create table if not exists document_measures (
+  id          bigint generated always as identity primary key,
+  document_id bigint not null references documents (id) on delete cascade,
+  user_id     bigint not null,            -- 計測した本人（app_users.id）
+  data        jsonb not null,             -- lib/cadMeasure.ts の Measure（図面座標）
+  created_at  timestamptz not null default now()
+);
+create index if not exists idx_docmeasures_doc_user on document_measures (document_id, user_id);
 `;
 
 /**

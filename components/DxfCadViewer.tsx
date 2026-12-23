@@ -2,15 +2,20 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DxfViewer as DxfViewerType } from 'dxf-viewer';
 import Icon from '@/components/Icon';
-import { collectCircles, nearestCircle, slopeOf, type Circle } from '@/lib/cadMeasure';
+import {
+  MODE_POINTS, angleOf, collectCircles, lengthOf, measureText, mm1, nearestCircle, ratioText, slopeOf,
+  type Circle, type Measure, type MeasureMode, type Pt,
+} from '@/lib/cadMeasure';
 
 // DXFを本物のCADビューア（dxf-viewer / WebGL）でシステム内表示する。
 // デザインはこのアプリの画像/PDFビューア(MediaViewer)と同じ作法に揃える。
 // - 指のピンチで拡大、1本指のドラッグで移動。PCはホイールで拡大・ドラッグで移動。
 // - 「計測」で 寸法・水平・垂直・半径/直径・角度・勾配 を測れる。
+// - 測った結果は「図面に残す」で保存でき、次に開いたときも表示される（本人だけに見える）。
 // - 文字・寸法は日本語対応フォント(IPAexゴシック)で表示。文字コードは自動判定。
 
 interface Props {
+  docId: number; // 残した計測の保存先
   url: string;
   name: string;
   onClose: () => void;
@@ -233,21 +238,84 @@ function footOnLine(px: number, py: number, s: Seg): { x: number; y: number } {
   return { x: s.x1 + t * vx, y: s.y1 + t * vy };
 }
 
-type MeasureMode = 'dist' | 'horiz' | 'vert' | 'radius' | 'angle' | 'slope';
-// 計測の種類。points=必要な点数、hints=次に何を指すかの案内（置いた点数の順）、icon=24x24の線画
-const MODES: { key: MeasureMode; label: string; points: number; hints: string[]; icon: string }[] = [
-  { key: 'dist', label: '寸法', points: 2, hints: ['1点目：線や点を指す', '2点目：対辺や点を指す（線上は垂線）'], icon: 'M4 5v14M20 5v14M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3' },
-  { key: 'horiz', label: '水平', points: 2, hints: ['1点目を指す', '2点目を指す（横方向の距離）'], icon: 'M4 4v9M20 9v4M4 18h16M7 15l-3 3 3 3M17 15l3 3-3 3' },
-  { key: 'vert', label: '垂直', points: 2, hints: ['1点目を指す', '2点目を指す（縦方向の距離）'], icon: 'M4 4h9M9 20h4M18 4v16M15 7l3-3 3 3M15 17l3 3 3-3' },
-  { key: 'radius', label: '半径・直径', points: 1, hints: ['円・円弧の線を指す'], icon: 'M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 12l5.6-5.6M10 12h4M12 10v4' },
-  { key: 'angle', label: '角度', points: 3, hints: ['1点目（辺の先）', '2点目（角の頂点）', '3点目（辺の先）'], icon: 'M15 4L4 19h16M9 12.2a9 9 0 0 1 4 6.8' },
-  { key: 'slope', label: '勾配', points: 2, hints: ['1点目：傾いた線の上を指す', '2点目：同じ線の離れた所を指す'], icon: 'M3 19h18V8zM17 19v-4h4' },
+// 計測の種類。hints=次に何を指すかの案内（置いた点数の順）、icon=24x24の線画
+const MODES: { key: MeasureMode; label: string; hints: string[]; icon: string }[] = [
+  { key: 'dist', label: '寸法', hints: ['1点目：線や点を指す', '2点目：対辺や点を指す（線上は垂線）'], icon: 'M4 5v14M20 5v14M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3' },
+  { key: 'horiz', label: '水平', hints: ['1点目を指す', '2点目を指す（横方向の距離）'], icon: 'M4 4v9M20 9v4M4 18h16M7 15l-3 3 3 3M17 15l3 3-3 3' },
+  { key: 'vert', label: '垂直', hints: ['1点目を指す', '2点目を指す（縦方向の距離）'], icon: 'M4 4h9M9 20h4M18 4v16M15 7l3-3 3 3M15 17l3 3 3-3' },
+  { key: 'radius', label: '半径・直径', hints: ['円・円弧の線を指す'], icon: 'M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 12l5.6-5.6M10 12h4M12 10v4' },
+  { key: 'angle', label: '角度', hints: ['1点目（辺の先）', '2点目（角の頂点）', '3点目（辺の先）'], icon: 'M15 4L4 19h16M9 12.2a9 9 0 0 1 4 6.8' },
+  { key: 'slope', label: '勾配', hints: ['1点目：傾いた線の上を指す', '2点目：同じ線の離れた所を指す'], icon: 'M3 19h18V8zM17 19v-4h4' },
 ];
 const modeOf = (m: MeasureMode) => MODES.find((x) => x.key === m)!;
 type SnapKind = 'point' | 'perp' | 'online' | 'ortho-h' | 'ortho-v' | 'free';
 
-// 半径・直径は小数1桁まで（整数なら小数を付けない）
-const mm1 = (v: number) => Number(v.toFixed(1)).toLocaleString();
+// 画面での表示変換。図面座標 → キャンバス画素(CSS px)
+interface XForm { ox: number; oy: number; s0x: number; s0y: number; ex: number; ey: number }
+interface Px { cx: number; cy: number }
+const toPx = (f: XForm, p: Pt): Px => ({ cx: (p.x - f.ox - f.s0x) / f.ex, cy: (p.y - f.oy - f.s0y) / f.ey });
+
+interface SavedMeasure { id: string; data: Measure } // id は bigint なので文字列で届く
+const LIVE = '#2563eb', SAVED = '#f59e0b', SELECTED = '#fb7185';
+
+// 計測1件の線を描く。測っている途中（点が足りない）でも、置いた分だけ描く。
+function MeasureShape({ m, f, color, label }: { m: Measure; f: XForm; color: string; label?: 'always' | 'fit' }) {
+  const p = m.points.map((q) => toPx(f, q));
+  const line = (a: Px, b: Px, width: number, dash?: string) => (
+    <line x1={a.cx} y1={a.cy} x2={b.cx} y2={b.cy} strokeWidth={width} strokeDasharray={dash} />
+  );
+  const mid = (a: Px, b: Px): Px => ({ cx: (a.cx + b.cx) / 2, cy: (a.cy + b.cy) / 2 });
+  let shape: React.ReactNode = null;
+  let at: Px | null = null; // 数値を出す位置
+  let size = 0; // 画面上の大きさ(px)
+  if (m.mode === 'radius') {
+    if (m.circle && p[0]) {
+      const c = toPx(f, m.circle), rad = m.circle.r / Math.abs(f.ex);
+      shape = (
+        <>
+          <circle cx={c.cx} cy={c.cy} r={rad} strokeWidth={2} strokeDasharray="6 4" />
+          {line(c, p[0], 2)}
+          <path d={`M ${c.cx - 6} ${c.cy} h 12 M ${c.cx} ${c.cy - 6} v 12`} strokeWidth={2} />
+        </>
+      );
+      at = mid(c, p[0]); size = rad * 2;
+    }
+  } else if (p.length >= 2) {
+    const [a, b, c] = p;
+    size = Math.hypot(b.cx - a.cx, b.cy - a.cy);
+    at = mid(a, b);
+    if (m.mode === 'dist') shape = line(a, b, 2, '6 4');
+    else if (m.mode === 'angle') {
+      shape = <>{line(b, a, 2, '6 4')}{c && line(b, c, 2, '6 4')}</>;
+      at = b;
+    } else {
+      // 水平・垂直: 測った方向に寸法線、もう一方へは補助線 / 勾配: 三角形で傾きを示す
+      const corner = m.mode === 'vert' ? { cx: a.cx, cy: b.cy } : { cx: b.cx, cy: a.cy };
+      const isSlope = m.mode === 'slope';
+      shape = <>{line(a, corner, isSlope ? 1 : 2, isSlope ? '3 4' : undefined)}{line(corner, b, 1, '3 4')}{isSlope && line(a, b, 2)}</>;
+      if (!isSlope) at = mid(a, corner);
+    }
+  }
+  if (!shape) return null;
+  // 縮小表示で文字だけが重なって読めなくなるのを防ぐため、小さすぎるものは文字を出さない
+  const text = label && (label === 'always' || size >= 24) ? measureText(m) : '';
+  return (
+    <>
+      <g stroke={color} fill="none">{shape}</g>
+      {text && at && (
+        <text x={at.cx + 6} y={at.cy - 6} fill={color} fontSize={13} fontWeight={700} stroke="#111317" strokeWidth={4} style={{ paintOrder: 'stroke' }}>{text}</text>
+      )}
+    </>
+  );
+}
+
+function ModeIcon({ mode, size }: { mode: MeasureMode; size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0" aria-hidden="true">
+      <path d={modeOf(mode).icon} />
+    </svg>
+  );
+}
 
 function BigValue({ label, value, unit }: { label: string; value: string; unit: string }) {
   return (
@@ -258,7 +326,7 @@ function BigValue({ label, value, unit }: { label: string; value: string; unit: 
   );
 }
 
-export default function DxfCadViewer({ url, name, onClose }: Props) {
+export default function DxfCadViewer({ docId, url, name, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<DxfViewerType | null>(null);
   const [loading, setLoading] = useState(true);
@@ -269,7 +337,13 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
   const [hover, setHover] = useState<MPoint | null>(null); // カーソル追従のプレビュー点
   // 現在の表示(拡大・移動)を表すアフィン変換。viewChanged のたびに更新し、描画はこれだけを使う
   // （描画中にビューアのrefを読まないため、ワールド→画素の変換をstateに持たせる）。
-  const [xform, setXform] = useState<{ ox: number; oy: number; s0x: number; s0y: number; ex: number; ey: number } | null>(null);
+  const [xform, setXform] = useState<XForm | null>(null);
+  // 図面に残した計測（本人だけのもの）
+  const [saved, setSaved] = useState<SavedMeasure[]>([]);
+  const [savedError, setSavedError] = useState(false);
+  const [showSaved, setShowSaved] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const snapRef = useRef<{ x: number; y: number }[]>([]);
   const segRef = useRef<Seg[]>([]);
   const circleRef = useRef<Circle[]>([]);
@@ -334,18 +408,50 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
     if (b) v.FitView(b.minX - o.x, b.maxX - o.x, b.minY - o.y, b.maxY - o.y);
   }
 
-  // ワールド座標(dx,dy)を、保持している表示変換(xform)でキャンバス画素(CSS px)へ変換する。
-  // xform は viewChanged のたびに readXform() で更新するので、拡大・移動しても追従する。
-  // （描画中はこの純粋計算のみ。ビューアのrefは読まない。）
-  function project(dx: number, dy: number): { cx: number; cy: number } | null {
-    if (!xform) return null;
-    const cx = (dx - xform.ox - xform.s0x) / xform.ex;
-    const cy = (dy - xform.oy - xform.s0y) / xform.ey;
-    return { cx, cy };
-  }
-
   // プレビュー描画のrAFは、閉じるときに後片付けする
   useEffect(() => () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); }, []);
+
+  // 残した計測を読み込む
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch(`/api/documents/${docId}/measures`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json() as { measures: SavedMeasure[] };
+        // 読み込み中に残した分があれば、それも残す
+        if (alive) setSaved((prev) => [...d.measures, ...prev.filter((x) => !d.measures.some((y) => y.id === x.id))]);
+      } catch { if (alive) setSavedError(true); }
+    })();
+    return () => { alive = false; };
+  }, [docId]);
+
+  async function keepMeasure(m: Measure) {
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/documents/${docId}/measures`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(m),
+      });
+      const d = await res.json().catch(() => ({})) as { measure?: SavedMeasure; error?: string };
+      if (!res.ok || !d.measure) { alert(d.error ?? '計測を残せませんでした'); return; }
+      const added = d.measure;
+      setSaved((prev) => [...prev, added]);
+      setShowSaved(true);
+      setPoints([]); setHover(null); // 続けて次を測れるようにする
+    } catch {
+      alert('計測を残せませんでした。通信環境を確認してください。');
+    } finally { setSaving(false); }
+  }
+
+  async function removeMeasure(id: string) {
+    try {
+      const res = await fetch(`/api/documents/${docId}/measures?measure=${id}`, { method: 'DELETE' });
+      if (!res.ok) { alert('計測を消せませんでした'); return; }
+      setSaved((prev) => prev.filter((x) => x.id !== id));
+    } catch {
+      alert('計測を消せませんでした。通信環境を確認してください。');
+    }
+  }
 
   function toggleMeasure() {
     setPoints([]); setHover(null);
@@ -469,7 +575,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
           const c = rectPt(e);
           const p = resolve(c.cx, c.cy);
           if (p) {
-            const max = modeOf(modeRef.current).points;
+            const max = MODE_POINTS[modeRef.current];
             setPoints((prev) => (prev.length >= max ? [p] : [...prev, p]));
             setHover(null);
           }
@@ -497,8 +603,9 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
   // 拡大・移動(viewChanged)のたびに、現在の表示変換(xform)を取り込んで計測線を描き直す。
   // 点はワールド座標(dx,dy)で保持し、描画は xform で画素へ変換するので、計測位置が図面に
   // ぴったり貼り付いたまま追従する（ズレ防止）。
+  const overlay = measuring || saved.length > 0; // 図面の上に何か描くか
   useEffect(() => {
-    if (!measuring || loading || error) return;
+    if (!overlay || loading || error) return;
     const v = viewerRef.current;
     if (!v) return;
     const readXform = () => {
@@ -508,7 +615,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
       const sy = v.CanvasToSceneCoord(0, 1);
       setXform({ ox: o.x, oy: o.y, s0x: s0.x, s0y: s0.y, ex: (sx.x - s0.x) || 1, ey: (sy.y - s0.y) || 1 });
     };
-    readXform(); // 計測開始時に一度取り込む
+    readXform(); // 描き始めに一度取り込む
     let raf = 0;
     const onViewChanged = () => {
       if (raf) cancelAnimationFrame(raf);
@@ -519,40 +626,30 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
       if (raf) cancelAnimationFrame(raf);
       try { v.Unsubscribe('viewChanged', onViewChanged); } catch { /* ignore */ }
     };
-  }, [measuring, loading, error]);
+  }, [overlay, loading, error]);
 
   // 計測の確定点＋プレビュー点を合わせた「実効的な点列」。ライブ表示に使う。
   const effPoints: MPoint[] = (() => {
-    const max = modeOf(mode).points;
+    const max = MODE_POINTS[mode];
     if (points.length < max && hover) return [...points, hover];
     return points;
   })();
 
-  const distance = effPoints.length !== 2 ? null
-    : mode === 'dist' ? Math.hypot(effPoints[1].dx - effPoints[0].dx, effPoints[1].dy - effPoints[0].dy)
-    : mode === 'horiz' ? Math.abs(effPoints[1].dx - effPoints[0].dx)
-    : mode === 'vert' ? Math.abs(effPoints[1].dy - effPoints[0].dy)
-    : null;
+  // いま測っているもの（保存データと同じ形）。done=必要な点が全部置かれた
+  const live: Measure = {
+    mode,
+    points: effPoints.map((p) => ({ x: p.dx, y: p.dy })),
+    circle: mode === 'radius' && effPoints[0]?.circle ? { x: effPoints[0].circle.x, y: effPoints[0].circle.y, r: effPoints[0].circle.r } : undefined,
+  };
+  const done = points.length === MODE_POINTS[mode];
+  const [p0, p1] = live.points;
+  const distance = lengthOf(live);
   // 横(ΔX)・縦(ΔY) の差。直角（水平・垂直）かが一目で分かるように表示する。
-  const delta = mode === 'dist' && effPoints.length === 2
-    ? { dx: Math.abs(effPoints[1].dx - effPoints[0].dx), dy: Math.abs(effPoints[1].dy - effPoints[0].dy) }
-    : null;
+  const delta = mode === 'dist' && p0 && p1 ? { dx: Math.abs(p1.x - p0.x), dy: Math.abs(p1.y - p0.y) } : null;
   const liveKind = effPoints.length === 2 ? effPoints[1].kind : undefined;
-  const slope = mode === 'slope' && effPoints.length === 2
-    ? slopeOf({ x: effPoints[0].dx, y: effPoints[0].dy }, { x: effPoints[1].dx, y: effPoints[1].dy })
-    : null;
-  const circle = mode === 'radius' ? effPoints[0]?.circle ?? null : null;
-
-  // 角度（2点目＝頂点としたときの内角, 0〜180°）
-  const angle = (() => {
-    if (mode !== 'angle' || effPoints.length < 3) return null;
-    const [a, b, c] = effPoints;
-    const a1 = Math.atan2(a.dy - b.dy, a.dx - b.dx);
-    const a2 = Math.atan2(c.dy - b.dy, c.dx - b.dx);
-    let deg = Math.abs(a1 - a2) * 180 / Math.PI;
-    if (deg > 180) deg = 360 - deg;
-    return deg;
-  })();
+  const slope = mode === 'slope' && p0 && p1 ? slopeOf(p0, p1) : null;
+  const circle = live.circle;
+  const angle = angleOf(live);
 
   // このアプリのビューア(MediaViewer)と同じボタン作法（白ヘッダー＋淡いボタン）
   const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700 hover:bg-gray-50';
@@ -581,24 +678,20 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
         {/* 計測モードのプレビュー層。入力は透過（pointer-events:none）し、タップ/移動/拡大は
             dxf-viewer のキャンバスが直接受け取る（＝計測中もズーム・移動できる）。点を置く処理は
             上の useEffect がキャンバスに付けたリスナーで行う。 */}
-        {measuring && !loading && !error && (
+        {overlay && xform && !loading && !error && (
           <div className="absolute inset-0 pointer-events-none">
             <svg className="absolute inset-0 w-full h-full">
-              {(() => {
-                // 点はワールド座標(dx,dy)で保持。描画時に現在の表示倍率へ変換するので、
+              {/* 残した計測。一覧で選んだものは色を変えて手前に描く */}
+              {showSaved && [...saved].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId)).map((x) => (
+                <MeasureShape key={x.id} m={x.data} f={xform} color={x.id === selectedId ? SELECTED : SAVED} label={x.id === selectedId ? 'always' : 'fit'} />
+              ))}
+              {measuring && (() => {
+                // 点は図面座標(dx,dy)で保持。描画時に現在の表示倍率へ変換するので、
                 // 拡大・移動しても計測線が図面にぴったり貼り付いたまま追従する。
-                const sp = effPoints.map((p) => {
-                  const q = project(p.dx, p.dy);
-                  return { cx: q ? q.cx : p.cx, cy: q ? q.cy : p.cy, kind: p.kind };
-                });
-                const max = modeOf(mode).points;
-                const cq = circle ? project(circle.x, circle.y) : null;
-                const circlePx = circle && cq && xform ? { ...cq, r: circle.r / Math.abs(xform.ex) } : null;
-                const anchorP = points.length > 0 && points.length < max ? points[points.length - 1] : null;
-                const aq = anchorP ? project(anchorP.dx, anchorP.dy) : null;
-                const anchor = anchorP ? (aq ?? { cx: anchorP.cx, cy: anchorP.cy }) : null;
-                const aligned = liveKind === 'perp' || liveKind === 'ortho-h' || liveKind === 'ortho-v';
-                const col = aligned ? '#16a34a' : '#2563eb';
+                const sp = effPoints.map((p) => ({ ...toPx(xform, { x: p.dx, y: p.dy }), kind: p.kind }));
+                const last = points[points.length - 1];
+                const anchor = last && !done ? toPx(xform, { x: last.dx, y: last.dy }) : null;
+                const aligned = mode === 'dist' && (liveKind === 'perp' || liveKind === 'ortho-h' || liveKind === 'ortho-v');
                 return (
                   <>
                     {/* 整列ガイド: 確定した直前の点を通る水平・垂直の補助線（直角が分かるように） */}
@@ -609,36 +702,8 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
                       </g>
                     )}
 
-                    {/* 計測線（距離=2点 / 角度=頂点から両側）。整列・垂直時は緑で強調 */}
-                    {mode === 'dist' && sp.length === 2 && (
-                      <line x1={sp[0].cx} y1={sp[0].cy} x2={sp[1].cx} y2={sp[1].cy} stroke={col} strokeWidth={2} strokeDasharray="6 4" />
-                    )}
-                    {/* 水平・垂直: 測っている方向に寸法線、もう一方へは補助線 / 勾配: 三角形で傾きを示す */}
-                    {(mode === 'horiz' || mode === 'vert' || mode === 'slope') && sp.length === 2 && (() => {
-                      const corner = mode === 'vert' ? { cx: sp[0].cx, cy: sp[1].cy } : { cx: sp[1].cx, cy: sp[0].cy };
-                      const isSlope = mode === 'slope';
-                      return (
-                        <g stroke="#2563eb" fill="none">
-                          <line x1={sp[0].cx} y1={sp[0].cy} x2={corner.cx} y2={corner.cy} strokeWidth={isSlope ? 1 : 2} strokeDasharray={isSlope ? '3 4' : undefined} />
-                          <line x1={corner.cx} y1={corner.cy} x2={sp[1].cx} y2={sp[1].cy} strokeWidth={1} strokeDasharray="3 4" />
-                          {isSlope && <line x1={sp[0].cx} y1={sp[0].cy} x2={sp[1].cx} y2={sp[1].cy} strokeWidth={2} />}
-                        </g>
-                      );
-                    })()}
-                    {/* 半径・直径: 拾った円と、中心から線までの半径 */}
-                    {circlePx && sp.length === 1 && (
-                      <g stroke="#2563eb" strokeWidth={2} fill="none">
-                        <circle cx={circlePx.cx} cy={circlePx.cy} r={circlePx.r} strokeDasharray="6 4" />
-                        <line x1={circlePx.cx} y1={circlePx.cy} x2={sp[0].cx} y2={sp[0].cy} />
-                        <path d={`M ${circlePx.cx - 6} ${circlePx.cy} h 12 M ${circlePx.cx} ${circlePx.cy - 6} v 12`} />
-                      </g>
-                    )}
-                    {mode === 'angle' && sp.length >= 2 && (
-                      <line x1={sp[1].cx} y1={sp[1].cy} x2={sp[0].cx} y2={sp[0].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
-                    )}
-                    {mode === 'angle' && sp.length === 3 && (
-                      <line x1={sp[1].cx} y1={sp[1].cy} x2={sp[2].cx} y2={sp[2].cy} stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" />
-                    )}
+                    {/* 計測線。整列・垂直時は緑で強調 */}
+                    <MeasureShape m={live} f={xform} color={aligned ? '#16a34a' : LIVE} />
 
                     {/* スナップ記号: □端点・⊥垂線・×線上・○その他 */}
                     {sp.map((p, i) => {
@@ -657,7 +722,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
 
         {/* 計測の情報バー（右サイド・縦）。数値が大きく常に同じ位置に出て見やすい。 */}
         {measuring && (
-          <div className="absolute top-3 right-3 w-56 max-w-[72vw] bg-white text-gray-800 rounded-xl shadow-lg border border-gray-200 p-3 flex flex-col gap-3">
+          <div className="absolute top-3 right-3 w-56 max-w-[72vw] max-h-[calc(100%-1.5rem)] overflow-y-auto bg-white text-gray-800 rounded-xl shadow-lg border border-gray-200 p-3 flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-gray-500">計測</span>
               <button onClick={() => { setPoints([]); setHover(null); }} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">やり直す</button>
@@ -668,7 +733,7 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
                 <button key={m.key} onClick={() => changeMode(m.key)} aria-pressed={mode === m.key}
                   className={`flex flex-col items-center gap-0.5 py-1.5 rounded-lg border text-[11px] font-medium ${mode === m.key ? 'text-white border-transparent' : 'text-gray-600 bg-white border-gray-300 hover:bg-gray-50'}`}
                   style={mode === m.key ? { background: 'var(--accent-blue)' } : undefined}>
-                  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={m.icon} /></svg>
+                  <ModeIcon mode={m.key} size={22} />
                   {m.label}
                 </button>
               ))}
@@ -705,11 +770,42 @@ export default function DxfCadViewer({ url, name, onClose }: Props) {
                 <BigValue label="勾配（水平からの角度）" value={slope.deg.toFixed(2)} unit="°" />
                 <div className="flex gap-3 text-xs text-gray-600">
                   <span>勾配 <b className="text-gray-800">{slope.percent === null ? '—（垂直）' : `${slope.percent.toFixed(2)}%`}</b></span>
-                  <span>比 <b className="text-gray-800">{slope.ratio === null ? '水平' : `1:${Number(slope.ratio.toFixed(2)).toLocaleString()}`}</b></span>
+                  <span>比 <b className="text-gray-800">{slope.ratio === null ? '水平' : ratioText(slope.ratio)}</b></span>
                 </div>
               </div>
             ) : (
               <div className="text-sm text-gray-500">{modeOf(mode).hints[points.length] ?? modeOf(mode).hints[0]}</div>
+            )}
+
+            {done && (
+              <button onClick={() => keepMeasure(live)} disabled={saving} className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-bold text-white disabled:opacity-50" style={{ background: 'var(--accent-blue)' }}>
+                <Icon name={saving ? 'spinner' : 'pin'} size={15} className={saving ? 'animate-spin' : ''} /> 図面に残す
+              </button>
+            )}
+
+            {/* 残した計測の一覧（本人だけに見える） */}
+            {savedError && <div className="text-[11px] text-red-600">残した計測を読み込めませんでした。開き直してください。</div>}
+            {saved.length > 0 && (
+              <div className="border-t border-gray-200 pt-2 flex flex-col gap-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-gray-500">残した計測（{saved.length}）</span>
+                  <button onClick={() => setShowSaved((v) => !v)} className="text-xs font-medium px-2 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50">{showSaved ? '隠す' : '表示'}</button>
+                </div>
+                {showSaved && (
+                  <ul className="max-h-40 overflow-y-auto flex flex-col">
+                    {saved.map((x) => (
+                      <li key={x.id} className={`flex items-center rounded-lg ${x.id === selectedId ? 'bg-rose-50' : ''}`}>
+                        <button onClick={() => setSelectedId((v) => (v === x.id ? null : x.id))} aria-pressed={x.id === selectedId} title="図面上の位置を示す" className="flex-1 min-w-0 flex items-center gap-1.5 px-1 py-1.5 text-left text-xs text-gray-700">
+                          <ModeIcon mode={x.data.mode} size={16} />
+                          <span className="truncate">{measureText(x.data)}</span>
+                        </button>
+                        <button onClick={() => removeMeasure(x.id)} title="この計測を消す" aria-label={`${measureText(x.data)} を消す`} className="px-2 py-1.5 text-gray-400 hover:text-red-500"><Icon name="close" size={13} /></button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="text-[11px] text-gray-400">自分だけに見えます</div>
+              </div>
             )}
           </div>
         )}

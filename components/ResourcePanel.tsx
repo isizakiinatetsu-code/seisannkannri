@@ -549,7 +549,7 @@ export default function ResourcePanel({
 
       {viewDoc && (
         viewDoc.kind === 'dxf' ? (
-          <DxfCadViewer url={viewDoc.file_path} name={viewDoc.file_name} onClose={() => setViewDoc(null)} />
+          <DxfCadViewer docId={viewDoc.id} url={viewDoc.file_path} name={viewDoc.file_name} onClose={() => setViewDoc(null)} />
         ) : viewDoc.kind === 'ifc' ? (
           <IfcViewer url={viewDoc.file_path} name={viewDoc.file_name} docId={viewDoc.id} modelPath={viewDoc.model_path} modelStatus={viewDoc.model_status} onClose={() => setViewDoc(null)} />
         ) : (
