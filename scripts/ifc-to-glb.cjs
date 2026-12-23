@@ -11,6 +11,8 @@
  *   （横に長い建物が横倒しになる）。
  * - 精度: 頂点の統合は部材ごと・0.05mm以内だけ。座標の量子化(16bit)は約12m角の区画ごとに行う。
  * - 法線は持たない。ビューア側が面ごとの陰影(flatShading)で描くので、鋼材の角がくっきり出る。
+ * - 部材情報: 頂点ごとに「何番目の部材か」(_PART)を持ち、名前・断面・材質などの表を
+ *   シーンの extras.parts に入れる。形は lib/ifcParts.ts の PartTable。
  * - DBは触らない。成否は終了コードで返し、状態の更新は lib/ifcConvertQueue.ts が行う。
  *
  * CLI: node scripts/ifc-to-glb.cjs <ifcPath> <glbPath>
@@ -86,8 +88,87 @@ class Grow {
 
 // ---- 子プロセス: 担当部材の形状を抽出 ----
 
+function linesOf(api, model, type) {
+  const v = api.GetLineIDsWithType(model, type);
+  return Array.from({ length: v.size() }, (_, i) => v.get(i));
+}
+
+// 全部材を決まった順に並べる。並び順＝部材の番号なので、どの子プロセスでも同じ結果になること。
+// 同じ製品（柱1本・梁1本などの集まり）の部材は番号が連続する（表示側で製品全体を範囲で光らせるため）。
+function listElements(api, model) {
+  const { IFCOPENINGELEMENT, IFCOPENINGSTANDARDCASE, IFCSPACE, IFCRELAGGREGATES } = require('web-ifc');
+  const skip = new Set([IFCOPENINGELEMENT, IFCOPENINGSTANDARDCASE, IFCSPACE]);
+  const typeOf = new Map(); // 行番号 → 型
+  for (const type of api.GetIfcEntityList(model)) {
+    if (skip.has(type) || !api.IsIfcElement(type)) continue;
+    for (const id of linesOf(api, model, type)) typeOf.set(id, type);
+  }
+  const parent = new Map(); // 部材 → 製品
+  for (const id of linesOf(api, model, IFCRELAGGREGATES)) {
+    const rel = api.GetLine(model, id);
+    const p = rel.RelatingObject?.value;
+    if (!typeOf.has(p)) continue; // 階や建物への所属は製品ではない
+    for (const o of rel.RelatedObjects ?? []) if (typeOf.has(o.value)) parent.set(o.value, p);
+  }
+  const key = (id) => parent.get(id) ?? id;
+  const own = (id) => (parent.has(id) ? 1 : 0); // 製品そのものは部材の前に置き、連続を崩さない
+  const ids = [...typeOf.keys()].sort((a, b) => key(a) - key(b) || own(a) - own(b) || a - b);
+  return { ids, parent, typeOf };
+}
+
+// 部材の名前・断面・材質・属性の表。同じ文字が大量に出るので、文字列は1か所にまとめて番号で指す。
+function readPartTable(api, model, { ids, parent, typeOf }) {
+  const { IFCRELDEFINESBYPROPERTIES, IFCRELASSOCIATESMATERIAL } = require('web-ifc');
+  const push = (map, k, v) => { const a = map.get(k); if (a) a.push(v); else map.set(k, [v]); };
+  const psets = new Map(); // 部材 → プロパティセットの行番号
+  for (const id of linesOf(api, model, IFCRELDEFINESBYPROPERTIES)) {
+    const rel = api.GetLine(model, id);
+    for (const d of [rel.RelatingPropertyDefinition].flat()) {
+      for (const o of rel.RelatedObjects ?? []) if (d && typeOf.has(o.value)) push(psets, o.value, d.value);
+    }
+  }
+  const material = new Map();
+  for (const id of linesOf(api, model, IFCRELASSOCIATESMATERIAL)) {
+    const rel = api.GetLine(model, id);
+    const name = rel.RelatingMaterial && api.GetLine(model, rel.RelatingMaterial.value)?.Name?.value;
+    if (name) for (const o of rel.RelatedObjects ?? []) material.set(o.value, name);
+  }
+
+  const s = [];
+  const at = new Map();
+  const intern = (v) => { let i = at.get(v); if (i === undefined) { i = s.push(v) - 1; at.set(v, i); } return i; };
+  const setCache = new Map();
+  const readSet = (id) => {
+    let kv = setCache.get(id);
+    if (!kv) {
+      kv = [];
+      for (const h of api.GetLine(model, id)?.HasProperties ?? []) {
+        const q = api.GetLine(model, h.value);
+        const v = q?.NominalValue?.value; // 単一の値だけを扱う
+        if (q?.Name?.value && v !== undefined && v !== null) kv.push([q.Name.value, typeof v === 'number' ? v : String(v)]);
+      }
+      setCache.set(id, kv);
+    }
+    return kv;
+  };
+  const indexOf = new Map(ids.map((id, i) => [id, i]));
+  const p = ids.map((id) => {
+    const line = api.GetLine(model, id);
+    const row = new Map([
+      ['@class', api.GetNameFromTypeCode(typeOf.get(id)).toUpperCase()],
+      ['@name', line.Name?.value], ['@desc', line.Description?.value], ['@type', line.ObjectType?.value],
+      ['@mat', material.get(id)],
+    ]);
+    for (const set of psets.get(id) ?? []) for (const [k, v] of readSet(set)) if (!row.has(k)) row.set(k, v);
+    const out = [parent.has(id) ? indexOf.get(parent.get(id)) : -1];
+    for (const [k, v] of row) if (v !== undefined && v !== null && String(v).trim() !== '') out.push(intern(k), intern(v));
+    return out;
+  });
+  return { s, p };
+}
+
 async function extractPart(ifcPath, part, parts, outPath, onProgress) {
-  const { IfcAPI, IFCOPENINGELEMENT, IFCOPENINGSTANDARDCASE, IFCSPACE } = require('web-ifc');
+  const { IfcAPI } = require('web-ifc');
   const api = new IfcAPI();
   api.SetWasmPath(path.dirname(require.resolve('web-ifc')) + path.sep, true);
   await api.Init();
@@ -95,19 +176,16 @@ async function extractPart(ifcPath, part, parts, outPath, onProgress) {
   // 倍精度の配置行列に対して自前で引く。
   const model = api.OpenModel(new Uint8Array(fs.readFileSync(ifcPath)), { COORDINATE_TO_ORIGIN: false });
   if (model < 0) throw new Error('IFCとして読み込めませんでした');
-  const skip = new Set([IFCOPENINGELEMENT, IFCOPENINGSTANDARDCASE, IFCSPACE]);
-  const ids = [];
-  let seen = 0;
-  for (const type of api.GetIfcEntityList(model)) {
-    if (skip.has(type) || !api.IsIfcElement(type)) continue;
-    const list = api.GetLineIDsWithType(model, type);
-    for (let i = 0; i < list.size(); i++) if (seen++ % parts === part) ids.push(list.get(i));
-  }
+  const elements = listElements(api, model);
+  const table = part === 0 ? readPartTable(api, model, elements) : null; // 表は1つでよい
+  const numbers = new Map(elements.ids.map((id, i) => [id, i]));
+  const ids = elements.ids.filter((_, i) => i % parts === part);
 
   let origin = null;
   const groups = new Map();
   let last = -1;
   api.StreamMeshes(model, ids, (mesh, index) => {
+    const number = numbers.get(mesh.expressID);
     for (let i = 0, n = mesh.geometries.size(); i < n; i++) {
       const pg = mesh.geometries.get(i);
       const geo = api.GetGeometry(model, pg.geometryExpressID);
@@ -135,9 +213,10 @@ async function extractPart(ifcPath, part, parts, outPath, onProgress) {
           const cell = mid.map((q) => Math.floor(q / CELL_M));
           const key = JSON.stringify([color, cell]);
           let g = groups.get(key);
-          if (!g) { g = { color, cell, pos: new Grow(Float32Array), idx: new Grow(Uint32Array) }; groups.set(key, g); }
+          if (!g) { g = { color, cell, pos: new Grow(Float32Array), idx: new Grow(Uint32Array), part: new Grow(Float32Array) }; groups.set(key, g); }
           const base = g.pos.n / 3;
           g.pos.reserve(w.pos.length); g.pos.a.set(w.pos, g.pos.n); g.pos.n += w.pos.length;
+          g.part.reserve(w.pos.length / 3); g.part.a.fill(number, g.part.n, g.part.n + w.pos.length / 3); g.part.n += w.pos.length / 3;
           g.idx.reserve(w.idx.length);
           for (let k = 0; k < w.idx.length; k++) g.idx.a[g.idx.n++] = base + w.idx[k];
         }
@@ -149,10 +228,11 @@ async function extractPart(ifcPath, part, parts, outPath, onProgress) {
   });
   api.CloseModel(model);
 
-  // 中間ファイル: [ヘッダ長 u32][ヘッダJSON(4の倍数に空白詰め)][位置・インデックス…]
+  // 中間ファイル: [ヘッダ長 u32][ヘッダJSON(4の倍数に空白詰め)][位置・インデックス・部材番号…]
   const list = [...groups.values()].filter((g) => g.idx.n > 0);
   let head = JSON.stringify({
     origin: origin || [0, 0, 0],
+    table,
     groups: list.map((g) => ({ color: g.color, cell: g.cell, pos: g.pos.n, idx: g.idx.n })),
   });
   head = Buffer.from(head + ' '.repeat((4 - (Buffer.byteLength(head) % 4)) % 4));
@@ -162,7 +242,7 @@ async function extractPart(ifcPath, part, parts, outPath, onProgress) {
   try {
     const put = (b) => { for (let o = 0; o < b.length;) o += fs.writeSync(fd, b, o, b.length - o); };
     put(len); put(head);
-    for (const g of list) for (const a of [g.pos.view(), g.idx.view()]) put(Buffer.from(a.buffer, a.byteOffset, a.byteLength));
+    for (const g of list) for (const a of [g.pos.view(), g.idx.view(), g.part.view()]) put(Buffer.from(a.buffer, a.byteOffset, a.byteLength));
   } finally { fs.closeSync(fd); }
 }
 
@@ -175,6 +255,7 @@ function readPart(file) {
   for (const g of head.groups) {
     g.pos = new Float32Array(ab, o, g.pos); o += g.pos.byteLength;
     g.idx = new Uint32Array(ab, o, g.idx); o += g.idx.byteLength;
+    g.part = new Float32Array(ab, o, g.pos.length / 3); o += g.part.byteLength;
   }
   return head;
 }
@@ -210,7 +291,8 @@ async function buildGlb(partFiles) {
   const { MeshoptEncoder } = require('meshoptimizer');
   await MeshoptEncoder.ready;
 
-  const parts = partFiles.map(readPart).filter((p) => p.groups.length);
+  const files = partFiles.map(readPart);
+  const parts = files.filter((p) => p.groups.length);
   if (!parts.length) throw new Error('表示できる部材がありません');
   const origin = parts[0].origin;
 
@@ -233,7 +315,7 @@ async function buildGlb(partFiles) {
 
   const doc = new Document();
   const buffer = doc.createBuffer();
-  const scene = doc.createScene();
+  const scene = doc.createScene().setExtras({ parts: files.find((p) => p.table).table });
   const materials = new Map();
   let verts = 0, tris = 0;
   for (const [ck, colors] of cells) {
@@ -242,9 +324,11 @@ async function buildGlb(partFiles) {
     for (const [col, list] of colors) {
       const pos = new Float32Array(list.reduce((s, g) => s + g.pos.length, 0));
       const idx = new Uint32Array(list.reduce((s, g) => s + g.idx.length, 0));
+      const part = new Float32Array(pos.length / 3);
       let po = 0, io = 0;
       for (const g of list) {
         const base = po / 3;
+        part.set(g.part, base);
         for (let k = 0; k < g.pos.length; k++) pos[po + k] = g.pos[k] + g.shift[k % 3];
         for (let k = 0; k < g.idx.length; k++) idx[io + k] = base + g.idx[k];
         po += g.pos.length; io += g.idx.length;
@@ -257,11 +341,12 @@ async function buildGlb(partFiles) {
       }
       mesh.addPrimitive(doc.createPrimitive()
         .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(pos).setBuffer(buffer))
+        .setAttribute('_PART', doc.createAccessor().setType('SCALAR').setArray(part).setBuffer(buffer))
         .setIndices(doc.createAccessor().setType('SCALAR').setArray(idx).setBuffer(buffer))
         .setMaterial(materials.get(col)));
     }
   }
-  await doc.transform(reorder({ encoder: MeshoptEncoder, target: 'size' }), quantize({ quantizePosition: 16 }));
+  await doc.transform(reorder({ encoder: MeshoptEncoder, target: 'size' }), quantize({ quantizePosition: 16, pattern: /^POSITION$/ }));
   doc.createExtension(EXTMeshoptCompression).setRequired(true)
     .setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
   const glb = await new NodeIO()

@@ -6,12 +6,15 @@ import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import Icon from '@/components/Icon';
+import { describePart, productRange, type PartInfo, type PartTable } from '@/lib/ifcParts';
+import { createHighlight, createPicker, withHighlight, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
 
 // IFC（BIM 3Dモデル）をシステム内で3D表示する。
 // 「事前変換したGLB」を読む（軽量・iPadでも数秒で開く）。まだ無ければサーバーの変換を待つ。
 // IFCをブラウザで直接解析するのは、大きいモデルだと数分かかり落ちることもあるため、
 // 利用者が自分で選んだときだけにする。
 // 見た目は鋼材グレー＋面ごとの陰影。「色分け」でIFCに付いている色に切り替えられる。
+// 部材をタップすると、名前・断面・寸法などを出し、その部材と同じ製品を光らせる。
 
 interface Props {
   url: string; // IFCの配信URL（フォールバック用）
@@ -43,6 +46,10 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
   const looksRef = useRef<Look[]>([]);
   const [colored, setColored] = useState(false);
   const coloredRef = useRef(false);
+  // タップした部材。info=null は「このモデルには部材情報が無い」の案内
+  const [picked, setPicked] = useState<{ info: PartInfo | null } | null>(null);
+  const tapRef = useRef<(x: number, y: number) => void>(() => {});
+  const unselectRef = useRef<() => void>(() => {}); // 光っている部材を元に戻す
 
   // 表示ソース: 変換済みならGLB、それ以外はサーバーの変換を待つ（ポーリング）。
   const [glbUrl, setGlbUrl] = useState<string | null>(modelStatus === 'ready' && modelPath ? modelPath : null);
@@ -79,6 +86,11 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
     } catch { /* 失敗表示のまま。もう一度押せる */ }
   }
 
+  function closeInfo() {
+    unselectRef.current();
+    setPicked(null);
+  }
+
   function toggleColor() {
     coloredRef.current = !coloredRef.current;
     setColored(coloredRef.current);
@@ -103,8 +115,20 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true; controls.dampingFactor = 0.08;
     const viewHelper = new ViewHelper(camera, renderer.domElement);
-    const onGizmoClick = (e: PointerEvent) => { viewHelper.handleClick(e); };
-    renderer.domElement.addEventListener('pointerup', onGizmoClick);
+    const picker = createPicker(renderer, scene, camera);
+    // 「タップ」だけを拾う。回転のドラッグや2本指の操作では部材を選ばない
+    let down: { id: number; x: number; y: number } | null = null;
+    const onDown = (e: PointerEvent) => { down = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null; };
+    const onUp = (e: PointerEvent) => {
+      const d = down;
+      down = null;
+      if (!d || d.id !== e.pointerId || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) return;
+      if (viewHelper.handleClick(e)) return; // 右下の軸
+      const r = renderer.domElement.getBoundingClientRect();
+      tapRef.current(e.clientX - r.left, e.clientY - r.top);
+    };
+    renderer.domElement.addEventListener('pointerdown', onDown);
+    renderer.domElement.addEventListener('pointerup', onUp);
 
     let radius = 1;
     const frame = (obj: THREE.Object3D) => {
@@ -153,12 +177,15 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
     const cleanup = () => {
       cancelAnimationFrame(raf);
       try { ro.disconnect(); } catch { /* ignore */ }
-      try { renderer.domElement.removeEventListener('pointerup', onGizmoClick); } catch { /* ignore */ }
+      tapRef.current = () => {};
+      renderer.domElement.removeEventListener('pointerdown', onDown);
+      renderer.domElement.removeEventListener('pointerup', onUp);
+      picker.dispose();
       try { viewHelper.dispose(); } catch { /* ignore */ }
       try { controls.dispose(); } catch { /* ignore */ }
       try { renderer.dispose(); renderer.domElement.remove(); } catch { /* ignore */ }
     };
-    return { scene, frame, cleanup };
+    return { scene, frame, cleanup, pick: picker.pick };
   }
 
   // --- GLB を読む（既定・軽量） ---
@@ -176,7 +203,9 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
       glbUrl,
       (gltf) => {
         if (disposed) return;
-        const grey = steel({ color: GREY });
+        const parts = gltf.scene.userData.parts as PartTable | undefined;
+        const highlight = createHighlight();
+        const grey = withHighlight(steel({ color: GREY }), highlight);
         const colors = new Map<THREE.Material, THREE.Material>();
         const looks: Look[] = [];
         gltf.scene.traverse((o) => {
@@ -184,7 +213,7 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
           if (!mesh.isMesh) return;
           const src = mesh.material as THREE.MeshStandardMaterial;
           let color = colors.get(src);
-          if (!color) { color = steel({ color: src.color, transparent: src.transparent, opacity: src.opacity }); colors.set(src, color); }
+          if (!color) { color = withHighlight(steel({ color: src.color, transparent: src.transparent, opacity: src.opacity }), highlight); colors.set(src, color); }
           looks.push({ mesh, grey, color });
           disposables.push(mesh.geometry as THREE.BufferGeometry);
         });
@@ -192,6 +221,17 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
         applyLook(looks, coloredRef.current);
         three.scene.add(gltf.scene);
         three.frame(gltf.scene);
+        const light = (sel: number, [lo, hi]: [number, number]) => {
+          highlight.sel.value = sel; highlight.lo.value = lo; highlight.hi.value = hi;
+        };
+        unselectRef.current = () => light(-1, [0, -1]);
+        tapRef.current = (x, y) => {
+          if (!parts) { setPicked({ info: null }); return; }
+          const i = three.pick(x, y);
+          if (i === null) { light(-1, [0, -1]); setPicked(null); return; } // 何もない所をタップしたら解除
+          light(i, productRange(parts, i));
+          setPicked({ info: describePart(parts, i) });
+        };
         setPhase('done');
       },
       undefined,
@@ -256,6 +296,7 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
           // web-ifc は常に Y が上で出力するので、向きの補正は不要。
           three.scene.add(model);
           three.frame(model);
+          tapRef.current = () => setPicked({ info: null });
           setPhase('done');
         } catch (e) {
           setError('3D表示の構築に失敗しました: ' + String(e).slice(0, 160)); setPhase('error');
@@ -290,6 +331,34 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
 
       <div className="flex-1 relative min-h-0" style={{ background: '#2b3139' }}>
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
+
+        {/* タップした部材の情報。スマホでは下、それ以外は右上（右下の軸128px角には重ねない） */}
+        {picked && phase === 'done' && (
+          <div className="absolute inset-x-2 bottom-2 max-h-[42%] sm:inset-x-auto sm:bottom-auto sm:top-3 sm:right-3 sm:w-64 sm:max-h-[calc(100%-160px)] overflow-y-auto bg-white text-gray-800 rounded-xl shadow-lg border border-gray-200 p-3 flex flex-col gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <span className="font-bold text-base leading-snug break-all">{picked.info ? picked.info.title : '部材情報がありません'}</span>
+              <button onClick={closeInfo} aria-label="部材情報を閉じる" className="p-1 text-gray-400 hover:text-gray-700 flex-shrink-0"><Icon name="close" size={15} /></button>
+            </div>
+            {!picked.info && <div className="text-xs text-gray-500">部材情報の準備がまだのモデルです。少し待ってから、一覧から開き直してください。</div>}
+            {picked.info?.sections.map((sec) => (
+              <div key={sec.title}>
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-gray-500 mb-1">
+                  {sec.title === '部材' && <span className="w-2.5 h-2.5 rounded-sm" style={{ background: SELECTED_COLOR }} />}
+                  {sec.title === '製品' && <span className="w-2.5 h-2.5 rounded-sm" style={{ background: PRODUCT_COLOR }} />}
+                  {sec.title}
+                </div>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                  {sec.rows.map(([k, v]) => (
+                    <div key={k} className="contents">
+                      <dt className="text-xs text-gray-500 leading-5">{k}</dt>
+                      <dd className="font-medium break-all leading-5">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))}
+          </div>
+        )}
 
         {waiting && !error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-200 gap-3 px-6 text-center">
@@ -341,7 +410,7 @@ export default function IfcViewer({ url, name, onClose, docId, modelPath, modelS
       </div>
 
       <div className="flex-shrink-0 text-center text-xs text-gray-400 py-1 bg-white border-t">
-        ドラッグで回転／ホイールで拡大・縮小／右ドラッグ（2本指）で移動／右下の軸（上=緑）をタップで真上・正面に整列
+        部材をタップで名前・寸法／ドラッグで回転／ホイールで拡大・縮小／右ドラッグ（2本指）で移動／右下の軸（上=緑）をタップで真上・正面に整列
       </div>
     </div>
   );
