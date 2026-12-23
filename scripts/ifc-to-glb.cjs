@@ -13,6 +13,7 @@
  * - 法線は持たない。ビューア側が面ごとの陰影(flatShading)で描くので、鋼材の角がくっきり出る。
  * - 部材情報: 頂点ごとに「何番目の部材か」(_PART)を持ち、名前・断面・材質などの表を
  *   シーンの extras.parts に入れる。形は lib/ifcParts.ts の PartTable。
+ * - 通り芯: 名前と線を extras.grid に入れる。形は lib/ifcGrid.ts の GridData。
  * - DBは触らない。成否は終了コードで返し、状態の更新は lib/ifcConvertQueue.ts が行う。
  *
  * CLI: node scripts/ifc-to-glb.cjs <ifcPath> <glbPath>
@@ -167,6 +168,50 @@ function readPartTable(api, model, { ids, parent, typeOf }) {
   return { s, p };
 }
 
+// 通り芯。形状と同じ向き・単位（Yが上・m）の座標で返す。無ければ null。
+function readGrid(api, model) {
+  const { IFCGRID, IFCSIUNIT } = require('web-ifc');
+  const PREFIX = { MILLI: 1e-3, CENTI: 1e-2, DECI: 1e-1 };
+  const unit = linesOf(api, model, IFCSIUNIT).map((id) => api.GetLine(model, id)).find((u) => u.UnitType?.value === 'LENGTHUNIT');
+  if (!unit) return null;
+  const scale = unit.Prefix ? PREFIX[unit.Prefix.value] : 1;
+  if (!scale) return null;
+
+  // web-ifc は座標を {value}、向き(DirectionRatios)をただの数で返す
+  const nums = (p) => [0, 1, 2].map((k) => (typeof p?.[k] === 'number' ? p[k] : p?.[k]?.value ?? 0));
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unitVec = (v) => { const l = Math.hypot(...v) || 1; return v.map((q) => q / l); };
+  // 配置を親へたどりながら、点を建物全体の座標へ移す
+  const toWorld = (p, placement) => {
+    for (let pl = placement; pl; pl = pl.PlacementRelTo) {
+      const a = pl.RelativePlacement;
+      const z = a.Axis ? unitVec(nums(a.Axis.DirectionRatios)) : [0, 0, 1];
+      const y = unitVec(cross(z, a.RefDirection ? nums(a.RefDirection.DirectionRatios) : [1, 0, 0]));
+      const x = cross(y, z);
+      const o = nums(a.Location.Coordinates);
+      p = [0, 1, 2].map((k) => x[k] * p[0] + y[k] * p[1] + z[k] * p[2] + o[k]);
+    }
+    return p.map((q) => q * scale);
+  };
+
+  // 階ごとに同じ通りが入っているので、下の階から順に、まだ無い名前だけを採る
+  const found = [];
+  for (const id of linesOf(api, model, IFCGRID)) {
+    const grid = api.GetLine(model, id, true);
+    for (const axis of [grid.UAxes, grid.VAxes, grid.WAxes].flatMap((a) => a ?? [])) {
+      const points = axis.AxisCurve?.Points; // 直線・折れ線だけを扱う
+      if (!axis.AxisTag?.value || !Array.isArray(points) || points.length < 2) continue;
+      const world = points.map((q) => toWorld(nums(q.Coordinates), grid.ObjectPlacement));
+      found.push({ tag: axis.AxisTag.value, y: world[0][2], line: world.flatMap((q) => [q[0], -q[1]]) });
+    }
+  }
+  if (!found.length) return null;
+  found.sort((a, b) => a.y - b.y); // 安定ソートなので、同じ階の中の並びは変わらない
+  const axes = new Map();
+  for (const f of found) if (!axes.has(f.tag)) axes.set(f.tag, f.line);
+  return { y: found[0].y, axes: [...axes] };
+}
+
 async function extractPart(ifcPath, part, parts, outPath, onProgress) {
   const { IfcAPI } = require('web-ifc');
   const api = new IfcAPI();
@@ -178,6 +223,11 @@ async function extractPart(ifcPath, part, parts, outPath, onProgress) {
   if (model < 0) throw new Error('IFCとして読み込めませんでした');
   const elements = listElements(api, model);
   const table = part === 0 ? readPartTable(api, model, elements) : null; // 表は1つでよい
+  let grid = null;
+  if (part === 0) {
+    // 通り芯はおまけなので、読めない書き方でもモデルは作る
+    try { grid = readGrid(api, model); } catch (e) { console.error('通り芯を読み取れませんでした:', e.message); }
+  }
   const numbers = new Map(elements.ids.map((id, i) => [id, i]));
   const ids = elements.ids.filter((_, i) => i % parts === part);
 
@@ -233,6 +283,7 @@ async function extractPart(ifcPath, part, parts, outPath, onProgress) {
   let head = JSON.stringify({
     origin: origin || [0, 0, 0],
     table,
+    grid,
     groups: list.map((g) => ({ color: g.color, cell: g.cell, pos: g.pos.n, idx: g.idx.n })),
   });
   head = Buffer.from(head + ' '.repeat((4 - (Buffer.byteLength(head) % 4)) % 4));
@@ -315,7 +366,13 @@ async function buildGlb(partFiles) {
 
   const doc = new Document();
   const buffer = doc.createBuffer();
-  const scene = doc.createScene().setExtras({ parts: files.find((p) => p.table).table });
+  const grid = files.find((p) => p.grid)?.grid;
+  if (grid) {
+    const mm = (q) => Math.round(q * 1000) / 1000;
+    grid.y = mm(grid.y - origin[1]);
+    grid.axes = grid.axes.map(([tag, line]) => [tag, line.map((q, k) => mm(q - origin[k % 2 ? 2 : 0]))]);
+  }
+  const scene = doc.createScene().setExtras({ parts: files.find((p) => p.table).table, ...(grid ? { grid } : {}) });
   const materials = new Map();
   let verts = 0, tris = 0;
   for (const [ck, colors] of cells) {

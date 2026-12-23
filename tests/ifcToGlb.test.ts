@@ -150,3 +150,78 @@ test('壊れたIFCは成功扱いにせず、GLBも残さない', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('通り芯: 名前と位置を形状と同じ座標で持つ。各階に同じ通りがあれば、いちばん下の1組だけ', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifcglb-'));
+  try {
+    const ifc = path.join(dir, 'g.ifc');
+    const glb = path.join(dir, 'g.glb');
+    // 箱は x=-10〜30m, y=-3〜3m。X1 は x=0（1つ目の箱の中心）、Y1 は y=3（箱の端）。上の階(4m)にも X1 がある。
+    fs.writeFileSync(ifc, wideIfc(`
+#401=IFCCARTESIANPOINT((0.,-5000.));
+#402=IFCCARTESIANPOINT((0.,9000.));
+#403=IFCPOLYLINE((#401,#402));
+#404=IFCGRIDAXIS('X1',#403,.T.);
+#405=IFCCARTESIANPOINT((-15000.,3000.));
+#406=IFCCARTESIANPOINT((35000.,3000.));
+#407=IFCPOLYLINE((#405,#406));
+#408=IFCGRIDAXIS('Y1',#407,.T.);
+#410=IFCCARTESIANPOINT((0.,0.,4000.));
+#411=IFCAXIS2PLACEMENT3D(#410,$,$);
+#412=IFCLOCALPLACEMENT($,#411);
+#413=IFCGRID('0000000000000000000413',$,'2FL',$,$,#412,$,(#404),(#408),$);
+#414=IFCLOCALPLACEMENT($,#417);
+#415=IFCGRID('0000000000000000000415',$,'GL',$,$,#414,$,(#404),(#408),$);
+#416=IFCDIRECTION((1.,0.,0.));
+#417=IFCAXIS2PLACEMENT3D(#30,#33,#416);
+#420=IFCCARTESIANPOINT((3000.,0.,0.));
+#421=IFCDIRECTION((0.,1.,0.));
+#422=IFCAXIS2PLACEMENT3D(#420,#33,#421);
+#423=IFCLOCALPLACEMENT(#414,#422);
+#424=IFCCARTESIANPOINT((1000.,0.));
+#425=IFCCARTESIANPOINT((2000.,0.));
+#426=IFCPOLYLINE((#424,#425));
+#427=IFCGRIDAXIS('K',#426,.T.);
+#428=IFCGRID('0000000000000000000428',$,'GL',$,$,#423,$,(#427),(),$);`));
+    await convertFile(ifc, glb, { workers: 2 });
+    const { getBounds } = require('@gltf-transform/core');
+    const scene = (await readGlb(glb)).getRoot().listScenes()[0];
+    const b = getBounds(scene);
+    const grid = scene.getExtras().grid as { y: number; axes: [string, number[]][] };
+    const near = (a: number, e: number, what: string) => assert.ok(Math.abs(a - e) < 0.002, `${what}: ${a} / ${e}`);
+    assert.deepEqual(grid.axes.map((a) => a[0]), ['X1', 'Y1', 'K']);
+    near(grid.y, b.min[1], '高さ');
+    const [x1, y1, k] = grid.axes.map((a) => a[1]);
+    near(x1[0], b.min[0] + 10, 'X1の位置');
+    near(x1[2], b.min[0] + 10, 'X1の位置');
+    near(Math.abs(x1[3] - x1[1]), 14, 'X1の長さ');
+    // IFCの+Y は 3D表示では -Z（奥）
+    near(y1[1], b.min[2], 'Y1の位置');
+    near(y1[0], b.min[0] - 5, 'Y1の端');
+    // K は x=3m へずらして90度回した通り。線は +Y へ 1m→2m
+    [b.min[0] + 13, b.max[2] - 4, b.min[0] + 13, b.max[2] - 5].forEach((e, i) => near(k[i], e, `K[${i}]`));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('通り芯が読み取れない書き方のIFCでも、モデルは作る', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifcglb-'));
+  try {
+    const ifc = path.join(dir, 'g.ifc');
+    const glb = path.join(dir, 'g.glb');
+    fs.writeFileSync(ifc, wideIfc(`
+#401=IFCCARTESIANPOINT((0.,-5000.));
+#402=IFCCARTESIANPOINT((0.,9000.));
+#403=IFCPOLYLINE((#401,#402));
+#404=IFCGRIDAXIS('X1',#403,.T.);
+#405=IFCLOCALPLACEMENT($,$);
+#406=IFCGRID('0000000000000000000406',$,'GL',$,$,#405,$,(#404),(),$);`));
+    await convertFile(ifc, glb, { workers: 2 });
+    const extras = (await readGlb(glb)).getRoot().listScenes()[0].getExtras();
+    assert.ok(extras.parts);
+    assert.equal(extras.grid, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

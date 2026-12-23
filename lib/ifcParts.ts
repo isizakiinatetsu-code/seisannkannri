@@ -83,3 +83,91 @@ export function describePart(t: PartTable, i: number): PartInfo {
     ].filter((x) => x.rows.length > 0),
   };
 }
+
+// ---- 種類（柱・大梁…）と工区ごとの台数 ----
+
+/** 製品1台。lo〜hi は部材の番号の範囲。joints は仕口の部材、jointCount は仕口の数。 */
+export interface Product { lo: number; hi: number; kind: string; area: string; joints: number[]; jointCount: number }
+/** 絞り込み。null = すべて。area の '' は「工区なし」。 */
+export interface Filter { kind: string | null; area: string | null }
+
+// REAL4 の部材種別 → 画面での種類。ここにある部材が、その製品の主材になる
+const MAIN: Record<string, string> = {
+  本柱: '柱', 大梁: '大梁', 小梁: '小梁', 間柱: '間柱', ブレース: 'ブレース', 方杖: '方杖', 母屋: '母屋', 胴縁: '胴縁',
+};
+const JOINT = '仕口';
+const JOINT_CORE = '仕口単管'; // 仕口1か所に1つある
+const JOINT_PARTS = new Set([JOINT_CORE, '通しダイア', '内ダイア', '外ダイア', 'ブラケット', 'スチフナー（仕口）']);
+const KIND_ORDER = ['柱', JOINT, '大梁', '小梁', '間柱', '梁', 'ブレース', '方杖', '母屋', '胴縁'];
+const NO_AREA = new Set(['', '-', 'なし']);
+
+export function listProducts(t: PartTable): Product[] {
+  // 部材は数万件あるので、項目名は番号のまま比べる
+  const key = (name: string) => t.s.indexOf(name);
+  const [TYPE, LENGTH, CLASS, AREA, AREA2] = ['Data_ComponentType', 'Data_Length', '@class', 'Data_Area', '建方工区'].map(key);
+  const get = (i: number, k: number) => {
+    const row = t.p[i];
+    if (k >= 0) for (let q = 1; q + 1 < row.length; q += 2) if (row[q] === k) return t.s[row[q + 1]];
+    return undefined;
+  };
+  const out: Product[] = [];
+  for (let lo = 0; lo < t.p.length;) {
+    // 製品の行と、それに続く部材の行をひとまとまりにする
+    const g = t.p[lo][0] < 0 ? lo : t.p[lo][0];
+    let hi = lo;
+    while (hi + 1 < t.p.length && t.p[hi + 1][0] === g) hi++;
+    const joints: number[] = [];
+    const classes = new Set<unknown>();
+    let kind = '', longest = -1, jointCount = 0;
+    let area: string | undefined; // 製品の行の値を優先し、無ければ部材の値
+    for (let i = lo; i <= hi; i++) {
+      const type = text(get(i, TYPE));
+      if (JOINT_PARTS.has(type)) joints.push(i);
+      if (type === JOINT_CORE) jointCount++;
+      const main = MAIN[type];
+      // 柱に間柱が付く、大梁に小梁が付くなどの製品がある。本柱があれば柱、他はいちばん長い主材で決める
+      const length = main === '柱' ? Infinity : Number(get(i, LENGTH) ?? 0);
+      if (main && length > longest) { kind = main; longest = length; }
+      classes.add(get(i, CLASS));
+      if (area === undefined) {
+        const a = [get(i, AREA), get(i, AREA2)].filter((x) => x !== undefined).map(text);
+        if (a.length) area = a.find((x) => !NO_AREA.has(x)) ?? '';
+      }
+    }
+    // 種別の入っていないIFC（他のソフト）は、柱と梁だけ分かる
+    if (!kind && TYPE < 0) kind = classes.has('IFCCOLUMN') ? '柱' : classes.has('IFCBEAM') ? '梁' : '';
+    out.push({ lo, hi, kind, area: area ?? '', joints: jointCount ? joints : [], jointCount });
+    lo = hi + 1;
+  }
+  return out;
+}
+
+const inArea = (p: Product, area: string | null) => area === null || p.area === area;
+// 種類の分からないもの（ばらのボルト等）は台数に数えない
+const amount = (p: Product, kind: string | null) =>
+  (kind === JOINT ? p.jointCount : p.kind && (kind === null || p.kind === kind) ? 1 : 0);
+/** 絞り込みに合う台数 */
+export const countOf = (ps: Product[], f: Filter): number =>
+  ps.reduce((n, p) => n + (inArea(p, f.area) ? amount(p, f.kind) : 0), 0);
+
+/** 種類の一覧（選んだ工区の中での台数）と、工区の一覧（選んだ種類の台数）。工区が無いIFCでは areas は空。 */
+export function countProducts(ps: Product[], f: Filter): { kinds: [string, number][]; areas: [string, number][] } {
+  const kinds = KIND_ORDER.filter((k) => ps.some((p) => amount(p, k) > 0));
+  const named = [...new Set(ps.map((p) => p.area).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+  const areas = named.length && ps.some((p) => !p.area && p.kind) ? [...named, ''] : named;
+  return {
+    kinds: kinds.map((k) => [k, countOf(ps, { kind: k, area: f.area })]),
+    areas: areas.map((a) => [a, countOf(ps, { kind: f.kind, area: a })]),
+  };
+}
+
+/** 絞り込みに合う部材（番号順に 1=出す / 0=隠す）。製品はまるごと出し、仕口だけは仕口の部材に限る。 */
+export function visibleParts(t: PartTable, ps: Product[], f: Filter): Uint8Array {
+  const v = new Uint8Array(t.p.length);
+  for (const p of ps) {
+    if (!inArea(p, f.area)) continue;
+    if (f.kind === JOINT) for (const i of p.joints) v[i] = 1;
+    else if (f.kind === null || p.kind === f.kind) v.fill(1, p.lo, p.hi + 1);
+  }
+  return v;
+}

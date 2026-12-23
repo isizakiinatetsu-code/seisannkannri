@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describePart, productRange, type PartTable } from '../lib/ifcParts.ts';
+import { countProducts, describePart, listProducts, productRange, visibleParts, type PartTable } from '../lib/ifcParts.ts';
 
 // 読みやすい形から、GLBに入っている形（文字列表＋番号）を作る
 function table(rows: [number, Record<string, string | number>][]): PartTable {
@@ -52,4 +52,53 @@ test('他のソフトのIFC: 分かる範囲で出し、知らない属性は元
 test('同じ製品の部材の範囲', () => {
   assert.deepEqual(productRange(t, 2), [1, 3]);
   assert.deepEqual(productRange(t, 4), [4, 4]); // 製品に属さない部材は自分だけ
+});
+
+// ---- 種類・工区ごとの台数 ----
+const row = (type: string, length?: number, more: Record<string, string | number> = {}) =>
+  ({ '@class': 'IFCBEAM', Data_ComponentType: type, ...(length ? { Data_Length: length } : {}), ...more });
+const asm = (area: string) => ({ '@class': 'IFCELEMENTASSEMBLY', Data_Area: area });
+const m = table([
+  /* 0 柱 */ [-1, asm('1')], [0, row('本柱', 3000)], [0, row('仕口単管', 500)], [0, row('通しダイア')], [0, row('ブラケット', 900)], [0, row('間柱', 9000)], [0, row('仕口単管', 500)],
+  /* 7 大梁 */ [-1, asm('1')], [7, row('小梁', 600)], [7, row('大梁', 5000)], [7, row('ブラケット', 700)],
+  /* 11 大梁 */ [-1, asm('2')], [11, row('大梁', 5000)],
+  /* 13 小梁 */ [-1, asm('なし')], [13, row('間柱', 500, { Data_Area: '2' })], [13, row('小梁', 6000)],
+  /* 16 間柱 */ [-1, asm('2')], [16, row('間柱', 4000)], [16, row('スチフナー')],
+  /* 19 製品に属さないボルト */ [-1, { '@class': 'IFCMECHANICALFASTENER' }],
+]);
+const seen = (f: { kind: string | null; area: string | null }) => [...visibleParts(m, listProducts(m), f)].flatMap((v, i) => (v ? [i] : []));
+
+test('製品の種類: 本柱があれば柱、無ければいちばん長い主材で決める', () => {
+  assert.deepEqual(listProducts(m).map((p) => [p.lo, p.hi, p.kind, p.area]), [
+    [0, 6, '柱', '1'], [7, 10, '大梁', '1'], [11, 12, '大梁', '2'], [13, 15, '小梁', ''], [16, 18, '間柱', '2'], [19, 19, '', ''],
+  ]);
+});
+
+test('台数: 種類ごと・工区ごとに数え、選んだ条件でお互いを絞る。仕口は仕口単管の数', () => {
+  const ps = listProducts(m);
+  assert.deepEqual(countProducts(ps, { kind: null, area: null }), {
+    kinds: [['柱', 1], ['仕口', 2], ['大梁', 2], ['小梁', 1], ['間柱', 1]],
+    areas: [['1', 2], ['2', 2], ['', 1]],
+  });
+  assert.deepEqual(countProducts(ps, { kind: '大梁', area: null }).areas, [['1', 1], ['2', 1], ['', 0]]);
+  assert.deepEqual(countProducts(ps, { kind: '仕口', area: null }).areas, [['1', 2], ['2', 0], ['', 0]]);
+  assert.deepEqual(countProducts(ps, { kind: null, area: '2' }).kinds, [['柱', 0], ['仕口', 0], ['大梁', 1], ['小梁', 0], ['間柱', 1]]);
+});
+
+test('工区が1つも入っていないIFCでは、工区の一覧を出さない', () => {
+  const t2 = table([[-1, asm('なし')], [0, row('大梁', 5000)]]);
+  assert.deepEqual(countProducts(listProducts(t2), { kind: null, area: null }), { kinds: [['大梁', 1]], areas: [] });
+});
+
+test('表示する部材: 製品まるごと。仕口だけは柱の中の仕口の部材に限る', () => {
+  assert.deepEqual(seen({ kind: '大梁', area: null }), [7, 8, 9, 10, 11, 12]);
+  assert.deepEqual(seen({ kind: '大梁', area: '2' }), [11, 12]);
+  assert.deepEqual(seen({ kind: '仕口', area: null }), [2, 3, 4, 6]);
+  assert.deepEqual(seen({ kind: null, area: '2' }), [11, 12, 16, 17, 18]);
+  assert.equal(seen({ kind: null, area: null }).length, m.p.length);
+});
+
+test('種類の情報が無い他のソフトのIFCは、柱と梁だけ分ける', () => {
+  const t3 = table([[-1, { '@class': 'IFCCOLUMN' }], [-1, { '@class': 'IFCBEAM' }], [-1, { '@class': 'IFCSLAB' }]]);
+  assert.deepEqual(countProducts(listProducts(t3), { kind: null, area: null }).kinds, [['柱', 1], ['梁', 1]]);
 });

@@ -6,9 +6,12 @@ import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import Icon from '@/components/Icon';
-import { describePart, productRange, type PartInfo, type PartTable } from '@/lib/ifcParts';
-import { createHighlight, createPicker, withHighlight, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
-import { rebuildState, type ModelStatus, type RebuildState } from '@/lib/ifcModel';
+import IfcFilterPanel from '@/components/IfcFilterPanel';
+import { countOf, describePart, listProducts, visibleParts, type Filter, type PartInfo, type PartTable, type Product } from '@/lib/ifcParts';
+import { boxOfParts, createPartState, createPicker, setShown, withPartState, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
+import { createGrid, GRID_LAYER, type GridData } from '@/lib/ifcGrid';
+import { boxCorners, fitDistance, FIRST_VIEW } from '@/lib/fitView';
+import { isCurrentModel, rebuildState, type ModelStatus, type RebuildState } from '@/lib/ifcModel';
 
 // IFC（BIM 3Dモデル）をシステム内で3D表示する。
 // 「事前変換したGLB」を読む（軽量・iPadでも数秒で開く）。まだ無ければサーバーの変換を待つ。
@@ -16,6 +19,7 @@ import { rebuildState, type ModelStatus, type RebuildState } from '@/lib/ifcMode
 // 利用者が自分で選んだときだけにする。
 // 見た目は鋼材グレー＋面ごとの陰影。「色分け」でIFCに付いている色に切り替えられる。
 // 部材をタップすると、名前・断面・寸法などを出し、その部材と同じ製品を光らせる。
+// 「種類と台数」で柱・大梁などや工区を選ぶとその製品だけを、「この製品だけ表示」で1台だけを出す。
 
 interface Props {
   url: string; // IFCの配信URL（フォールバック用）
@@ -23,6 +27,11 @@ interface Props {
   onClose: () => void;
   docId?: number; // 変換済みモデルの問い合わせ用
 }
+
+const ALL: Filter = { kind: null, area: null };
+interface Solo { lo: number; hi: number; name: string }
+// 読み込んだモデルへの操作（画面のボタンから使う）
+interface Controls3d { show: (f: Filter, solo: Solo | null) => void; grid: (on: boolean) => void }
 
 type DoneGroup = { color: number[]; positions: Float32Array; normals: Float32Array; indices: Uint32Array };
 
@@ -46,7 +55,15 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
   const [colored, setColored] = useState(false);
   const coloredRef = useRef(false);
   // タップした部材。info=null は「このモデルには部材情報が無い」の案内
-  const [picked, setPicked] = useState<{ info: PartInfo | null } | null>(null);
+  const [picked, setPicked] = useState<{ info: PartInfo | null; product?: Solo } | null>(null);
+  // 種類・工区の絞り込みと、1台だけの表示（solo が優先）
+  const [products, setProducts] = useState<Product[]>([]);
+  const [filter, setFilter] = useState<Filter>(ALL);
+  const [solo, setSolo] = useState<Solo | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [hasGrid, setHasGrid] = useState(false);
+  const [gridOn, setGridOn] = useState(true);
+  const controls3dRef = useRef<Controls3d | null>(null);
   const tapRef = useRef<(x: number, y: number) => void>(() => {});
   const unselectRef = useRef<() => void>(() => {}); // 光っている部材を元に戻す
 
@@ -57,9 +74,9 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
   const [failed, setFailed] = useState(false);
   const [job, setJob] = useState<{ progress: number; waiting: number } | null>(null);
   const waiting = !glbUrl && !useFallback && !failed; // 変換中の待機表示
-  // 部材情報の無い旧版を開いてタップされたとき、作り直しの様子を案内する
+  // 旧版のモデルを開いている間は、サーバーでの作り直しの様子を案内する
   const [rebuild, setRebuild] = useState<RebuildState | null>(null);
-  const oldModel = !!picked && !picked.info && !!glbUrl;
+  const oldModel = !!glbUrl && !isCurrentModel(glbUrl);
   const [phase, setPhase] = useState<'idle' | 'loading' | 'parsing' | 'building' | 'done' | 'error'>('idle');
 
   // --- 変換が終わるのを待つ。中断されていた変換は、この問い合わせでサーバーが再開する ---
@@ -101,6 +118,18 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
     setPicked(null);
   }
 
+  function changeView(f: Filter, s: Solo | null) {
+    controls3dRef.current?.show(f, s);
+    setFilter(f);
+    setSolo(s);
+    if (!s) setPicked(null); // 隠れた部材の情報を残さない
+  }
+
+  function toggleGrid() {
+    controls3dRef.current?.grid(!gridOn);
+    setGridOn(!gridOn);
+  }
+
   function toggleColor() {
     coloredRef.current = !coloredRef.current;
     setColored(coloredRef.current);
@@ -125,7 +154,9 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true; controls.dampingFactor = 0.08;
     const viewHelper = new ViewHelper(camera, renderer.domElement);
-    const picker = createPicker(renderer, scene, camera);
+    const state = createPartState();
+    const picker = createPicker(renderer, scene, camera, state);
+    camera.layers.enable(GRID_LAYER);
     // 「タップ」だけを拾う。回転のドラッグや2本指の操作では部材を選ばない
     let down: { id: number; x: number; y: number } | null = null;
     const onDown = (e: PointerEvent) => { down = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null; };
@@ -140,24 +171,36 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
     renderer.domElement.addEventListener('pointerdown', onDown);
     renderer.domElement.addEventListener('pointerup', onUp);
 
-    let radius = 1;
-    const frame = (obj: THREE.Object3D) => {
+    // 画面に収める範囲。全体と、1台だけ表示しているときのその製品。
+    interface Extent { center: THREE.Vector3; points: THREE.Vector3[] }
+    let whole: Extent = { center: new THREE.Vector3(), points: [] };
+    let focus: Extent | null = null;
+    let grid: ReturnType<typeof createGrid> | null = null;
+    const frame = (obj: THREE.Object3D, gridData?: GridData) => {
       const box = new THREE.Box3().setFromObject(obj);
-      const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
       obj.position.sub(center); // 原点中心へ
-      radius = size.length() * 0.5 || 1; // 全体を包む球
+      whole = { center: new THREE.Vector3(), points: boxCorners(box.translate(center.clone().negate())) };
+      if (gridData) {
+        grid = createGrid(gridData);
+        obj.add(grid.group);
+        grid.resize(host.clientHeight || h, camera.fov);
+        whole.points.push(...grid.ends.map((p) => p.clone().sub(center)));
+      }
+      fit();
+    };
+    const focusOn = (box: THREE.Box3 | null) => {
+      focus = box && !box.isEmpty() ? { center: box.getCenter(new THREE.Vector3()), points: boxCorners(box) } : null;
       fit();
     };
     const fit = () => {
-      // 縦長の画面（スマホ・縦持ちiPad）では横の画角の方が狭いので、狭い方に合わせる
-      const half = Math.tan((camera.fov * Math.PI) / 360) * Math.min(1, camera.aspect);
-      const dist = (radius / Math.sin(Math.atan(half))) * 0.95;
+      const { center, points } = focus ?? whole;
+      const dist = fitDistance(points, center, camera.fov, camera.aspect) || 1;
       camera.near = Math.max(dist / 1000, 0.01);
       camera.far = dist * 1000;
       camera.updateProjectionMatrix();
-      camera.position.copy(new THREE.Vector3(1, 0.7, 1).normalize().multiplyScalar(dist));
-      controls.target.set(0, 0, 0);
+      camera.position.copy(FIRST_VIEW).multiplyScalar(dist).add(center);
+      controls.target.copy(center);
       controls.update();
     };
     fitRef.current = fit;
@@ -181,6 +224,7 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
       const nw = host.clientWidth, nh = host.clientHeight;
       if (!nw || !nh) return;
       camera.aspect = nw / nh; camera.updateProjectionMatrix(); renderer.setSize(nw, nh);
+      grid?.resize(nh, camera.fov);
     };
     const ro = new ResizeObserver(resize); ro.observe(host);
 
@@ -191,11 +235,14 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointerup', onUp);
       picker.dispose();
+      grid?.dispose();
+      state.shown.value.dispose();
       try { viewHelper.dispose(); } catch { /* ignore */ }
       try { controls.dispose(); } catch { /* ignore */ }
       try { renderer.dispose(); renderer.domElement.remove(); } catch { /* ignore */ }
     };
-    return { scene, frame, cleanup, pick: picker.pick };
+    const showGrid = (on: boolean) => { if (grid) grid.group.visible = on; };
+    return { scene, state, frame, focusOn, showGrid, cleanup, pick: picker.pick };
   }
 
   // --- GLB を読む（既定・軽量） ---
@@ -214,8 +261,9 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
       (gltf) => {
         if (disposed) return;
         const parts = gltf.scene.userData.parts as PartTable | undefined;
-        const highlight = createHighlight();
-        const grey = withHighlight(steel({ color: GREY }), highlight);
+        const gridData = gltf.scene.userData.grid as GridData | undefined;
+        const { state } = three;
+        const grey = withPartState(steel({ color: GREY }), state);
         const colors = new Map<THREE.Material, THREE.Material>();
         const looks: Look[] = [];
         gltf.scene.traverse((o) => {
@@ -223,25 +271,48 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
           if (!mesh.isMesh) return;
           const src = mesh.material as THREE.MeshStandardMaterial;
           let color = colors.get(src);
-          if (!color) { color = withHighlight(steel({ color: src.color, transparent: src.transparent, opacity: src.opacity }), highlight); colors.set(src, color); }
+          if (!color) { color = withPartState(steel({ color: src.color, transparent: src.transparent, opacity: src.opacity }), state); colors.set(src, color); }
           looks.push({ mesh, grey, color });
           disposables.push(mesh.geometry as THREE.BufferGeometry);
         });
         looksRef.current = looks;
         applyLook(looks, coloredRef.current);
         three.scene.add(gltf.scene);
-        three.frame(gltf.scene);
+        three.frame(gltf.scene, gridData);
+        const list = parts ? listProducts(parts) : [];
+        let alone = false; // 1台だけ表示している間は、製品全体を黄色にしない
         const light = (sel: number, [lo, hi]: [number, number]) => {
-          highlight.sel.value = sel; highlight.lo.value = lo; highlight.hi.value = hi;
+          state.sel.value = sel; state.lo.value = lo; state.hi.value = hi;
         };
         unselectRef.current = () => light(-1, [0, -1]);
         tapRef.current = (x, y) => {
           if (!parts) { setPicked({ info: null }); return; }
           const i = three.pick(x, y);
           if (i === null) { light(-1, [0, -1]); setPicked(null); return; } // 何もない所をタップしたら解除
-          light(i, productRange(parts, i));
-          setPicked({ info: describePart(parts, i) });
+          const p = list.find((q) => i >= q.lo && i <= q.hi);
+          light(i, p && !alone ? [p.lo, p.hi] : [0, -1]);
+          const info = describePart(parts, i);
+          const mark = info.sections.flatMap((x) => x.rows).find(([k]) => k === '製品符号')?.[1];
+          setPicked({ info, product: p && { lo: p.lo, hi: p.hi, name: mark ? `製品 ${mark}` : '選んだ製品' } });
         };
+        controls3dRef.current = {
+          show: (f, s) => {
+            const moved = alone || !!s;
+            alone = !!s;
+            light(-1, [0, -1]);
+            if (!parts) return;
+            const flags = s ? new Uint8Array(parts.p.length).fill(1, s.lo, s.hi + 1)
+              : f.kind === null && f.area === null ? null : visibleParts(parts, list, f);
+            setShown(state, flags);
+            if (moved) three.focusOn(s && boxOfParts(gltf.scene, s.lo, s.hi)); // 絞り込みでは見ている向きを変えない
+          },
+          grid: three.showGrid,
+        };
+        setProducts(list);
+        setFilter(ALL);
+        setSolo(null);
+        setHasGrid(!!gridData);
+        setGridOn(true);
         setPhase('done');
       },
       undefined,
@@ -249,6 +320,7 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
     );
     return () => {
       disposed = true;
+      controls3dRef.current = null;
       three.cleanup();
       for (const g of disposables) { try { g.dispose(); } catch { /* ignore */ } }
     };
@@ -322,6 +394,9 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
     };
   }, [useFallback, url]);
 
+  const filtered = filter.kind !== null || filter.area !== null;
+  const hasKinds = products.some((p) => p.kind);
+  const chip = 'pointer-events-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold shadow-lg';
   const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700 hover:bg-gray-50';
   const busy = (glbUrl && phase !== 'done' && phase !== 'error') || (useFallback && (phase === 'loading' || phase === 'parsing' || phase === 'building'));
 
@@ -342,6 +417,44 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
       <div className="flex-1 relative min-h-0" style={{ background: '#2b3139' }}>
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
 
+        {/* 左上: 種類と台数・通り芯。何かを絞り込んでいる間は、その内容と戻すボタンを出す */}
+        {phase === 'done' && glbUrl && (
+          <div className="absolute left-2 top-2 sm:left-3 sm:top-3 max-h-[54%] sm:max-h-[calc(100%-24px)] max-w-[calc(100%-16px)] flex flex-col items-start gap-2 pointer-events-none">
+            <div className="flex flex-wrap gap-2">
+              {hasKinds && (
+                <button className={`${chip} ${panelOpen ? 'text-white' : 'bg-white text-gray-700'}`} style={panelOpen ? { background: '#2563eb' } : undefined} aria-pressed={panelOpen} onClick={() => setPanelOpen(!panelOpen)}>
+                  <Icon name="building" size={15} /> 種類と台数
+                </button>
+              )}
+              {hasGrid && (
+                <button className={`${chip} ${gridOn ? 'text-white' : 'bg-white text-gray-700'}`} style={gridOn ? { background: '#2563eb' } : undefined} aria-pressed={gridOn} onClick={toggleGrid}>
+                  通り芯
+                </button>
+              )}
+            </div>
+            {(solo || filtered) && (
+              <button className={`${chip} bg-amber-100 text-amber-900 text-left`} onClick={() => changeView(solo ? filter : ALL, null)}>
+                {solo ? `${solo.name} だけを表示中`
+                  : `${[filter.kind, filter.area === '' ? '工区なし' : filter.area && `工区 ${filter.area}`].filter(Boolean).join('・')}：${countOf(products, filter).toLocaleString('ja-JP')}台`}
+                <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-xs underline"><Icon name="close" size={12} />戻す</span>
+              </button>
+            )}
+            {oldModel && (
+              <div className={`${chip} bg-white text-gray-700 font-normal flex-wrap`}>
+                {rebuild?.kind === 'ready' ? <>新しい3Dモデルができました<button className={btn} onClick={() => openRebuilt(rebuild.path)}>新しいモデルを開く</button></>
+                  : rebuild?.kind === 'stopped' ? <>新しい3Dモデルを作れませんでした<button className={btn} onClick={retryConversion}>もう一度作る</button></>
+                    : <>通り芯つきのモデルを準備中{rebuild && `（${rebuild.waiting > 0 ? `あと${rebuild.waiting}件待ち` : `${rebuild.progress}%`}）`}</>}
+              </div>
+            )}
+            {panelOpen && hasKinds && (
+              // スマホでは下に部材情報が出ている間は引っ込める（両方出すとモデルが見えない）
+              <div className={`pointer-events-auto min-h-0 ${picked ? 'hidden sm:flex' : 'flex'}`}>
+                <IfcFilterPanel products={products} filter={filter} onChange={(f) => changeView(f, null)} onClose={() => setPanelOpen(false)} />
+              </div>
+            )}
+          </div>
+        )}
+
         {/* タップした部材の情報。スマホでは下、それ以外は右上（右下の軸128px角には重ねない） */}
         {picked && phase === 'done' && (
           <div className="absolute inset-x-2 bottom-2 max-h-[42%] sm:inset-x-auto sm:bottom-auto sm:top-3 sm:right-3 sm:w-64 sm:max-h-[calc(100%-160px)] overflow-y-auto bg-white text-gray-800 rounded-xl shadow-lg border border-gray-200 p-3 flex flex-col gap-3">
@@ -350,25 +463,13 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
               <button onClick={closeInfo} aria-label="部材情報を閉じる" className="p-1 text-gray-400 hover:text-gray-700 flex-shrink-0"><Icon name="close" size={15} /></button>
             </div>
             {!picked.info && (
-              <div className="text-xs text-gray-600 flex flex-col items-start gap-2">
+              <div className="text-xs text-gray-600">
                 {useFallback ? 'この端末で直接開いたモデルでは、部材情報を表示できません。'
-                  : rebuild?.kind === 'ready' ? (
-                    <>
-                      部材情報つきのモデルができました。
-                      <button className={btn} onClick={() => openRebuilt(rebuild.path)}>新しいモデルを開く</button>
-                    </>
-                  ) : rebuild?.kind === 'stopped' ? (
-                    <>
-                      部材情報つきのモデルを作れませんでした。
-                      <button className={btn} onClick={retryConversion}>もう一度作る</button>
-                    </>
-                  ) : (
-                    <>
-                      <span>部材情報つきのモデルをサーバーで作っています。IFCの入れ直しは不要です。</span>
-                      {rebuild && <span className="font-bold">{rebuild.waiting > 0 ? `順番待ち（あと${rebuild.waiting}件）` : `${rebuild.progress}%`}</span>}
-                    </>
-                  )}
+                  : '部材情報つきのモデルをサーバーで作っています。IFCの入れ直しは不要です。進み具合は左上に出ます。'}
               </div>
+            )}
+            {picked.product && !solo && (
+              <button className={`${btn} justify-center font-bold`} onClick={() => changeView(filter, picked.product!)}>この製品だけ表示</button>
             )}
             {picked.info?.sections.map((sec) => (
               <div key={sec.title}>
