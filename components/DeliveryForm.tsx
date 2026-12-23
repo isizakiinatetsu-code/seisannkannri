@@ -2,13 +2,15 @@
 import { useState } from 'react';
 import { Delivery } from '@/lib/types';
 import { ITEM_CATEGORIES, UNLOADER_NAMES } from '@/lib/constants';
-import { normalizeUnloadLocation } from '@/lib/textNormalize';
+import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
 import Icon from '@/components/Icon';
 
 const TIME_OPTIONS = [
   '午前中', '午後', '9:00', '10:00', '11:00', '12:00',
   '13:00', '14:00', '15:00', '16:00', '17:00',
 ];
+
+const NEW_VENDOR = '__new_vendor__'; // 業者名と重ならない値
 
 // 今日の日付を「ローカル時刻」で YYYY-MM-DD にする。
 // new Date().toISOString() はUTC変換のため、日本の朝(0〜9時)は前日になってしまう。
@@ -39,7 +41,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
     project_name: initial?.project_name ?? '',
     item: initial?.item ?? '',
     specification: initial?.specification ?? '',
-    vendor: initial?.vendor ?? '',
+    vendor: normalizeName(initial?.vendor), // 選択肢と同じ表記にそろえる
     is_postal: (initial?.notes?.startsWith('[配送]') || initial?.notes?.startsWith('[郵送]')) ?? false,
     unload_location: normalizeUnloadLocation(initial?.unload_location) || '',
     storage_location: initial?.storage_location ?? '',
@@ -52,6 +54,9 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
 
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm(f => ({ ...f, [key]: e.target.value }));
+
+  // 一覧に無い業者名を手で入力するモード
+  const [newVendor, setNewVendor] = useState(false);
 
   const setPostal = (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm(f => ({ ...f, is_postal: e.target.checked }));
@@ -142,6 +147,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
             <select value={form.delivery_time} onChange={set('delivery_time')} className="input">
               <option value="">未定</option>
               {TIME_OPTIONS.map(t => <option key={t} value={t}>{t}</option>)}
+              <UnlistedOption value={form.delivery_time} list={TIME_OPTIONS} />
             </select>
           </FormRow>
 
@@ -158,6 +164,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
               {ITEM_CATEGORIES.map(c => (
                 <option key={c} value={c}>{c}</option>
               ))}
+              <UnlistedOption value={form.item} list={ITEM_CATEGORIES} />
             </select>
           </FormRow>
 
@@ -166,11 +173,28 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
           </FormRow>
 
           <FormRow label="　 業者名">
-            <select value={form.vendor} onChange={set('vendor')} className="input">
-              <option value="">業者名を選択...</option>
-              {vendors.map(v => <option key={v} value={v}>{v}</option>)}
-              <option value="その他">その他</option>
-            </select>
+            {newVendor ? (
+              <div className="flex gap-2">
+                <input type="text" autoFocus value={form.vendor} onChange={set('vendor')} placeholder="新しい業者名を入力" aria-label="新しい業者名" className="input" />
+                <button type="button" onClick={() => setNewVendor(false)} className="flex-shrink-0 px-3 rounded-lg border border-gray-300 text-sm text-gray-700 whitespace-nowrap">一覧から選ぶ</button>
+              </div>
+            ) : (
+              <select
+                value={form.vendor}
+                onChange={e => {
+                  if (e.target.value !== NEW_VENDOR) { set('vendor')(e); return; }
+                  setForm(f => ({ ...f, vendor: '' }));
+                  setNewVendor(true);
+                }}
+                className="input"
+              >
+                <option value="">業者名を選択...</option>
+                <option value={NEW_VENDOR}>＋ 新しい業者名を入力</option>
+                {vendors.filter(v => v !== 'その他').map(v => <option key={v} value={v}>{v}</option>)}
+                <UnlistedOption value={form.vendor} list={[...vendors, 'その他']} />
+                <option value="その他">その他</option>
+              </select>
+            )}
           </FormRow>
 
           <div className="flex items-center gap-3 py-2">
@@ -187,10 +211,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
               {unloadLocations.map(l => (
                 <option key={l} value={l}>{l}</option>
               ))}
-              {/* 旧表記など一覧に無い現在値も選択状態を保てるように表示 */}
-              {form.unload_location && form.unload_location !== 'その他' && !unloadLocations.includes(form.unload_location) && (
-                <option value={form.unload_location}>{form.unload_location}</option>
-              )}
+              <UnlistedOption value={form.unload_location} list={[...unloadLocations, 'その他']} />
               <option value="その他">その他</option>
             </select>
           </FormRow>
@@ -199,6 +220,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
             <select value={form.unloaded_by} onChange={set('unloaded_by')} className="input">
               <option value="">（未設定）</option>
               {UNLOADER_NAMES.map(n => <option key={n} value={n}>{n}</option>)}
+              <UnlistedOption value={form.unloaded_by} list={UNLOADER_NAMES} />
             </select>
           </FormRow>
 
@@ -289,6 +311,11 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
       `}</style>
     </div>
   );
+}
+
+// 旧表記など、一覧に無い現在の値も選択肢に出す（無いと空欄に見え、登録済みの内容が分からなくなる）
+function UnlistedOption({ value, list }: { value: string; list: readonly string[] }) {
+  return value && !list.includes(value) ? <option value={value}>{value}</option> : null;
 }
 
 function FormRow({ label, children }: { label: string; children: React.ReactNode }) {

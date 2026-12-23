@@ -185,6 +185,7 @@ export default function DeliveryModal({
     setGeneratingPdf(true);
     try {
       const { jsPDF } = await import('jspdf');
+      const { addTextImage } = await import('@/lib/pdfText');
 
       // 遅い部分（画像のダウンロード＋サイズ取得）は全枚数まとめて並列で行う。
       // 以前は1枚ずつ順番に読み込んでいたため、枚数が多いと非常に遅かった。
@@ -210,8 +211,7 @@ export default function DeliveryModal({
         const w = img.width * ratio;
         const h = img.height * ratio;
         const x = (pageW - w) / 2;
-        doc.setFontSize(11);
-        doc.text(`${delivery.project_name} / ${delivery.item}（伝票 ${i + 1}/${loaded.length}）`, margin, 8);
+        addTextImage(doc, `${delivery.project_name} / ${delivery.item}（伝票 ${i + 1}/${loaded.length}）`, margin, 5, 5, maxW);
         doc.addImage(img.dataUrl, 'JPEG', x, margin + 4, w, h);
       });
 

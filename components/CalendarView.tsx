@@ -3,6 +3,7 @@ import { useState, useRef, useCallback, useLayoutEffect, useEffect } from 'react
 import { Delivery } from '@/lib/types';
 import { getCategoryColor, ITEM_CATEGORIES } from '@/lib/constants';
 import { unloadLocationRank } from '@/lib/textNormalize';
+import { dayMark } from '@/lib/holidays';
 import Icon from '@/components/Icon';
 
 type CalViewMode = '月' | '週' | '日';
@@ -86,7 +87,8 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
       const end = new Date(start); end.setDate(end.getDate() + 6);
       return `${start.getFullYear()}年${start.getMonth() + 1}月${start.getDate()}日 – ${end.getMonth() + 1}月${end.getDate()}日`;
     }
-    return `${y}年${m}月${current.getDate()}日(${['日','月','火','水','木','金','土'][current.getDay()]})`;
+    const mark = dayMark(fmt(current));
+    return `${y}年${m}月${current.getDate()}日(${['日','月','火','水','木','金','土'][current.getDay()]})${mark.label ? ` ${mark.label}` : ''}`;
   }
 
   function getWeekStart(d: Date) {
@@ -148,20 +150,6 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
     </div>
   );
 }
-
-// 祝日セット (YYYY-MM-DD)
-const HOLIDAYS = new Set([
-  // 2025
-  '2025-01-01','2025-01-13','2025-02-11','2025-02-23','2025-02-24',
-  '2025-03-20','2025-04-29','2025-05-03','2025-05-04','2025-05-05',
-  '2025-05-06','2025-07-21','2025-08-11','2025-09-15','2025-09-23',
-  '2025-10-13','2025-11-03','2025-11-23','2025-11-24',
-  // 2026
-  '2026-01-01','2026-01-12','2026-02-11','2026-02-23',
-  '2026-03-20','2026-04-29','2026-05-03','2026-05-04','2026-05-05',
-  '2026-05-06','2026-07-20','2026-08-11','2026-09-21','2026-09-22','2026-09-23',
-  '2026-10-12','2026-11-03','2026-11-23',
-]);
 
 function MonthView({ current, deliveriesForDate, today, onSelectDelivery, onDateClick, fmt }: {
   current: Date;
@@ -252,8 +240,7 @@ function MonthView({ current, deliveriesForDate, today, onSelectDelivery, onDate
             const items = deliveriesForDate(dateStr);
             const isToday = dateStr === fmt(today);
             const isSat = di === 5;
-            const isSun = di === 6;
-            const isHoliday = HOLIDAYS.has(dateStr);
+            const mark = dayMark(dateStr);
             // 行の高さが固定(JS実測)のため、件数表示(他n件)が入る分だけ
             // 表示件数を減らし、はみ出してoverflow-hiddenで見切れないようにする。
             // 全件がぴったり収まる場合は「他n件」自体を表示しないので減らさない。
@@ -261,11 +248,21 @@ function MonthView({ current, deliveriesForDate, today, onSelectDelivery, onDate
             return (
               <div
                 key={di}
-                className={`${baseCellClass} p-0.5 cursor-pointer hover:bg-blue-50 transition-colors`}
+                className={`${baseCellClass} relative p-0.5 cursor-pointer hover:bg-blue-50 transition-colors ${mark.closed ? 'bg-red-50' : ''}`}
                 onClick={() => onDateClick(dateStr)}
               >
+                {/* 数字の左の余白に置く（行の高さを変えない）。狭いスマホでは入らないので出さない */}
+                {mark.label && (
+                  <span
+                    className={`hidden sm:block absolute left-0.5 top-1.5 truncate leading-none ${mark.closed ? 'text-red-600' : 'text-gray-500'}`}
+                    style={{ fontSize: '9px', maxWidth: 'calc(50% - 14px)' }}
+                    title={mark.label}
+                  >
+                    {mark.label}
+                  </span>
+                )}
                 <div className={`text-sm font-bold mb-0.5 w-6 h-6 flex items-center justify-center rounded-full mx-auto
-                  ${isToday ? 'bg-blue-600 text-white' : (isSun || isHoliday) ? 'text-red-500' : isSat ? 'text-blue-500' : 'text-gray-700'}`}
+                  ${isToday ? 'bg-blue-600 text-white' : mark.red ? 'text-red-500' : isSat ? 'text-blue-500' : 'text-gray-700'}`}
                 >
                   {day.getDate()}
                 </div>
@@ -342,19 +339,20 @@ function WeekView({ current, deliveriesForDate, today, onSelectDelivery, fmt, ge
     <div>
       {rows.map(({ day, i, dateStr, items, isSat, isSun }) => {
         const isToday = dateStr === fmt(today);
-        const isHoliday = HOLIDAYS.has(dateStr);
+        const mark = dayMark(dateStr);
         return (
-          <div key={i} className={`flex gap-2.5 px-3 py-2 border-t border-gray-100 ${isToday ? 'bg-slate-50' : isSat || isSun ? 'bg-gray-50/70' : 'bg-white'}`}>
+          <div key={i} className={`flex gap-2.5 px-3 py-2 border-t border-gray-100 ${mark.closed ? 'bg-red-50' : isToday ? 'bg-slate-50' : isSat || isSun ? 'bg-gray-50/70' : 'bg-white'}`}>
             <div className="w-10 flex-shrink-0 text-center pt-0.5">
-              <div className={`text-xs font-medium ${(isSun || isHoliday) ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-500'}`}>{dayNames[i]}</div>
+              <div className={`text-xs font-medium ${mark.red ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-500'}`}>{dayNames[i]}</div>
               <div className={`text-base font-bold mx-auto w-7 h-7 flex items-center justify-center rounded-full
-                ${isToday ? 'text-white' : (isSun || isHoliday) ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-800'}`}
+                ${isToday ? 'text-white' : mark.red ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-800'}`}
                 style={isToday ? {background:'#0d2c66'} : {}}
               >
                 {day.getDate()}
               </div>
             </div>
             <div className="flex-1 min-w-0 flex flex-col gap-1">
+              {mark.label && <span className={`text-xs ${mark.closed ? 'font-bold text-red-600' : 'text-gray-500'}`}>{mark.label}{mark.closed && mark.label !== '会社休み' ? '（会社休み）' : ''}</span>}
               {items.length === 0 && <span className="text-xs text-gray-300 py-1">予定なし</span>}
               {items.map(item => {
                 const done = item.status === '納入済み';

@@ -58,8 +58,11 @@ export default function HomePage() {
   // 納入日が過ぎたのに未納入/一部納入のままの予定（表示月に関わらず全件）
   const [overdue, setOverdue] = useState<Delivery[] | null>(null);
   const [overdueLoading, setOverdueLoading] = useState(false);
+  const [overdueFailed, setOverdueFailed] = useState(false); // 直近の読み込みに失敗した（「遅れなし」と区別する）
   const [overdueAt, setOverdueAt] = useState(0); // 一覧を取得した時刻（超過日数の計算に使う）
   const [showReschedule, setShowReschedule] = useState(false);
+  const [rescheduleFailed, setRescheduleFailed] = useState(false);
+  const [allVendors, setAllVendors] = useState<string[]>([]); // 全期間の業者名（入力・検索の選択肢）
   const [reschedules, setReschedules] = useState<Delivery[] | null>(null); // 当初予定日から日程が動いた予定
   const [rescheduleLoading, setRescheduleLoading] = useState(false);
   const [todayContact, setTodayContact] = useState<string | null>(null);
@@ -159,8 +162,9 @@ export default function HomePage() {
         .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.project_name.localeCompare(b.project_name, 'ja'));
       setOverdue(list);
       setOverdueAt(Date.now());
+      setOverdueFailed(false);
     } catch {
-      setOverdue([]);
+      setOverdueFailed(true); // 前に読めた一覧は残す
     } finally {
       setOverdueLoading(false);
     }
@@ -182,8 +186,9 @@ export default function HomePage() {
         // 現在の予定日の新しい順
         .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.project_name.localeCompare(b.project_name, 'ja'));
       setReschedules(list);
+      setRescheduleFailed(false);
     } catch {
-      setReschedules([]);
+      setRescheduleFailed(true);
     } finally {
       setRescheduleLoading(false);
     }
@@ -191,6 +196,14 @@ export default function HomePage() {
   // 起動時に一度読み込んでバッジ件数を出す。
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { loadReschedules(); }, [loadReschedules]);
+
+  // 業者名の選択肢。取れなくても、表示中の予定から作った分で続けられる。
+  useEffect(() => {
+    fetch('/api/deliveries/vendors', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : []))
+      .then(v => { if (Array.isArray(v)) setAllVendors(v); })
+      .catch(() => {});
+  }, []);
 
   // 実際に取得するクエリ。検索中は条件そのまま、そうでなければ
   // 表示中の月の前後（前月・当月・翌月）だけに絞って軽くする。
@@ -229,13 +242,16 @@ export default function HomePage() {
 
   // 今日の予定サマリー（表示中の月に関係なく、常に「今日」の件数を出すため専用取得）
   const [todayItems, setTodayItems] = useState<Delivery[]>([]);
+  const [todayFailed, setTodayFailed] = useState(false);
   const fetchToday = useCallback(async () => {
     const t = ymd(new Date());
     try {
       const res = await fetch(`/api/deliveries?date_from=${t}&date_to=${t}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('取得に失敗');
       const data = await res.json();
       setTodayItems(Array.isArray(data) ? data : []);
-    } catch { /* サマリーは失敗しても本体表示に影響させない */ }
+      setTodayFailed(false);
+    } catch { setTodayFailed(true); /* 前に読めた件数は残す */ }
   }, []);
 
   useEffect(() => {
@@ -526,13 +542,13 @@ export default function HomePage() {
   const vendorOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const d of deliveries) {
-      const name = normalizeName(d.vendor);
+    for (const v of [...allVendors, ...deliveries.map(d => d.vendor)]) {
+      const name = normalizeName(v);
       if (!name || seen.has(name)) continue;
       seen.add(name); out.push(name);
     }
     return out.sort((a, b) => a.localeCompare(b, 'ja'));
-  }, [deliveries]);
+  }, [allVendors, deliveries]);
   const unloadLocationOptions = UNLOAD_LOCATIONS as unknown as string[];
   const projectOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -759,14 +775,15 @@ export default function HomePage() {
         </header>
 
         {/* ---- iPad用 上部タブバー (md以上 lg未満) ---- */}
-        <header className="hidden md:flex lg:hidden items-center text-white flex-shrink-0 px-4 gap-2" style={{ background: '#0d2c66' }}>
-          <div className="flex items-center gap-2 py-3 mr-4">
+        {/* 1段だと縦持ち(768〜1023px)でボタンが画面の外に出るため、上=操作・下=タブの2段にする */}
+        <header className="hidden md:flex lg:hidden flex-wrap items-center text-white flex-shrink-0 px-4 gap-x-2" style={{ background: '#0d2c66' }}>
+          <div className="flex items-center gap-2 py-2 mr-auto">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-7 h-7 object-contain rounded bg-white p-0.5" />
             <span className="font-bold text-sm whitespace-nowrap">INATETSU管理システム</span>
           </div>
           {/* タブ */}
-          <div className="flex flex-1 gap-1">
+          <div className="order-last w-full flex overflow-x-auto">
             {tabItems.map(t => (
               <button
                 key={t.id}
@@ -865,7 +882,7 @@ export default function HomePage() {
           <Icon name="calendar" size={16} className="text-gray-500" />
           <span className="text-sm font-bold text-gray-800">今日の納入</span>
           {todaySummary.total === 0 ? (
-            <span className="text-sm text-gray-400">予定はありません</span>
+            <span className="text-sm text-gray-400">{todayFailed ? '読み込めませんでした' : '予定はありません'}</span>
           ) : (
             <span className="flex items-center gap-1.5 text-sm">
               <span className="font-bold text-gray-800">{todaySummary.total}件</span>
@@ -882,6 +899,15 @@ export default function HomePage() {
               title="納入日が過ぎた未納入・一部納入の一覧"
             >
               <Icon name="clock" size={13} /><span>納入遅れ {overdue.length}</span>
+            </button>
+          )}
+          {overdueFailed && !overdue?.length && (
+            <button
+              onClick={() => { setShowOverdue(true); loadOverdue(); }}
+              className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold"
+              style={{ background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
+            >
+              <Icon name="warning" size={13} /><span>納入遅れ 確認できません</span>
             </button>
           )}
           {/* 日程変更（当初予定日から早まった/遅くなった）が有ればチップ表示。タップで一覧。 */}
@@ -1105,9 +1131,10 @@ export default function HomePage() {
               <button onClick={() => setShowOverdue(false)} className="text-white/70 hover:text-white text-2xl leading-none">×</button>
             </div>
             <div className="flex-1 overflow-y-auto">
+              {overdueFailed && !overdueLoading && <LoadFailed stale={!!overdue?.length} />}
               {overdueLoading && (!overdue || overdue.length === 0) ? (
                 <div className="text-center text-gray-400 py-12 text-sm">読み込み中…</div>
-              ) : !overdue || overdue.length === 0 ? (
+              ) : !overdue || overdue.length === 0 ? (overdueFailed ? null :
                 <div className="text-center text-gray-500 py-12">
                   <div className="mb-2 flex justify-center text-green-500"><Icon name="check" size={28} /></div>
                   <div className="text-sm">納入遅れはありません</div>
@@ -1151,7 +1178,7 @@ export default function HomePage() {
               )}
             </div>
             <div className="flex-shrink-0 px-4 py-2.5 border-t bg-gray-50 flex items-center justify-between">
-              <span className="text-xs text-gray-500">{overdue ? `${overdue.length} 件` : ''}</span>
+              <span className="text-xs text-gray-500">{overdue && !(overdueFailed && !overdue.length) ? `${overdue.length} 件` : ''}</span>
               <button onClick={loadOverdue} className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Icon name="refresh" size={14} /> 更新</button>
             </div>
           </div>
@@ -1171,9 +1198,10 @@ export default function HomePage() {
               <button onClick={() => setShowReschedule(false)} className="text-white/70 hover:text-white text-2xl leading-none">×</button>
             </div>
             <div className="flex-1 overflow-y-auto">
+              {rescheduleFailed && !rescheduleLoading && <LoadFailed stale={!!reschedules?.length} />}
               {rescheduleLoading && (!reschedules || reschedules.length === 0) ? (
                 <div className="text-center text-gray-400 py-12 text-sm">読み込み中…</div>
-              ) : !reschedules || reschedules.length === 0 ? (
+              ) : !reschedules || reschedules.length === 0 ? (rescheduleFailed ? null :
                 <div className="text-center text-gray-500 py-12">
                   <div className="mb-2 flex justify-center text-gray-300"><Icon name="calendar-repeat" size={28} /></div>
                   <div className="text-sm">日程が変わった予定はありません</div>
@@ -1227,7 +1255,7 @@ export default function HomePage() {
               )}
             </div>
             <div className="flex-shrink-0 px-4 py-2.5 border-t bg-gray-50 flex items-center justify-between">
-              <span className="text-xs text-gray-500">{reschedules ? `${reschedules.length} 件` : ''}</span>
+              <span className="text-xs text-gray-500">{reschedules && !(rescheduleFailed && !reschedules.length) ? `${reschedules.length} 件` : ''}</span>
               <button onClick={loadReschedules} className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Icon name="refresh" size={14} /> 更新</button>
             </div>
           </div>
@@ -1301,6 +1329,19 @@ function ExportDialog({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// 一覧を読み込めなかったときの案内。「0件」と見分けがつくようにする。
+function LoadFailed({ stale }: { stale: boolean }) {
+  return (
+    <div role="alert" className="m-3 px-3 py-2.5 rounded-lg text-sm flex items-start gap-2" style={{ background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}>
+      <Icon name="warning" size={16} className="flex-shrink-0 mt-0.5" />
+      <span>
+        <b>読み込めませんでした。</b>通信を確認して「更新」を押してください。
+        {stale && '下は前回読み込んだ内容です。'}
+      </span>
     </div>
   );
 }
