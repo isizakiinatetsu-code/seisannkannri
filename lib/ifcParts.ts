@@ -88,6 +88,9 @@ export function describePart(t: PartTable, i: number): PartInfo {
 
 /** 製品1台。lo〜hi は部材の番号の範囲。joints は仕口の部材、jointCount は仕口の数。 */
 export interface Product { lo: number; hi: number; kind: string; area: string; joints: number[]; jointCount: number }
+/** 部材を囲む箱（m、yが上）。THREE.Box3 と同じ形。 */
+export interface PartBox { min: Point; max: Point }
+type Point = { x: number; y: number; z: number };
 /** 絞り込み。null = すべて。area の '' は「工区なし」。 */
 export interface Filter { kind: string | null; area: string | null }
 
@@ -96,12 +99,28 @@ const MAIN: Record<string, string> = {
   本柱: '柱', 大梁: '大梁', 小梁: '小梁', 間柱: '間柱', ブレース: 'ブレース', 方杖: '方杖', 母屋: '母屋', 胴縁: '胴縁',
 };
 const JOINT = '仕口';
-const JOINT_CORE = '仕口単管'; // 仕口1か所に1つある
+const JOINT_CORE = '仕口単管'; // 仕口の中心の管。梁の高さが違うと、間の板（ダイアフラム）で上下に分かれる
 const JOINT_PARTS = new Set([JOINT_CORE, '通しダイア', '内ダイア', '外ダイア', 'ブラケット', 'スチフナー（仕口）']);
 const KIND_ORDER = ['柱', JOINT, '大梁', '小梁', '間柱', '梁', 'ブレース', '方杖', '母屋', '胴縁'];
 const NO_AREA = new Set(['', '-', 'なし']);
 
-export function listProducts(t: PartTable): Product[] {
+// 1か所の仕口の管は板1枚ぶん（実測16〜36mm）だけ離れ、別の仕口とは柱をはさんで離れる（実測583mm以上）
+const TOUCHING = 0.2;
+const touching = (a: PartBox, b: PartBox) =>
+  (['x', 'y', 'z'] as const).every((k) => a.min[k] - b.max[k] < TOUCHING && b.min[k] - a.max[k] < TOUCHING);
+
+/** 仕口の数。つながっている管は、まとめて1か所と数える。 */
+function countJoints(cores: PartBox[]): number {
+  const tops: PartBox[] = []; // 仕口ごとの、いちばん上の管
+  for (const core of [...cores].sort((a, b) => a.min.y - b.min.y)) {
+    const k = tops.findIndex((top) => touching(top, core));
+    tops[k < 0 ? tops.length : k] = core;
+  }
+  return tops.length;
+}
+
+/** 製品の一覧。boxesOf は、部材の番号から3Dでの場所を調べる関数（仕口の管がつながっているかを見る）。 */
+export function listProducts(t: PartTable, boxesOf: (parts: number[]) => ReadonlyMap<number, PartBox>): Product[] {
   // 部材は数万件あるので、項目名は番号のまま比べる
   const key = (name: string) => t.s.indexOf(name);
   const [TYPE, LENGTH, CLASS, AREA, AREA2] = ['Data_ComponentType', 'Data_Length', '@class', 'Data_Area', '建方工区'].map(key);
@@ -111,19 +130,20 @@ export function listProducts(t: PartTable): Product[] {
     return undefined;
   };
   const out: Product[] = [];
+  const cores: number[][] = []; // 製品ごとの、仕口の管
   for (let lo = 0; lo < t.p.length;) {
     // 製品の行と、それに続く部材の行をひとまとまりにする
     const g = t.p[lo][0] < 0 ? lo : t.p[lo][0];
     let hi = lo;
     while (hi + 1 < t.p.length && t.p[hi + 1][0] === g) hi++;
-    const joints: number[] = [];
+    const joints: number[] = [], core: number[] = [];
     const classes = new Set<unknown>();
-    let kind = '', longest = -1, jointCount = 0;
+    let kind = '', longest = -1;
     let area: string | undefined; // 製品の行の値を優先し、無ければ部材の値
     for (let i = lo; i <= hi; i++) {
       const type = text(get(i, TYPE));
       if (JOINT_PARTS.has(type)) joints.push(i);
-      if (type === JOINT_CORE) jointCount++;
+      if (type === JOINT_CORE) core.push(i);
       const main = MAIN[type];
       // 柱に間柱が付く、大梁に小梁が付くなどの製品がある。本柱があれば柱、他はいちばん長い主材で決める
       const length = main === '柱' ? Infinity : Number(get(i, LENGTH) ?? 0);
@@ -136,9 +156,12 @@ export function listProducts(t: PartTable): Product[] {
     }
     // 種別の入っていないIFC（他のソフト）は、柱と梁だけ分かる
     if (!kind && TYPE < 0) kind = classes.has('IFCCOLUMN') ? '柱' : classes.has('IFCBEAM') ? '梁' : '';
-    out.push({ lo, hi, kind, area: area ?? '', joints: jointCount ? joints : [], jointCount });
+    out.push({ lo, hi, kind, area: area ?? '', joints: core.length ? joints : [], jointCount: 0 });
+    cores.push(core);
     lo = hi + 1;
   }
+  const boxes = boxesOf(cores.flat()); // 3Dの形を読むのは1回で済ませる
+  out.forEach((p, k) => { p.jointCount = countJoints(cores[k].flatMap((i) => boxes.get(i) ?? [])); });
   return out;
 }
 

@@ -8,7 +8,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import Icon from '@/components/Icon';
 import IfcFilterPanel from '@/components/IfcFilterPanel';
 import { countOf, describePart, listProducts, visibleParts, type Filter, type PartInfo, type PartTable, type Product } from '@/lib/ifcParts';
-import { boxOfParts, createPartState, createPicker, setShown, withPartState, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
+import { boxesOfParts, boxOfParts, createPartState, createPicker, setShown, withPartState, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
 import { createGrid, GRID_LAYER, type GridData } from '@/lib/ifcGrid';
 import { boxCorners, fitDistance, FIRST_VIEW } from '@/lib/fitView';
 import { isCurrentModel, rebuildState, type ModelStatus, type RebuildState } from '@/lib/ifcModel';
@@ -279,7 +279,7 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
         applyLook(looks, coloredRef.current);
         three.scene.add(gltf.scene);
         three.frame(gltf.scene, gridData);
-        const list = parts ? listProducts(parts) : [];
+        const list = parts ? listProducts(parts, (ids) => boxesOfParts(gltf.scene, ids)) : [];
         let alone = false; // 1台だけ表示している間は、製品全体を黄色にしない
         const light = (sel: number, [lo, hi]: [number, number]) => {
           state.sel.value = sel; state.lo.value = lo; state.hi.value = hi;

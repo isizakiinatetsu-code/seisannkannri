@@ -49,21 +49,35 @@ else if (vPart > uLo - 0.5 && vPart < uHi + 0.5) diffuseColor.rgb = ${glsl(PRODU
   return material;
 }
 
-/** 番号が lo〜hi の部材を囲む箱（ワールド座標）。 */
-export function boxOfParts(root: THREE.Object3D, lo: number, hi: number): THREE.Box3 {
-  const box = new THREE.Box3(), v = new THREE.Vector3();
+/** 部材ごとに囲む箱（ワールド座標）。形の無い部材は入れない。頂点は数百万あるので、まとめて1回で調べる。 */
+export function boxesOfParts(root: THREE.Object3D, ids: number[]): Map<number, THREE.Box3> {
+  const wanted = new Set(ids), boxes = new Map<number, THREE.Box3>(), v = new THREE.Vector3();
+  if (!wanted.size) return boxes;
   root.updateWorldMatrix(true, true);
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     const part = mesh.isMesh ? mesh.geometry.getAttribute('_part') : null;
     if (!part) return;
     const pos = mesh.geometry.getAttribute('position');
+    let last = -1, box: THREE.Box3 | undefined; // 同じ部材の頂点は続いているので、変わり目だけ探す
     for (let i = 0; i < part.count; i++) {
       const n = part.getX(i);
-      if (n >= lo && n <= hi) box.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
+      if (n !== last) {
+        last = n;
+        box = boxes.get(n);
+        if (!box && wanted.has(n)) boxes.set(n, (box = new THREE.Box3()));
+      }
+      box?.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
     }
   });
-  return box;
+  return boxes;
+}
+
+/** 番号が lo〜hi の部材を囲む箱（ワールド座標）。 */
+export function boxOfParts(root: THREE.Object3D, lo: number, hi: number): THREE.Box3 {
+  const all = new THREE.Box3();
+  for (const b of boxesOfParts(root, Array.from({ length: hi - lo + 1 }, (_, i) => lo + i)).values()) all.union(b);
+  return all;
 }
 
 /**
