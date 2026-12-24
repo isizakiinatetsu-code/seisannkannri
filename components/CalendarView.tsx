@@ -14,10 +14,11 @@ interface Props {
   onDateClick?: (date: string) => void;
   // 表示中の月が変わったら親へ通知（親はこの前後3か月だけ取得する）
   onVisibleMonthChange?: (d: Date) => void;
+  onExport?: () => void; // Excel/CSVの書き出しを開く
   canEdit?: boolean;
 }
 
-export default function CalendarView({ deliveries, onSelectDelivery, onDateClick, onVisibleMonthChange, canEdit = false }: Props) {
+export default function CalendarView({ deliveries, onSelectDelivery, onDateClick, onVisibleMonthChange, onExport, canEdit = false }: Props) {
   const [mode, setMode] = useState<CalViewMode>('月');
   const [current, setCurrent] = useState(new Date());
   const today = new Date();
@@ -91,6 +92,19 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
     return `${y}年${m}月${current.getDate()}日(${['日','月','火','水','木','金','土'][current.getDay()]})${mark.label ? ` ${mark.label}` : ''}`;
   }
 
+  // スマホは横幅が狭いので、週・日の見出しを「12/21 – 12/27」のように短くする
+  function shortLabel() {
+    const md = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
+    if (mode === '月') return headerLabel();
+    if (mode === '週') {
+      const start = getWeekStart(current);
+      const end = new Date(start); end.setDate(end.getDate() + 6);
+      return `${md(start)} – ${md(end)}`;
+    }
+    const mark = dayMark(fmt(current));
+    return `${md(current)}(${['日','月','火','水','木','金','土'][current.getDay()]})${mark.label ? ` ${mark.label}` : ''}`;
+  }
+
   function getWeekStart(d: Date) {
     const day = d.getDay();
     const diff = d.getDate() - day + (day === 0 ? -6 : 1);
@@ -126,7 +140,15 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
             </button>
           ))}
         </div>
-        <span className="font-bold text-gray-800 text-sm ml-2 flex-1">{headerLabel()}</span>
+        <span className="font-bold text-gray-800 text-sm ml-2 flex-1 min-w-0">
+          <span className="sm:hidden">{shortLabel()}</span>
+          <span className="hidden sm:inline">{headerLabel()}</span>
+        </span>
+        {onExport && (
+          <button onClick={onExport} aria-label="Excel/CSVで書き出し" title="Excel/CSVで書き出し" className="inline-flex items-center gap-1 px-2 py-1 mr-1 rounded-lg border border-gray-300 text-xs text-gray-700 hover:bg-gray-50 font-medium whitespace-nowrap">
+            <Icon name="download" size={14} /><span className="hidden sm:inline">Excel書き出し</span>
+          </button>
+        )}
         <button aria-label="前へ" onClick={() => navigate(-1)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-600 text-lg">‹</button>
         <button onClick={() => setCurrent(new Date())} className="px-2 py-1 rounded-lg border border-gray-300 text-xs hover:bg-gray-50 font-medium">今日</button>
         <button aria-label="次へ" onClick={() => navigate(1)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-600 text-lg">›</button>

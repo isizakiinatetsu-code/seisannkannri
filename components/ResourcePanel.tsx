@@ -5,12 +5,16 @@ import MediaViewer from '@/components/MediaViewer';
 import DxfCadViewer from '@/components/DxfCadViewer';
 import IfcViewer from '@/components/IfcViewer';
 import DocumentAnnotator from '@/components/DocumentAnnotator';
+import { useDeviceSetting } from '@/lib/deviceSetting';
+import { SORTS, latest, sortItems, sortKeyOr, type SortKey } from '@/lib/docSort';
+import { formatDateTimeJst } from '@/lib/format';
 
 // 「資料」タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
 // 「フォルダ」が並び、フォルダを開くとその物件の関連資料が出てくる。
 // さらにフォルダの中に「小分類フォルダ（入れ子）」を作って整理できる。
 // - JPG/PNG/PDF/DXF はシステム内で開いて拡大(ズーム)して見られる。
 // - 選択/全選択で一括削除できる。
+// - 追加した日時をファイル・フォルダの下に出し、並び順を選べる（選んだ順は端末ごとに覚える）。
 
 interface Doc {
   id: number;
@@ -26,12 +30,16 @@ interface Folder {
   id: number;
   project_name: string | null;
   path: string;
+  created_at: string;
 }
 
 const COMMON = '__common__'; // 共通フォルダのキー
 const labelOf = (key: string) => (key === COMMON ? '全物件共通' : key);
 const isPreviewable = (kind: string) => kind === 'jpg' || kind === 'png' || kind === 'pdf' || kind === 'dxf' || kind === 'ifc';
 const sameProj = (a: string | null, b: string | null) => (a ?? '') === (b ?? '');
+// 物件の一覧は名前で探すので名前順、フォルダの中は新しい物が分かるよう新しい順を最初の並びにする
+const rootSortOf = sortKeyOr('name');
+const fileSortOf = sortKeyOr('new');
 
 // このパネルは「資料(docs)」と「IFC(ifc)」の両方で使う。scope で扱うファイル種別を切り替える。
 const SCOPE = {
@@ -59,10 +67,12 @@ export default function ResourcePanel({
   canEdit,
   projectSuggestions,
   scope = 'docs',
+  onBack,
 }: {
   canEdit: boolean;
   projectSuggestions: string[];
   scope?: 'docs' | 'ifc';
+  onBack: () => void; // 一番上の階層で【戻る】を押したとき（前に見ていたタブへ）
 }) {
   const cfg = SCOPE[scope];
   const [docs, setDocs] = useState<Doc[] | null>(null);
@@ -72,6 +82,8 @@ export default function ResourcePanel({
 
   const [openFolder, setOpenFolder] = useState<string | null>(null); // null=物件フォルダ一覧
   const [subPath, setSubPath] = useState(''); // フォルダ内のパス（'' = 直下）
+  const [rootSort, setRootSort] = useDeviceSetting('docRootSort', rootSortOf);
+  const [fileSort, setFileSort] = useDeviceSetting('docSort', fileSortOf);
   const [viewDoc, setViewDoc] = useState<Doc | null>(null);
   const [annotateDoc, setAnnotateDoc] = useState<Doc | null>(null); // 資料への「自分用の書き込み」中の資料
 
@@ -145,13 +157,14 @@ export default function ResourcePanel({
 
   // 物件フォルダ一覧（COMMON + 各物件）
   const projectFolders = useMemo(() => {
-    const countFor = (key: string) =>
-      scopedDocs.filter(d => key === COMMON ? !d.project_name : d.project_name === key).length;
-    return [
-      { key: COMMON, count: countFor(COMMON) },
-      ...projects.map(p => ({ key: p, count: countFor(p) })),
-    ];
-  }, [scopedDocs, projects]);
+    const summary = (key: string) => {
+      const name = key === COMMON ? null : key;
+      const inside = scopedDocs.filter(d => sameProj(d.project_name, name));
+      const made = folders.filter(f => sameProj(f.project_name, name));
+      return { key, count: inside.length, at: latest(inside.map(d => d.created_at)) ?? latest(made.map(f => f.created_at)) };
+    };
+    return [summary(COMMON), ...sortItems(projects.map(summary), rootSort, f => ({ name: f.key, at: f.at }))];
+  }, [scopedDocs, folders, projects, rootSort]);
 
   const proj = openFolder === COMMON ? null : openFolder; // 現在の物件（null=共通）
 
@@ -162,7 +175,7 @@ export default function ResourcePanel({
 
   // 現在パスの小分類フォルダ（直下の子）と、その中の資料
   const { childFolders, currentFiles } = useMemo(() => {
-    if (openFolder == null) return { childFolders: [] as { name: string; full: string; count: number }[], currentFiles: [] as Doc[] };
+    if (openFolder == null) return { childFolders: [] as { name: string; full: string; count: number; at: string | null }[], currentFiles: [] as Doc[] };
     const foldersInScope = folders.filter(f => sameProj(f.project_name, proj));
     const allPaths = new Set<string>();
     const addWithAncestors = (p: string) => {
@@ -181,16 +194,19 @@ export default function ResourcePanel({
       const name = rest.split('/')[0];
       childMap.set(name, prefix + name);
     });
-    const childFolders = Array.from(childMap.entries())
-      .map(([name, full]) => ({
-        name, full,
-        count: docsInScope.filter(d => (d.subfolder ?? '') === full || (d.subfolder ?? '').startsWith(full + '/')).length,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+    const childFolders = Array.from(childMap.entries()).map(([name, full]) => {
+      const under = (path: string | null) => (path ?? '') === full || (path ?? '').startsWith(full + '/');
+      const inside = docsInScope.filter(d => under(d.subfolder));
+      const made = foldersInScope.filter(f => under(f.path));
+      return { name, full, count: inside.length, at: latest(inside.map(d => d.created_at)) ?? latest(made.map(f => f.created_at)) };
+    });
 
     const currentFiles = docsInScope.filter(d => (d.subfolder ?? '') === subPath);
-    return { childFolders, currentFiles };
-  }, [folders, docsInScope, openFolder, proj, subPath]);
+    return {
+      childFolders: sortItems(childFolders, fileSort, f => f),
+      currentFiles: sortItems(currentFiles, fileSort, d => ({ name: d.file_name, at: d.created_at, kind: d.kind })),
+    };
+  }, [folders, docsInScope, openFolder, proj, subPath, fileSort]);
 
   const crumbs = subPath ? subPath.split('/') : [];
 
@@ -208,6 +224,14 @@ export default function ResourcePanel({
   }
   function goRoot() { setOpenFolder(null); setSubPath(''); setSelectMode(false); setSelected(new Set()); setShowAdd(false); setShowNewFolder(false); }
   function goFolderTop() { setSubPath(''); setSelectMode(false); setSelected(new Set()); setShowAdd(false); setShowNewFolder(false); }
+
+  // 【戻る】: フォルダの中なら1つ上へ、一番上なら前に見ていたタブへ
+  function goUp() {
+    if (openFolder == null) onBack();
+    else if (!subPath) goRoot();
+    else if (crumbs.length === 1) goFolderTop();
+    else gotoCrumb(crumbs.length - 2);
+  }
 
   function openAdd() {
     if (openFolder === COMMON) { setAddCommon(true); setAddProject(''); }
@@ -374,8 +398,11 @@ export default function ResourcePanel({
           </div>
         </div>
       )}
-      {/* ヘッダー（パンくず） */}
+      {/* ヘッダー（戻る・パンくず） */}
       <div className="flex-shrink-0 px-4 py-2 bg-white border-b flex items-center gap-1.5 flex-wrap">
+        <button onClick={goUp} className="inline-flex items-center gap-1 -ml-1.5 mr-1.5 pl-2 pr-3 py-1.5 rounded-lg border border-gray-300 text-sm text-gray-700 bg-white hover:bg-gray-50 whitespace-nowrap">
+          <Icon name="chevron-left" size={16} /> 戻る
+        </button>
         <button onClick={goRoot} className="inline-flex items-center gap-1 font-bold text-gray-800 text-sm hover:text-blue-700">
           <Icon name={cfg.rootIcon} size={18} className="text-gray-500" /> {cfg.rootLabel}
         </button>
@@ -455,10 +482,11 @@ export default function ResourcePanel({
         </div>
       )}
 
-      {/* フォルダの中での選択ツールバー */}
-      {openFolder != null && currentFiles.length > 0 && canEdit && (
+      {/* 選択（フォルダの中だけ）と並び順 */}
+      {!loading && !error && !empty && (
         <div className="flex-shrink-0 px-4 py-1.5 bg-gray-50 border-b flex items-center gap-2 flex-wrap text-sm">
-          {!selectMode ? (
+          {openFolder == null && <span className="text-xs text-gray-500">日時は、中に最後に追加された日時です</span>}
+          {canEdit && currentFiles.length > 0 && (!selectMode ? (
             <button onClick={() => setSelectMode(true)} className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-gray-300 text-gray-700 bg-white">選択</button>
           ) : (
             <>
@@ -469,7 +497,12 @@ export default function ResourcePanel({
               </button>
               <button onClick={() => { setSelectMode(false); setSelected(new Set()); }} className="px-3 py-1 rounded-lg border border-gray-300 text-gray-600 bg-white">やめる</button>
             </>
-          )}
+          ))}
+          <SortSelect
+            value={openFolder == null ? rootSort : fileSort}
+            onChange={openFolder == null ? setRootSort : setFileSort}
+            withKind={openFolder != null}
+          />
         </div>
       )}
 
@@ -490,6 +523,7 @@ export default function ResourcePanel({
                     {f.count > 0 && <span className="absolute -right-1 -top-1 min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">{f.count}</span>}
                   </div>
                   <span className="text-xs text-gray-700 text-center leading-tight line-clamp-2 break-all w-full">{labelOf(f.key)}</span>
+                  <AddedAt at={f.at} />
                 </button>
                 {canEdit && f.key !== COMMON && (
                   <button onClick={() => deleteProject(f.key)} title="フォルダを削除" className="absolute right-0 top-0 w-5 h-5 rounded-full bg-white border border-gray-300 text-gray-400 hover:text-red-500 text-xs leading-none opacity-0 group-hover:opacity-100">×</button>
@@ -510,6 +544,7 @@ export default function ResourcePanel({
                         {c.count > 0 && <span className="absolute -right-1 -top-1 min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">{c.count}</span>}
                       </div>
                       <span className="text-xs text-gray-700 text-center leading-tight line-clamp-2 break-all w-full">{c.name}</span>
+                      <AddedAt at={c.at} />
                     </button>
                     {canEdit && (
                       <button onClick={() => deleteFolder(c.full, c.name)} title="フォルダを削除" className="absolute right-0 top-0 w-5 h-5 rounded-full bg-white border border-gray-300 text-gray-400 hover:text-red-500 text-xs leading-none opacity-0 group-hover:opacity-100">×</button>
@@ -587,6 +622,23 @@ function FolderGlyph({ size = 48, className }: { size?: number; className?: stri
   );
 }
 
+/** フォルダの下の小さな日時（中に最後に追加された日時） */
+function AddedAt({ at }: { at: string | null }) {
+  if (!at) return null;
+  return <span className="text-[10px] text-gray-500 leading-tight text-center tabular-nums">{formatDateTimeJst(at)}</span>;
+}
+
+function SortSelect({ value, onChange, withKind }: { value: SortKey; onChange: (key: SortKey) => void; withKind: boolean }) {
+  return (
+    <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-gray-600">
+      <Icon name="sort" size={15} className="text-gray-500" /> 並び順
+      <select value={value} onChange={e => onChange(e.target.value as SortKey)} className="px-2 py-1 rounded-lg border border-gray-300 bg-white text-sm text-gray-800">
+        {SORTS.filter(o => withKind || o.key !== 'kind').map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function ResourceCard({
   doc, canEdit, selectMode, checked, onToggleSelect, onView, onDelete,
 }: {
@@ -602,12 +654,15 @@ function ResourceCard({
   const canPreview = isPreviewable(doc.kind);
   return (
     <div className={`bg-white border rounded-xl overflow-hidden flex flex-col ${checked ? 'border-blue-500 ring-2 ring-blue-200' : 'border-gray-200'}`}>
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-100">
+      <div className="flex items-start gap-2 px-3 py-2 border-b border-gray-100">
         {selectMode && (
           <input type="checkbox" checked={checked} onChange={onToggleSelect} className="w-4 h-4 flex-shrink-0" />
         )}
-        <Icon name="document" size={18} className="flex-shrink-0 text-gray-500" />
-        <span className="flex-1 text-sm font-medium text-gray-800 truncate" title={doc.file_name}>{doc.file_name}</span>
+        <Icon name={doc.kind === 'ifc' ? 'building' : 'document'} size={18} className="flex-shrink-0 text-gray-500 mt-0.5" />
+        <span className="flex-1 min-w-0" title={doc.file_name}>
+          <span className="block text-sm font-medium text-gray-800 leading-snug line-clamp-2 break-all">{doc.file_name}</span>
+          <span className="block text-xs text-gray-500 mt-0.5 tabular-nums">{formatDateTimeJst(doc.created_at)}{doc.uploaded_by && `　${doc.uploaded_by}`}</span>
+        </span>
         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 uppercase flex-shrink-0">{doc.kind}</span>
         {canEdit && !selectMode && (
           <button onClick={onDelete} title="削除" className="text-gray-400 hover:text-red-500 text-lg leading-none px-1 flex-shrink-0">×</button>

@@ -7,7 +7,8 @@ const REQUIRED = [
   'phone', 'bell', 'repeat', 'download', 'refresh', 'spinner', 'plus',
   'check', 'warning', 'edit', 'undo', 'document', 'paperclip', 'factory',
   'tag', 'building', 'pin', 'user', 'worker', 'inbox', 'palette', 'close',
-  'chevron-left', 'chevron-right',
+  'chevron-left', 'chevron-right', 'menu', 'sort', 'eraser', 'hand', 'redo',
+  'ballpen', 'pencil', 'marker', 'stamp', 'printer',
 ];
 
 test('all required icons exist and are non-empty', () => {

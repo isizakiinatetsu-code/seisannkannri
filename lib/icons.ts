@@ -32,7 +32,17 @@ export type IconName =
   | 'palette'
   | 'close'
   | 'chevron-left'
-  | 'chevron-right';
+  | 'chevron-right'
+  | 'menu'
+  | 'sort'
+  | 'eraser'
+  | 'hand'
+  | 'redo'
+  | 'ballpen'
+  | 'pencil'
+  | 'marker'
+  | 'stamp'
+  | 'printer';
 
 export const ICON_PATHS: Record<IconName, string> = {
   calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -67,6 +77,16 @@ export const ICON_PATHS: Record<IconName, string> = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   'chevron-left': '<path d="M15 6l-6 6 6 6"/>',
   'chevron-right': '<path d="M9 6l6 6-6 6"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  sort: '<path d="M7 4v16M7 20l-3-3M7 20l3-3"/><path d="M13 6h8M13 12h6M13 18h4"/>',
+  eraser: '<path d="M4 16l9.5-10.5a2 2 0 0 1 2.9-.1l3.9 3.8a2 2 0 0 1 0 2.8L12.5 20H8z"/><path d="M8.7 10.8l6.6 6.4M12 20h9"/>',
+  hand: '<path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11V4.5a1.5 1.5 0 0 1 3 0V11V6.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7c-2.6 0-4-1.2-5.2-3.2L3 14.6a1.6 1.6 0 0 1 2.6-1.8L8 15.5"/>',
+  redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a6 6 0 0 0 0 12h6"/>',
+  ballpen: '<path d="M9.5 2.5h5V14L12 20l-2.5-6z"/><path d="M9.5 14h5M12 20v1.5M14.5 4.5H17V11"/>',
+  pencil: '<path d="M7.5 2.5h9v11.3L12 21.5l-4.5-7.7z"/><path d="M7.5 13.8c1 1 2 1 3 0 1 1 2 1 3 0 1 1 2 1 3 0M10.5 2.5v11.3M13.5 2.5v11.3M10.9 19.6h2.2"/>',
+  marker: '<path d="M6.5 2.5h11V11h-11z"/><path d="M8.5 11v4.5h7V11M9.8 15.5v6l4.4-2.2v-3.8M6.5 7h11"/>',
+  stamp: '<path d="M10 14c0-2.6-2-3.4-2-6a4 4 0 0 1 8 0c0 2.6-2 3.4-2 6"/><path d="M4.5 18v-1.5A2.5 2.5 0 0 1 7 14h10a2.5 2.5 0 0 1 2.5 2.5V18zM5.5 21h13"/>',
+  printer: '<path d="M7 8V3h10v5M7 18H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
 };
 
 export const ICON_NAMES = Object.keys(ICON_PATHS) as IconName[];

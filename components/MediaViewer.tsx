@@ -1,9 +1,10 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import Icon from '@/components/Icon';
+import { loadPdf } from '@/lib/pdf';
 
 // 画像・PDFをシステム内（アプリ内）で開いて、指やボタンで拡大・移動して見るビューア。
-// 新しいタブにはしない（＝閉じるで戻れる）。
+// 新しいタブにはしない（＝左上の【戻る】で戻れる）。
 // PDFは pdfjs で「1ページ＝1枚の画像」に分けて縦に並べる（巨大な単一canvasにしない）。
 //   → iPad/iOS の canvas サイズ上限で真っ白になるのを防ぎ、ネイティブの縦スクロールが効く。
 // DXF(CAD)は DxfCadViewer を使う（このビューアでは扱わない）。
@@ -37,9 +38,7 @@ export default function MediaViewer({ url, name, isPdf, onClose, onAnnotate }: P
     const created: string[] = [];
     (async () => {
       try {
-        const pdfjs = await import('pdfjs-dist');
-        pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
-        const pdf = await pdfjs.getDocument(url).promise;
+        const pdf = await loadPdf(url);
         const ratio = dpr();
         for (let p = 1; p <= pdf.numPages; p++) {
           const page = await pdf.getPage(p);
@@ -156,28 +155,27 @@ export default function MediaViewer({ url, name, isPdf, onClose, onAnnotate }: P
     zoomTo(zoomRef.current * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY);
   }
 
-  const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700';
+  const btn = 'inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700 hover:bg-gray-50 whitespace-nowrap flex-shrink-0';
 
   return (
     <div className="fixed inset-0 z-[70] bg-gray-100 flex flex-col" style={{ WebkitUserSelect: 'none', userSelect: 'none' }}>
       <div className="flex-shrink-0 bg-white border-b px-3 py-2 flex items-center gap-2">
-        <Icon name="document" size={18} className="text-gray-500 flex-shrink-0" />
+        <button onClick={onClose} className={btn}><Icon name="chevron-left" size={16} /> 戻る</button>
         <span className="font-bold text-sm text-gray-800 truncate">{name}</span>
-        <div className="ml-auto flex items-center gap-2">
-          <button className={btn} onClick={() => zoomBy(1 / 1.25)} aria-label="縮小">−</button>
-          <button className={btn} onClick={resetView}>{Math.round(zoom * 100)}%</button>
-          <button className={btn} onClick={() => zoomBy(1.25)} aria-label="拡大">＋</button>
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+          <button className={`${btn} !hidden sm:!inline-flex`} onClick={() => zoomBy(1 / 1.25)} aria-label="縮小">−</button>
+          <button className={btn} onClick={resetView} title="元の大きさに戻す">{Math.round(zoom * 100)}%</button>
+          <button className={`${btn} !hidden sm:!inline-flex`} onClick={() => zoomBy(1.25)} aria-label="拡大">＋</button>
           {onAnnotate && (
             <button
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-sm text-white font-medium"
+              className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-lg text-sm text-white font-medium whitespace-nowrap"
               style={{ background: 'var(--accent-blue)' }}
               onClick={onAnnotate}
             >
               <Icon name="edit" size={15} /> 書き込み
             </button>
           )}
-          <a href={url} download={name} className={btn}><Icon name="download" size={15} /> 保存</a>
-          <button onClick={onClose} className={btn}><Icon name="close" size={15} /> 閉じる</button>
+          <a href={url} download={name} className={btn} title="保存"><Icon name="download" size={15} /><span className="hidden sm:inline">保存</span></a>
         </div>
       </div>
 

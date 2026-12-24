@@ -78,6 +78,24 @@ test('components/DuplicateCheck.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('components/DuplicateCheck.tsx');
 });
 
+// メニュー・資料・図面・書き込みまわり（2026-12-24 に追加・作り直し）
+for (const f of [
+  'SideMenu', 'ResourcePanel', 'MediaViewer', 'IfcViewer', 'DxfCadViewer', 'CadLoupe', 'cadOverlay',
+  'InkEditor', 'PenBar', 'DocumentAnnotator', 'SlipAnnotator', 'CheckSheetEditor',
+]) {
+  test(`components/${f}.tsx: no legacy chrome`, () => {
+    assertNoLegacyChrome(`components/${f}.tsx`);
+  });
+}
+
+// 書き出しはカレンダーの機能なので、カレンダーの画面だけに置く（メニュー・上の帯には出さない）
+test('Excel/CSVの書き出しボタンは、カレンダーの画面にだけある', () => {
+  const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
+  assert.match(read('components/CalendarView.tsx'), /onExport/);
+  assert.doesNotMatch(read('components/SideMenu.tsx'), /書き出し/);
+  assert.equal(read('app/page.tsx').match(/setShowExport\(true\)/g)?.length, 1);
+});
+
 // 認証画面（計画Aで新デザイン済み）— 絵文字・黄色の再混入を防ぐ
 test('app/login/page.tsx: no legacy chrome', () => {
   assertNoLegacyChrome('app/login/page.tsx');

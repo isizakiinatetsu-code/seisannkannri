@@ -397,20 +397,19 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
   const filtered = filter.kind !== null || filter.area !== null;
   const hasKinds = products.some((p) => p.kind);
   const chip = 'pointer-events-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold shadow-lg';
-  const btn = 'inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700 hover:bg-gray-50';
+  const btn = 'inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-lg border border-gray-300 text-sm bg-white text-gray-700 hover:bg-gray-50 whitespace-nowrap flex-shrink-0';
   const busy = (glbUrl && phase !== 'done' && phase !== 'error') || (useFallback && (phase === 'loading' || phase === 'parsing' || phase === 'building'));
 
   return (
     <div className="fixed inset-0 z-[70] flex flex-col" style={{ background: 'var(--bg-app, #f3f4f6)' }}>
       <div className="flex-shrink-0 bg-white border-b px-3 py-2 flex items-center gap-2">
-        <Icon name="building" size={18} className="text-gray-500 flex-shrink-0" />
+        <button onClick={onClose} className={btn}><Icon name="chevron-left" size={16} /> 戻る</button>
         <span className="font-bold text-sm text-gray-800 truncate">{name}</span>
-        <span className="text-[11px] text-gray-400 hidden sm:inline">3Dモデル</span>
-        <div className="ml-auto flex items-center gap-2">
+        <span className="text-[11px] text-gray-400 hidden sm:inline whitespace-nowrap">3Dモデル</span>
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
           <button className={btn} onClick={toggleColor} disabled={phase !== 'done'} aria-pressed={colored}>{colored ? 'グレー表示' : '色分け'}</button>
           <button className={btn} onClick={() => fitRef.current()} disabled={phase !== 'done'}>全体表示</button>
-          <a href={url} download={name} className={btn}><Icon name="download" size={15} /> 保存</a>
-          <button onClick={onClose} className={btn}><Icon name="close" size={15} /> 閉じる</button>
+          <a href={url} download={name} className={btn} title="保存"><Icon name="download" size={15} /><span className="hidden sm:inline">保存</span></a>
         </div>
       </div>
 

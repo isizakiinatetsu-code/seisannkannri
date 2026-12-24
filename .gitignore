@@ -58,3 +58,6 @@ next-env.d.ts
 
 # Claude Code local tooling config
 .claude/
+
+# PDF表示用の文字表（scripts/copy-pdfjs.mjs が build・dev の前に pdfjs-dist から写す）
+/public/pdfjs/
