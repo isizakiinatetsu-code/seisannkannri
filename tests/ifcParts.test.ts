@@ -44,6 +44,19 @@ test('他のソフトのIFC: 分かる範囲で出し、知らない属性は元
   assert.deepEqual(flat(5), { title: '壁', '場所・製作': [['Pset値', '3']] });
 });
 
+test('重量: 部材はその重量、製品は合計重量を出し、「場所・製作」には生の名前で出さない', () => {
+  // REAL4のIFCは部材にも製品(組立)にも Data_Weight(kg)（kg・質量）を書く。既にPartTableに取り込まれている
+  const w = table([
+    [-1, { '@class': 'IFCELEMENTASSEMBLY', '@name': 'K-1', Data_Length: 8620, 'Data_Weight(kg)': 4680.6 }],
+    [0, { '@class': 'IFCCOLUMN', '@name': 'C1', '@desc': '□-550x550x22', Data_ComponentType: '本柱', Data_Length: 2455, Data_Floor: '2FL', 'Data_Weight(kg)': 864.2 }],
+  ]);
+  const d = describePart(w, 1);
+  const sec = Object.fromEntries(d.sections.map((x) => [x.title, x.rows]));
+  assert.deepEqual(sec['部材'], [['符号', 'C1'], ['断面', '□-550x550x22'], ['長さ', '2,455 mm'], ['重量', '864.2 kg']]);
+  assert.deepEqual(sec['製品'], [['製品符号', 'K-1'], ['製品の長さ', '8,620 mm'], ['製品の重量', '4,680.6 kg']]);
+  assert.deepEqual(sec['場所・製作'], [['階', '2FL']]); // 重量は正しく出すので、生の名前では重複させない
+});
+
 test('同じ製品の部材の範囲', () => {
   assert.deepEqual(productRange(t, 2), [1, 3]);
   assert.deepEqual(productRange(t, 4), [4, 4]); // 製品に属さない部材は自分だけ

@@ -58,8 +58,10 @@ const CLASS_NAME: Record<string, string> = {
 };
 // REAL4 が書き出す項目の日本語名。ここに無い項目は元の名前のまま出す。
 const LABEL: Record<string, string> = { Data_Floor: '階', Data_Stanza: '節', Data_Area: '工区', Data_Paint: '塗装' };
+// 重量(kg)。REAL4 は部材にも製品(組立)にも、この名前で質量(kg)を書く
+const WEIGHT = 'Data_Weight(kg)';
 // 専用の行で出すので、「場所・製作」には並べない項目
-const SHOWN = new Set(['Data_ComponentType', 'Data_Length', 'Data_Width', 'Data_Height', '製品符号']);
+const SHOWN = new Set(['Data_ComponentType', 'Data_Length', 'Data_Width', 'Data_Height', '製品符号', WEIGHT]);
 
 const num = (v: string | number) => (typeof v === 'number' ? Number(v.toFixed(1)).toLocaleString('ja-JP') : v);
 const text = (v: string | number | undefined) => (v === undefined ? '' : String(v).trim());
@@ -81,12 +83,16 @@ export function describePart(t: PartTable, i: number, floor?: string): PartInfo 
   const len = own.get('Data_Length'), w = own.get('Data_Width'), h = own.get('Data_Height');
   if (len !== undefined) part.push(['長さ', `${num(len)} mm`]);
   if (w !== undefined && h !== undefined) part.push(['大きさ', `${num(w)} × ${num(h)} mm`]);
+  const wkg = own.get(WEIGHT);
+  if (wkg !== undefined) part.push(['重量', `${num(wkg)} kg`]);
 
   const prod: [string, string][] = [];
   const mark = text(product?.get('@name')) || text(own.get('製品符号'));
   if (mark && mark !== '-') prod.push(['製品符号', mark]);
   const plen = product?.get('Data_Length');
   if (plen !== undefined) prod.push(['製品の長さ', `${num(plen)} mm`]);
+  const pwkg = product?.get(WEIGHT);
+  if (pwkg !== undefined) prod.push(['製品の重量', `${num(pwkg)} kg`]);
 
   // 部材に無い項目（ボルトなど）は製品のものを使う。ただし「製作状況」のような製品側の集計値は混ぜない
   const place: [string, string][] = [];
