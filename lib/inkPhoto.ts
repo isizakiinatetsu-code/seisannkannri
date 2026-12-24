@@ -21,8 +21,8 @@ function load(src: string): Kept {
     };
     own.image.onload = () => end('ok');
     own.image.onerror = () => end('bad');
-    // 社内サーバーに置いた写真だけを開く
-    if (/^\/slips\/ink_[\w.-]+$/.test(src)) own.image.src = src; else setTimeout(() => end('bad'));
+    // 社内サーバーに置いた写真だけを開く（ink_ は書き込みに貼る写真、note_ はノートの本人だけの写真）
+    if (/^\/slips\/(ink|note)_[\w.-]+$/.test(src)) own.image.src = src; else setTimeout(() => end('bad'));
   });
   kept.set(src, own);
   return own;
@@ -43,8 +43,8 @@ export const photosReady = (strokes: readonly Stroke[]) => Promise.all(strokes.m
 
 export interface Photo { src: string; w: number; h: number }
 
-/** 写真を小さくして（透明な所は白にして）社内サーバーに置く */
-export async function sendPhoto(file: Blob): Promise<Photo> {
+/** 写真を小さくして（透明な所は白にして）社内サーバーに置く。own は、ノートの本人だけの写真のとき */
+export async function sendPhoto(file: Blob, own = false): Promise<Photo> {
   const url = URL.createObjectURL(file), image = new Image();
   try {
     image.src = url;
@@ -67,7 +67,7 @@ export async function sendPhoto(file: Blob): Promise<Photo> {
   if (!blob) throw new Error('写真を小さくできませんでした。');
   const body = new FormData();
   body.append('file', blob, 'photo.jpg');
-  const res = await fetch('/api/ink/photo', { method: 'POST', body }).catch(() => null);
+  const res = await fetch(own ? '/api/ink/photo?own=1' : '/api/ink/photo', { method: 'POST', body }).catch(() => null);
   const json = (await res?.json().catch(() => null)) as { src?: string; error?: string } | null;
   if (!res?.ok || !json?.src) throw new Error(json?.error ?? '写真を送れませんでした。通信環境を確認してください。');
   return { src: json.src, w, h };

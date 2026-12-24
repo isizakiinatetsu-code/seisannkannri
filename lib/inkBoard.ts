@@ -10,7 +10,7 @@ import { asLines, guess, isLine, spanned } from './inkShape.ts';
 import { lay, LINE, openText, type TextInput } from './inkText.ts';
 import type { Paper } from './paper.ts';
 import { createTiles } from './paperTiles.ts';
-import { clampView, fitScale, fitView, middleOf, pageAt, zoomAt, type Room, type View } from './paperView.ts';
+import { clampView, edgeOf, fitScale, fitView, middleOf, pageAt, zoomAt, type Room, type View } from './paperView.ts';
 
 // 書き込みの面。紙の上に、マーカー・ペン・書いている途中の線を別々のキャンバスで重ねる。
 // - 書いている間に描き直すのは「途中の線」だけ。書き込みがどれだけ増えても、線の付いてくる速さは変わらない。
@@ -53,6 +53,8 @@ export interface BoardEvents {
   /** 1つ書き終えた・置いた */
   onStroke(stroke: Stroke): void;
   onPick(picked: Picked | null): void;
+  /** 書き込みの一覧が変わった（自動保存のきっかけ。ノートで使う） */
+  onInk?(): void;
 }
 
 export interface InkBoard {
@@ -60,10 +62,18 @@ export interface InkBoard {
   /** 指でも書くか */
   setFinger(on: boolean): void;
   setRuler(on: boolean): void;
-  /** 紙と書き込みを入れ替える。changed は、まだ保存していない内容のとき */
-  load(paper: Paper, strokes: Stroke[], changed?: boolean): void;
+  /** 紙と書き込みを入れ替える。changed は、まだ保存していない内容のとき。page はそのページを上に出す */
+  load(paper: Paper, strokes: Stroke[], changed?: boolean, page?: number): void;
+  /** サーバーの今の形に合わせる（lib/note.ts の align の結果を渡す）。書いている最中は入れ替えない（busy を見てから呼ぶ） */
+  swap(paper: Paper, again: (list: Stroke[]) => Stroke[], opts?: { from?: number[]; page?: number }): void;
   /** いまの書き込み（入力中の文字は、ここで確定する） */
   strokes(): Stroke[];
+  /** いまの書き込み（入力中の文字も含むが、入力は終えない）。自動保存で読むため */
+  peek(): Stroke[];
+  /** いま書いている・動かしている最中か（その間は swap しない） */
+  busy(): boolean;
+  /** ページ i を上に出す */
+  goPage(i: number): void;
   /** 保存していない書き込みがあるか（入力中の文字も含む） */
   dirty(): boolean;
   /** ここまで保存できた */
@@ -139,7 +149,7 @@ const strokesWith = (t: Tool['t']) => t === 'pen' || t === 'erase' || t === 'las
 const wordsOf = (s: TextStroke) => JSON.stringify([s.s, s.c, s.z, s.b, s.bg]);
 
 /** side は、紙の左に浮かぶ帯に隠れる幅（画面の大きさが変わるたびに聞く） */
-export function createInkBoard(root: HTMLElement, events: BoardEvents, side = () => 0): InkBoard {
+export function createInkBoard(root: HTMLElement, events: BoardEvents, side = () => 0, deepUndo = true): InkBoard {
   // ---- 重ねるキャンバス ----
   const stage = document.createElement('div');
   stage.style.cssText = 'position:absolute;inset:0;touch-action:none;isolation:isolate';
@@ -188,11 +198,12 @@ export function createInkBoard(root: HTMLElement, events: BoardEvents, side = ()
     return old ? strokes.flatMap((x) => (x !== old ? [x] : keep ? [s] : [])) : [...strokes, s];
   }
 
-  let told: BoardState | null = null;
+  let told: BoardState | null = null, lastInk: Stroke[] | null = null;
   function report() {
     const list = typed();
+    if (list !== lastInk) { lastInk = list; events.onInk?.(); } // 書き込みが変わったら知らせる（自動保存）
     const next: BoardState = {
-      undo: past.length > 0 || list.length > 0,
+      undo: deepUndo ? past.length > 0 || list.length > 0 : past.length > 0,
       redo: future.length > 0,
       dirty: list !== savedAs,
       empty: list.length === 0,
@@ -369,6 +380,9 @@ export function createInkBoard(root: HTMLElement, events: BoardEvents, side = ()
   /** 最初の大きさに戻す。画面の高さ py にある所は動かさない */
   const refit = (py: number) => { if (paper) setView({ ...zoomAt(view, 0, py, fitScale(paper, box)), x: Infinity }); };
   const limit = (s: number) => { const fit = paper ? fitScale(paper, box) : 1; return between(s, fit * MIN_ZOOM, fit * MAX_ZOOM); };
+  /** ページ i を、上の余白を少しあけて出す */
+  const toPage = (i: number) => { if (paper && box.w) setView({ s: view.s, x: view.x, y: -paper.pages[Math.round(between(i, 0, paper.pages.length - 1))].y * view.s + edgeOf(box) }); };
+  const busyNow = () => !!now || !!act || !!typing || !!drag || !!gesture;
 
   function slideOn(time: number) {
     if (!glide) return;
@@ -932,7 +946,7 @@ export function createInkBoard(root: HTMLElement, events: BoardEvents, side = ()
     },
     setFinger(next) { finger = next; },
     setRuler(next) { ruler.show(next); },
-    load(next, list, changed = false) {
+    load(next, list, changed = false, page) {
       typing?.input.close();
       now = act = drag = gesture = glide = trial = typing = null;
       picked = [];
@@ -943,10 +957,40 @@ export function createInkBoard(root: HTMLElement, events: BoardEvents, side = ()
       savedAs = changed ? null : list;
       past = [];
       future = [];
-      if (box.w) setView(fitView(next, box));
+      lastInk = null;
+      if (box.w) { setView(fitView(next, box)); if (page != null) toPage(page); }
       settle();
       report();
     },
+    swap(next, again, opts = {}) {
+      if (busyNow()) return;
+      glide = null;
+      typing?.input.close();
+      typing = trial = now = act = drag = gesture = null;
+      const old = paper, viewed = old && box.w ? pageAt(old, view, box) : 0, oldTop = old?.pages[viewed]?.y ?? 0;
+      const base = again(strokes);
+      savedAs = savedAs === strokes ? base : savedAs ? again(savedAs) : savedAs;
+      past = past.map((l) => again(l));
+      future = future.map((l) => again(l));
+      strokes = base;
+      baked = null;
+      picked = [];
+      riding = [];
+      lastKey = '';
+      lastInk = null;
+      paper = next;
+      tiles.open(next);
+      if (box.w) {
+        if (opts.page != null) toPage(opts.page);
+        else { const j = opts.from ? opts.from.indexOf(viewed) : -1; setView({ s: view.s, x: view.x, y: view.y + (oldTop - (j >= 0 ? next.pages[j].y : oldTop)) * view.s }); }
+      }
+      settle();
+      report();
+      tell();
+    },
+    goPage(i) { glide = null; toPage(i); },
+    busy: busyNow,
+    peek: () => typed(),
     strokes() { closeText(); return strokes; },
     dirty: () => typed() !== savedAs,
     saved(list) { savedAs = list; report(); },
@@ -954,7 +998,7 @@ export function createInkBoard(root: HTMLElement, events: BoardEvents, side = ()
       if (now || act) return;
       if (typing) { const was = strokes; closeText(); if (strokes === was) return; } // 入力中なら、その入力を取り消す
       // 履歴を使い切ったら、前に保存した線も後ろから1本ずつ戻せる
-      const before = past.pop() ?? (strokes.length ? strokes.slice(0, -1) : null);
+      const before = past.pop() ?? (deepUndo && strokes.length ? strokes.slice(0, -1) : null);
       if (!before) return;
       future.push(strokes);
       swap(before);

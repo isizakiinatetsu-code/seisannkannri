@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import Icon from './Icon';
+import NotebookEditor from './NotebookEditor';
 import { RULINGS, sizeOfPaper, type NotebookRow, type Ruling } from '@/lib/note';
 
 // 「ノート」タブ。GoodNotesのように、白紙から書き始められる単体のノート。
@@ -59,24 +60,8 @@ export default function NotebookPanel() {
     if (res.ok) await load(); else setErr('消せませんでした');
   }, [load]);
 
-  // --- 開いて書く画面（次の段で NotebookEditor に差し替える） ---
-  if (open != null) {
-    const row = rows?.find((r) => r.id === open);
-    return (
-      <div className="flex-1 flex flex-col min-h-0 bg-white">
-        <div className="flex items-center gap-2 border-b border-gray-200 px-3 py-2">
-          <button onClick={() => setOpen(null)} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm text-gray-600 hover:bg-gray-100">
-            <Icon name="home" size={18} /><span>一覧</span>
-          </button>
-          <span className="font-bold text-gray-800">{row?.title || '無題'}</span>
-        </div>
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-gray-400">
-          <Icon name="notebook" size={48} className="text-gray-300" />
-          <div className="text-sm">この画面は準備中です（次の段で作ります）</div>
-        </div>
-      </div>
-    );
-  }
+  // 開いて書く画面。閉じるときに一覧を読み直す（ページ数・表紙・名前が変わっているため）
+  if (open != null) return <NotebookEditor id={open} onClose={() => { setOpen(null); void load(); }} />;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-y-auto" onClick={() => setMenuFor(null)}>
