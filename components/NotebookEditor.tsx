@@ -211,7 +211,7 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
                 <NotePages
                   pages={ns.pages} page={ns.page} canEdit={canEdit}
                   onGo={(i) => { note.current?.goPage(i); setShowPages(false); }}
-                  onAdd={addPage} onAddFiles={addFiles} onRemove={removePage} onClose={() => setShowPages(false)}
+                  onAdd={addPage} onAddFiles={addFiles} onRemove={removePage} onOrder={(ids) => void note.current?.orderPages(ids)} onClose={() => setShowPages(false)}
                 />
               </div>
             </>

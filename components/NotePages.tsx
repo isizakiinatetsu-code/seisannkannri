@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import Icon from './Icon';
 import { RULINGS, type PageRow, type Ruling } from '@/lib/note';
 
@@ -8,7 +8,7 @@ import { RULINGS, type PageRow, type Ruling } from '@/lib/note';
 
 const KIND: Record<string, string> = { grid: '方眼', ruled: '罫線', plain: '無地', pdf: 'PDF', photo: '写真' };
 
-export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFiles, onRemove, onClose }: {
+export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFiles, onRemove, onOrder, onClose }: {
   pages: PageRow[];
   page: number;
   canEdit: boolean;
@@ -16,6 +16,7 @@ export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFile
   onAdd: (before: number | null, ruling: Ruling, wide: boolean) => void;
   onAddFiles: (before: number | null, files: File[]) => void;
   onRemove: (id: number) => void;
+  onOrder: (ids: number[]) => void;
   onClose: () => void;
 }) {
   const [adding, setAdding] = useState(false);
@@ -24,9 +25,49 @@ export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFile
   const [wide, setWide] = useState(here ? here.w > here.h : false);
   const [last, setLast] = useState(true); // 最後に足すか（false なら今のページの次）
   const files = useRef<HTMLInputElement>(null);
+  // つまみをドラッグして並べ替え。drag があるあいだは下書きの順（order）で並べる
+  const [drag, setDrag] = useState<{ id: number; order: number[] } | null>(null);
+  const orderRef = useRef<number[]>([]); // ドラッグ中の最新の並び（window のイベントから参照）
 
   const beforeId = () => (last ? null : (pages[page + 1]?.id ?? null));
   const add = () => { onAdd(beforeId(), ruling, wide); setAdding(false); };
+
+  const canSort = canEdit && pages.length > 1;
+  const byId = new Map(pages.map((p) => [p.id, p]));
+  const order = drag ? drag.order : pages.map((p) => p.id);
+  const hereId = here?.id;
+  // 捕捉に頼ると、並べ替えでDOMが動いたとき外れて離した指を拾えない。ドラッグ中は window で拾う
+  const grab = (id: number, e: ReactPointerEvent) => {
+    if (!canSort) return;
+    e.preventDefault(); e.stopPropagation();
+    const now = pages.map((p) => p.id);
+    orderRef.current = now;
+    setDrag({ id, order: now });
+    const move = (ev: PointerEvent) => {
+      const el = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest('[data-pid]') as HTMLElement | null;
+      const overId = el ? Number(el.dataset.pid) : 0;
+      if (!overId || overId === id) return;
+      const cur = orderRef.current;
+      const from = cur.indexOf(id), to = cur.indexOf(overId);
+      if (from < 0 || to < 0 || from === to) return;
+      const next = cur.slice();
+      next.splice(from, 1);
+      next.splice(to, 0, id);
+      orderRef.current = next;
+      setDrag({ id, order: next });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      const next = orderRef.current;
+      setDrag(null);
+      if (next.length === now.length && next.some((x, i) => x !== now[i])) onOrder(next);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
 
   return (
     <div className="flex h-full w-full flex-col bg-white">
@@ -37,26 +78,40 @@ export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFile
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         <div className="grid grid-cols-2 gap-2">
-          {pages.map((p, i) => (
-            <div key={p.id} className="relative">
-              <button
-                onClick={() => onGo(i)}
-                className={`flex aspect-[3/4] w-full flex-col items-center justify-center gap-1 rounded-lg border bg-gray-50 text-xs ${i === page ? 'border-2' : 'border-gray-200'}`}
-                style={i === page ? { borderColor: '#0d2c66' } : undefined}
-              >
-                <span className="text-lg font-bold text-gray-400">{i + 1}</span>
-                <span className="text-gray-500">{KIND[p.kind] ?? p.kind}</span>
-              </button>
-              {canEdit && pages.length > 1 && (
+          {order.map((id, i) => {
+            const p = byId.get(id);
+            if (!p) return null;
+            const dragging = drag?.id === id;
+            return (
+              <div key={id} data-pid={id} className="relative" style={dragging ? { pointerEvents: 'none' } : undefined}>
                 <button
-                  onClick={() => onRemove(p.id)}
-                  className="absolute right-1 top-1 rounded-md bg-white/90 p-0.5 text-gray-400 shadow-sm hover:text-red-600"
-                  aria-label={`${i + 1}ページ目を消す`}
-                ><Icon name="trash" size={14} /></button>
-              )}
-            </div>
-          ))}
+                  onClick={() => onGo(i)}
+                  className={`flex aspect-[3/4] w-full flex-col items-center justify-center gap-1 rounded-lg border bg-gray-50 text-xs ${id === hereId ? 'border-2' : 'border-gray-200'} ${dragging ? 'scale-105 opacity-70 shadow-lg' : ''}`}
+                  style={id === hereId ? { borderColor: '#0d2c66' } : undefined}
+                >
+                  <span className="text-lg font-bold text-gray-400">{i + 1}</span>
+                  <span className="text-gray-500">{KIND[p.kind] ?? p.kind}</span>
+                </button>
+                {canSort && (
+                  <div
+                    onPointerDown={(e) => grab(id, e)}
+                    className="absolute left-1 top-1 cursor-grab touch-none rounded-md bg-white/90 p-0.5 text-gray-400 shadow-sm active:cursor-grabbing"
+                    style={{ touchAction: 'none' }}
+                    role="button" aria-label={`${i + 1}ページ目を動かす`}
+                  ><Icon name="grip" size={14} /></div>
+                )}
+                {canEdit && pages.length > 1 && (
+                  <button
+                    onClick={() => onRemove(id)}
+                    className="absolute right-1 top-1 rounded-md bg-white/90 p-0.5 text-gray-400 shadow-sm hover:text-red-600"
+                    aria-label={`${i + 1}ページ目を消す`}
+                  ><Icon name="trash" size={14} /></button>
+                )}
+              </div>
+            );
+          })}
         </div>
+        {canSort && <p className="px-1 pt-2 text-center text-xs text-gray-400">右上で消す・左上をつまんで並べ替え</p>}
       </div>
 
       {canEdit && (

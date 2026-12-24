@@ -68,7 +68,15 @@ function fakeServer(start: PageRow[], ink: Record<number, Stroke[]> = {}) {
       pages.splice(at < 0 ? pages.length : at, 0, ...made);
       return reply({ ids: made.map((m) => m.id) });
     }
-    if (path === '/api/notebooks/7' && method === 'PATCH') return reply({ ok: true });
+    if (path === '/api/notebooks/7' && method === 'PATCH') {
+      const body = JSON.parse(req!.body as string) as { order?: number[] };
+      if (Array.isArray(body.order)) {
+        const by = new Map(pages.map((p) => [p.id, p]));
+        const next = body.order.map((id) => by.get(id)).filter((p): p is PageRow => !!p);
+        if (next.length === pages.length) pages.splice(0, pages.length, ...next);
+      }
+      return reply({ ok: true });
+    }
     return reply({ error: 'not found' }, 404);
   }) as unknown as typeof fetch;
 
@@ -135,5 +143,21 @@ test('ページを足すと、サーバーに頼んでから並びを取り直�
   assert.ok(srv.calls.includes('POST /api/notebooks/7/pages'), 'POSTで足す');
   assert.equal(srv.pages.length, 2);
   assert.equal(note.state().pages.length, 2, '取り直した並びが画面に出る');
+  await note.close();
+});
+
+test('並べ替えると、見ていたページもその新しい位置へついていく', async () => {
+  const b = fakeBoard();
+  const srv = fakeServer([page(1, 1), page(2, 1)], { 1: [line(1, 1)], 2: [line(2, 2)] });
+  const note = openNote(7, b.board, srv.net);
+  await settle();
+  note.setPage(0); // 1ページ目（id 1）を見ている
+  assert.equal(note.state().page, 0);
+  await note.orderPages([2, 1]); // id 2 を先頭へ
+  await settle();
+  assert.equal(srv.calls.filter((c) => c.startsWith('PATCH')).length, 1, 'PATCHで並べ替える');
+  assert.deepEqual(srv.pages.map((p) => p.id), [2, 1], 'サーバーの並びが変わる');
+  assert.deepEqual(note.state().pages.map((p) => p.id), [2, 1], '画面の並びも変わる');
+  assert.equal(note.state().page, 1, '見ていた id1 は、新しい位置（2ページ目＝index1）へついていく');
   await note.close();
 });

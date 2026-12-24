@@ -75,7 +75,9 @@ export function openNote(id: number, board: InkBoard, net: typeof fetch = fetch)
       if (first) board.load(paper, a.held.flatMap((h) => h.saved), false, Math.min(page, pages.length - 1));
       else board.swap(paper, a.again, { from: a.from });
       held = a.held;
-      page = Math.min(page, pages.length - 1);
+      // 見ていたページが並べ替え・ページ削除で動いたら、その新しい位置に合わせる（盤面は from で追従済み）
+      const moved = first ? -1 : a.from.indexOf(page);
+      page = moved >= 0 ? moved : Math.min(page, pages.length - 1);
       set({ status: board.dirty() ? 'wait' : 'saved', title, pages: rows(), page });
       if (board.dirty()) schedule();
     } catch {
