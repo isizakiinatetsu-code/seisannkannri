@@ -6,14 +6,16 @@ import type { IconName } from '@/lib/icons';
 // 左のメニュー（ページのタブと、お知らせ・同期などの操作）。
 // PCでは左に出したままにでき、タブをしまっているとき・スマホ・iPadでは ☰ から上に重ねて開く。中身はどちらも同じ。
 
-interface Props<T extends string> {
-  tabs: { id: T; icon: IconName; label: string }[];
-  current: T;
-  onTab: (tab: T) => void;
-  overdue: number;
-  onOverdue: () => void;
-  rescheduled: number;
-  onReschedule: () => void;
+// タブ（押すとページが変わる）と、操作（押すと一覧が開く＝納入遅れ・日程変更）を、大分類ごとにまとめて並べる
+export type NavItem =
+  | { kind: 'tab'; id: string; icon: IconName; label: string }
+  | { kind: 'action'; id: string; icon: IconName; label: string; badge: number; badgeColor: string; onClick: () => void };
+export interface NavGroup { label: string; items: NavItem[] }
+
+interface Props {
+  groups: NavGroup[];
+  current: string;
+  onTab: (tab: string) => void;
   contact: string[];
   onContact: () => void;
   news: number;
@@ -26,12 +28,10 @@ interface Props<T extends string> {
   onAdd: () => void;
   onLogout: () => void;
   footer: string;
-  stowed: boolean;                      // タブをしまっているか（端末ごとに覚える）
-  onStow: (stowed: boolean) => void;
   onClose?: () => void;                 // 上に重ねて開いているときだけ渡す
 }
 
-export default function SideMenu<T extends string>(p: Props<T>) {
+export default function SideMenu(p: Props) {
   // 上に重ねているときは、どれかを選んだら閉じてページを画面いっぱいに見せる
   const run = (action: () => void) => () => { p.onClose?.(); action(); };
   const row = 'relative flex items-center gap-3 w-full px-3 py-2.5 lg:py-2 rounded-lg text-sm font-medium text-left transition-colors hover:bg-white/10';
@@ -55,32 +55,25 @@ export default function SideMenu<T extends string>(p: Props<T>) {
         )}
       </div>
 
-      <button onClick={run(() => p.onStow(!p.stowed))} className="flex items-center gap-2 w-full px-4 py-2 text-xs text-white/70 hover:bg-white/10 border-b border-white/10 flex-shrink-0">
-        <Icon name={p.stowed ? 'chevron-right' : 'chevron-left'} size={14} />
-        {p.stowed ? 'タブをいつも出しておく' : 'タブをしまう（画面を広く）'}
-      </button>
-
-      <nav className="flex-1 p-2 space-y-1">
-        {p.tabs.map((t) => (
-          <button key={t.id} onClick={run(() => p.onTab(t.id))} aria-current={p.current === t.id ? 'page' : undefined}
-            className={row} style={p.current === t.id ? { background: 'rgba(255,255,255,0.15)', color: 'white' } : dim}>
-            {p.current === t.id && <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r bg-white" />}
-            <Icon name={t.icon} size={18} />
-            <span>{t.label}</span>
-          </button>
+      <nav className="flex-1 p-2 space-y-2">
+        {p.groups.map((g) => (
+          <div key={g.label} className="space-y-1">
+            <div className="px-3 pt-1 pb-0.5 text-[11px] tracking-wide text-white/40">{g.label}</div>
+            {g.items.map((it) => {
+              const active = it.kind === 'tab' && p.current === it.id;
+              return (
+                <button key={it.id} onClick={run(() => (it.kind === 'tab' ? p.onTab(it.id) : it.onClick()))}
+                  aria-current={active ? 'page' : undefined}
+                  className={row} style={active ? { background: 'rgba(255,255,255,0.15)', color: 'white' } : dim}>
+                  {active && <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r bg-white" />}
+                  <Icon name={it.icon} size={18} />
+                  <span className="flex-1">{it.label}</span>
+                  {it.kind === 'action' && <Badge count={it.badge} color={it.badgeColor} />}
+                </button>
+              );
+            })}
+          </div>
         ))}
-        {/* 納入日が過ぎたのに未納入/一部納入のままの予定 */}
-        <button onClick={run(p.onOverdue)} className={row} style={dim}>
-          <Icon name="clock" size={18} />
-          <span className="flex-1">納入遅れ</span>
-          <Badge count={p.overdue} color="#dc2626" />
-        </button>
-        {/* 当初の予定日から早まった/遅くなった予定 */}
-        <button onClick={run(p.onReschedule)} className={row} style={dim}>
-          <Icon name="calendar-repeat" size={18} />
-          <span className="flex-1">日程変更</span>
-          <Badge count={p.rescheduled} color="#2563eb" />
-        </button>
         {/* その日の荷下ろし担当。名前は1人1行 */}
         <button onClick={run(p.onContact)} className={`${row} !items-start`} style={dim}>
           <Icon name="phone" size={18} className="shrink-0 mt-0.5" />

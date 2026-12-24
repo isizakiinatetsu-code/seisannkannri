@@ -13,8 +13,7 @@ import SlipGallery from '@/components/SlipGallery';
 import ReceiptGallery from '@/components/ReceiptGallery';
 import ResourcePanel from '@/components/ResourcePanel';
 import NotebookPanel from '@/components/NotebookPanel';
-import SideMenu, { MenuDrawer } from '@/components/SideMenu';
-import { useDeviceSetting } from '@/lib/deviceSetting';
+import SideMenu, { MenuDrawer, type NavGroup } from '@/components/SideMenu';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
 import { normalizeName } from '@/lib/textNormalize';
 import Icon from '@/components/Icon';
@@ -34,7 +33,6 @@ interface SearchFilters {
   has_slip: string; // '' | 'yes' | 'no'（納入伝票の有無）
 }
 
-const isTrue = (saved: unknown) => saved === true;
 
 const emptyFilters: SearchFilters = {
   q: '',
@@ -51,7 +49,7 @@ const emptyFilters: SearchFilters = {
 export default function HomePage() {
   const [tab, setTab] = useState<Tab>('calendar');
   const [trail, setTrail] = useState<Tab[]>([]); // 【戻る】で戻る先（通ってきたタブ）
-  const [stowed, setStowed] = useDeviceSetting('tabsStowed', isTrue); // タブをしまって画面を広く使うか
+  const stowed: boolean = false; // 以前の「タブをしまう」機能は廃止。タブは常に表示する
   const [menuOpen, setMenuOpen] = useState(false);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [loading, setLoading] = useState(true);
@@ -582,7 +580,7 @@ export default function HomePage() {
   const hasFilters = Object.values(filters).some(v => v !== '');
 
   const tabItems: { id: Tab; icon: IconName; label: string }[] = [
-    { id: 'calendar', icon: 'calendar', label: 'カレンダー' },
+    { id: 'calendar', icon: 'calendar', label: '予定表' },
     { id: 'list',     icon: 'search',   label: '検索' },
     { id: 'slips',    icon: 'receipt',  label: '伝票' },
     { id: 'resources', icon: 'inbox',   label: '資料' },
@@ -595,18 +593,28 @@ export default function HomePage() {
   const openAdd = () => { setShowAddForm(true); setAddDefaultDate(undefined); };
   const openOverdue = () => { setShowOverdue(true); loadOverdue(); };
   const openReschedule = () => { setShowReschedule(true); loadReschedules(); };
+  // タブの並び：大分類「カレンダー」に 予定表・伝票・荷下ろし写真・納入遅れ・日程変更、その他に 検索・資料・IFC・ノート。
+  // 納入遅れ・日程変更は押すと一覧が開く操作（タブではない）。PC左・iPad上・スマホ下の3か所でこの並びを使う。
+  const find = (id: Tab) => tabItems.find((t) => t.id === id)!;
+  const navTab = (id: Tab): NavGroup['items'][number] => ({ kind: 'tab', id, icon: find(id).icon, label: find(id).label });
+  const navGroups: NavGroup[] = [
+    { label: 'カレンダー', items: [
+      navTab('calendar'), navTab('slips'), navTab('receipts'),
+      { kind: 'action', id: 'overdue', icon: 'clock', label: '納入遅れ', badge: overdue?.length ?? 0, badgeColor: '#dc2626', onClick: openOverdue },
+      { kind: 'action', id: 'reschedule', icon: 'calendar-repeat', label: '日程変更', badge: reschedules?.length ?? 0, badgeColor: '#2563eb', onClick: openReschedule },
+    ] },
+    { label: 'その他', items: [navTab('list'), navTab('resources'), navTab('ifc'), navTab('note')] },
+  ];
   const menu = (onClose?: () => void) => (
     <SideMenu
-      tabs={tabItems} current={tab} onTab={goTab}
-      overdue={overdue?.length ?? 0} onOverdue={openOverdue}
-      rescheduled={reschedules?.length ?? 0} onReschedule={openReschedule}
+      groups={navGroups} current={tab} onTab={(id) => goTab(id as Tab)}
       contact={formatContactParts(todayContact)} onContact={() => setShowContact(true)}
       news={newItems.length} onNews={openNotifications}
       canEdit={canEdit} isAdmin={isAdmin}
       syncing={gsSyncing} onSync={handleGsSync}
       onDuplicates={() => setShowDuplicates(true)} onAdd={openAdd} onLogout={handleLogout}
       footer={`${role === 'view' ? '閲覧のみ' : '編集可'}　|　${deliveries.length}件のデータ`}
-      stowed={stowed} onStow={setStowed} onClose={onClose}
+      onClose={onClose}
     />
   );
   const page = tabItems.find((t) => t.id === tab)!;
@@ -676,21 +684,33 @@ export default function HomePage() {
             <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-7 h-7 object-contain rounded bg-white p-0.5" />
             <span className="font-bold text-sm whitespace-nowrap">INATETSU管理システム</span>
           </div>
-          {/* タブ */}
-          <div className="order-last w-full flex overflow-x-auto">
-            {tabItems.map(t => (
-              <button
-                key={t.id}
-                onClick={() => goTab(t.id)}
-                className="flex items-center gap-1.5 px-4 py-3 text-sm font-medium transition-colors border-b-2 whitespace-nowrap"
-                style={tab === t.id
-                  ? { borderColor: 'white', color: 'white' }
-                  : { borderColor: 'transparent', color: 'rgba(255,255,255,0.6)' }
-                }
-              >
-                <Icon name={t.icon} size={16} />
-                <span>{t.label}</span>
-              </button>
+          {/* タブ（大分類ごと。納入遅れ・日程変更は押すと一覧が開く操作） */}
+          <div className="order-last w-full flex items-center overflow-x-auto">
+            {navGroups.map((g, gi) => (
+              <div key={g.label} className="flex items-center">
+                {gi > 0 && <span className="mx-2 h-6 w-px bg-white/20 flex-shrink-0" />}
+                <span className="px-2 text-[11px] text-white/40 whitespace-nowrap">{g.label}</span>
+                {g.items.map((it) => {
+                  const active = it.kind === 'tab' && tab === it.id;
+                  return (
+                    <button
+                      key={it.id}
+                      onClick={() => (it.kind === 'tab' ? goTab(it.id as Tab) : it.onClick())}
+                      className="flex items-center gap-1.5 px-3 py-3 text-sm font-medium transition-colors border-b-2 whitespace-nowrap"
+                      style={active
+                        ? { borderColor: 'white', color: 'white' }
+                        : { borderColor: 'transparent', color: 'rgba(255,255,255,0.6)' }
+                      }
+                    >
+                      <Icon name={it.icon} size={16} />
+                      <span>{it.label}</span>
+                      {it.kind === 'action' && it.badge > 0 && (
+                        <span className="text-[10px] font-bold rounded-full px-1.5 text-white" style={{ background: it.badgeColor }}>{it.badge}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
           </div>
           {/* アクションボタン（iPad縦向き：PCのサイドバーにある操作をここに集める） */}
@@ -943,20 +963,29 @@ export default function HomePage() {
           )}
         </main>
 
-        {/* ---- スマホ用 ボトムナビ (md未満) ---- */}
-        {!stowed && <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 flex z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
-          {tabItems.map(t => (
-            <button
-              key={t.id}
-              onClick={() => goTab(t.id)}
-              className="flex-1 flex flex-col items-center py-2 gap-0.5 transition-colors"
-              style={tab === t.id ? {color: '#0d2c66'} : {color: '#9ca3af'}}
-            >
-              <Icon name={t.icon} size={22} />
-              <span className="text-xs font-medium">{t.label}</span>
-              {tab === t.id && <div className="w-4 h-0.5 rounded-full" style={{background:'#0d2c66'}} />}
-            </button>
-          ))}
+        {/* ---- スマホ用 ボトムナビ (md未満)。項目が多いので横スクロール。大分類の間は細い仕切り ---- */}
+        {!stowed && <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 flex overflow-x-auto z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
+          {navGroups.flatMap((g, gi) => [
+            gi > 0 ? <span key={`sep-${gi}`} className="self-center h-7 w-px bg-gray-200 flex-shrink-0" /> : null,
+            ...g.items.map((it) => {
+              const active = it.kind === 'tab' && tab === it.id;
+              return (
+                <button
+                  key={it.id}
+                  onClick={() => (it.kind === 'tab' ? goTab(it.id as Tab) : it.onClick())}
+                  className="relative flex-shrink-0 min-w-[68px] flex flex-col items-center py-2 gap-0.5 transition-colors"
+                  style={active ? {color: '#0d2c66'} : {color: '#9ca3af'}}
+                >
+                  <Icon name={it.icon} size={22} />
+                  <span className="text-[11px] font-medium whitespace-nowrap">{it.label}</span>
+                  {active && <div className="w-4 h-0.5 rounded-full" style={{background:'#0d2c66'}} />}
+                  {it.kind === 'action' && it.badge > 0 && (
+                    <span className="absolute top-1 right-2 text-[9px] font-bold rounded-full px-1 text-white" style={{ background: it.badgeColor }}>{it.badge}</span>
+                  )}
+                </button>
+              );
+            }),
+          ])}
         </nav>}
       </div>
 
