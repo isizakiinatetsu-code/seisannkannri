@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eraseLine, eraseAll } from '../lib/inkErase.ts';
+import { bake, eraseAll, eraseLine } from '../lib/inkErase.ts';
 import type { InkPoint, LineStroke, Stroke } from '../lib/ink.ts';
 
 const line = (pts: InkPoint[], more: Partial<LineStroke> = {}): LineStroke => ({ t: 'p', k: 'ball', c: '#c0392b', w: 2, pts, ...more });
@@ -82,4 +82,47 @@ test('「線ごと」は、触れた線をまるごと消す', () => {
 test('石﨑印は、触れたらまるごと消える', () => {
   assert.equal(eraseAll(all, at(300, 260), at(300, 268), 6, false)!.strokes.length, 3);
   assert.equal(eraseAll(all, at(300, 250), at(300, 255), 6, false), null);
+});
+
+test('図形も切れる。切れたあとはふつうの線になり、色と太さはそのまま', () => {
+  const box: Stroke = { t: 'g', k: 'rect', c: '#1f6fb0', w: 3, f: [50, 50, 100, 100] };
+  const r = eraseAll([box], at(50, -20), at(50, 20), 10, false)!;
+  assert.equal(r.strokes.length, 2);
+  for (const s of r.strokes as LineStroke[]) assert.deepEqual([s.t, s.c, s.w], ['p', '#1f6fb0', 3]);
+  assert.equal(eraseAll([box], at(50, 50), at(52, 50), 10, false), null); // 中は空いている
+  assert.deepEqual(eraseAll([box], at(50, -20), at(50, 20), 10, true)!.strokes, []);
+});
+
+test('文字・付箋・写真は、消しゴムでは消えない', () => {
+  const items: Stroke[] = [
+    { t: 'i', f: [50, 0, 100, 100], src: '/slips/ink_1.jpg' },
+    { t: 't', f: [50, 0, 100, 20], c: '#111111', z: 14, s: 'あ', r: ['あ'] },
+  ];
+  assert.equal(eraseAll(items, at(0, 0), at(100, 0), 20, true), null);
+  const r = eraseAll([...items, across], at(50, -20), at(50, 20), 10, false)!;
+  assert.deepEqual(r.strokes.slice(0, 2), items);
+  assert.equal(r.strokes.length, 4);
+});
+
+test('以前の版の「塗って消した跡」を、本当に切った線に直す。後から書いた線は切らない', () => {
+  const rub: Stroke = { t: 'e', c: '#000000', w: 20, pts: [[50, -20], [50, 20]] };
+  const later = line([[40, 0], [60, 0]]), far = line([[0, 90], [100, 90]]);
+  const out = bake([across, far, rub, later]);
+  assert.equal(out.length, 4);
+  assert.equal(out.some((s) => s.t === 'e'), false);
+  assert.equal(out[2], far);
+  assert.equal(out[3], later);
+  near((out[0] as LineStroke).pts.at(-1)![0], 39);
+  near((out[1] as LineStroke).pts[0][0], 61);
+  const plain = [across, far];
+  assert.equal(bake(plain), plain); // 跡が無ければ、同じ並びをそのまま返す
+});
+
+test('以前の版で塗って消した石﨑印は、復活しない。少しかすっただけの印は残り、見た目も変わらない', () => {
+  const mark: Stroke = { t: 's', x: 0, y: 0 };
+  const rubs = [-24, -8, 8, 24].map((y): Stroke => ({ t: 'e', c: '#000000', w: 24, pts: [[-40, y], [40, y]] }));
+  assert.deepEqual(bake([mark, ...rubs]).filter((s) => s.t === 's'), []);
+  const graze: Stroke = { t: 'e', c: '#000000', w: 10, pts: [[-40, 26], [40, 26]] };
+  assert.deepEqual(bake([mark, graze]), [mark, graze]); // 一部を隠している跡は残す
+  assert.deepEqual(bake([graze, mark]), [mark]);        // 押す前の跡は関係ない
 });

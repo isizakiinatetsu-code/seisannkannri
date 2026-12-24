@@ -4,15 +4,12 @@ import InkEditor, { type Opened } from '@/components/InkEditor';
 import { askServer, strokesOf, type SavedInk } from '@/lib/inkStore';
 import type { Stroke } from '@/lib/ink';
 import { openPaper } from '@/lib/paper';
-import type { Pens } from '@/lib/pens';
+import { startPens } from '@/lib/pens';
 
 // 資料（PDF・画像）への「自分用の書き込み」。
 // 書いた本人だけに見える個人用として保存する（資料1つにつき1人1つ）。共有資料の原本は変わらない。
 
-const PENS: Pens = {
-  pen: 'ball', ball: { c: '#c0392b', w: 2.8 }, pencil: { c: '#3a3a3a', w: 2.2 }, marker: { c: '#ffe14d', w: 18 },
-  erase: 24, whole: false, recent: [],
-};
+const PENS = startPens({ c: '#c0392b', w: 2.8 });
 
 interface Props {
   docId: number;

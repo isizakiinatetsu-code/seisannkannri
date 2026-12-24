@@ -47,6 +47,24 @@ test('紙が画面の外へ行ってしまわない', () => {
   assert.equal(clampView({ s: 1, x: 0, y: -9999 }, a4, box).y, 500 - 1414);    // 紙の下端は画面の中ほどまで上げられる
 });
 
+// 広い画面では、色や太さの帯が紙の左に浮かぶ（side＝帯に隠れる幅）
+test('左に浮かぶ帯の下に、紙が隠れたままにならない', () => {
+  const box = { w: 1024, h: 1260, side: 90 }, v = fitView(a4, box);
+  near(v.s, 0.902);                                                         // 最初は、帯の右側に幅いっぱい
+  assert.equal(v.x, 106);
+  assert.equal(clampView({ s: 2, x: 500, y: 0 }, a4, box).x, 106);          // 拡大しても、左端を帯の右まで引き出せる
+  assert.equal(clampView({ s: 2, x: -5000, y: 0 }, a4, box).x, 1024 - 16 - 2000);
+  assert.equal(clampView({ s: 0.9, x: 500, y: 0 }, a4, box).x, 106);        // 中央に置くと隠れる紙は、中央から帯の右までの間
+  assert.equal(clampView({ s: 0.9, x: -500, y: 0 }, a4, box).x, 62);
+});
+
+test('帯にかからない紙は、左右中央のまま動かない', () => {
+  const box = { w: 1180, h: 717, side: 90 };
+  assert.deepEqual(fitView(a4, box), { s: 1, x: 90, y: 16 });
+  assert.equal(clampView({ s: 1, x: 500, y: 0 }, a4, box).x, 90);
+  assert.equal(clampView({ s: 0.5, x: -500, y: 0 }, a4, box).x, 340);
+});
+
 test('画面に見えているページと、いま見ているページ', () => {
   const paper = layPages(Array.from({ length: 5 }, () => ({ w: 100, h: 100 })), 1000);
   const box = { w: 500, h: 500 };

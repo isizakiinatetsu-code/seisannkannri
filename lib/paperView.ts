@@ -3,6 +3,8 @@
 export interface Size { w: number; h: number }
 /** 紙。座標は論理単位。first は1ページ目の高さ（最初の大きさを決めるのに使う） */
 export interface Sheet extends Size { first: number }
+/** 書き込み画面の大きさ。side は、左に浮かぶ道具の帯に隠れる幅 */
+export interface Room extends Size { side?: number }
 /** 画面の位置 = 紙の位置 × s + (x, y) */
 export interface View { s: number; x: number; y: number }
 export interface PageBox { y: number; h: number }
@@ -16,24 +18,28 @@ export function layPages(sizes: Size[], w: number): Sheet & { pages: PageBox[] }
   return { w, h: Math.max(1, Math.round(y - GAP)), first: pages[0].h, pages };
 }
 
+/** 帯に隠れていない所の、左右の真ん中 */
+export const middleOf = (box: Room) => ((box.side ?? 0) + box.w) / 2;
+
 /** 紙のまわりの余白 */
 export const edgeOf = (box: Size) => (box.w < 600 ? 6 : 16);
 
-/** 最初の大きさ。幅いっぱい、ただし等倍より大きくするのは1ページ目の全体が画面に入る範囲だけ */
-export function fitScale(sheet: Sheet, box: Size): number {
+/** 最初の大きさ。帯の右側に幅いっぱい、ただし等倍より大きくするのは1ページ目の全体が画面に入る範囲だけ */
+export function fitScale(sheet: Sheet, box: Room): number {
   const m = edgeOf(box) * 2;
-  return Math.min((box.w - m) / sheet.w, Math.max(1, (box.h - m) / sheet.first));
+  return Math.min((box.w - m - (box.side ?? 0)) / sheet.w, Math.max(1, (box.h - m) / sheet.first));
 }
 
-export function clampView(v: View, sheet: Size, box: Size): View {
-  const m = edgeOf(box), w = sheet.w * v.s, h = sheet.h * v.s;
-  const x = w + 2 * m <= box.w ? (box.w - w) / 2 : Math.min(m, Math.max(box.w - m - w, v.x));
+export function clampView(v: View, sheet: Size, box: Room): View {
+  const m = edgeOf(box), side = box.side ?? 0, w = sheet.w * v.s, h = sheet.h * v.s, mid = (box.w - w) / 2;
+  // 紙が細ければ左右中央。中央では帯に隠れる紙や、画面より広い紙は、左端を帯の右まで引き出せる
+  const x = Math.min(mid >= side ? Math.max(mid, m) : side + m, Math.max(Math.min(mid, box.w - m - w), v.x));
   // 紙の下のほうも書きやすい高さまで上げられるように、下端は画面の中ほどまで
   const y = Math.min(m, Math.max(Math.min(m, box.h / 2 - h), v.y));
   return { s: v.s, x, y };
 }
 
-export const fitView = (sheet: Sheet, box: Size): View => clampView({ s: fitScale(sheet, box), x: 0, y: Infinity }, sheet, box);
+export const fitView = (sheet: Sheet, box: Room): View => clampView({ s: fitScale(sheet, box), x: Infinity, y: Infinity }, sheet, box);
 
 /** 画面の (px, py) にある所を動かさずに、大きさを s にする */
 export function zoomAt(v: View, px: number, py: number, s: number): View {

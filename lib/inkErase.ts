@@ -1,24 +1,16 @@
-import { boxOf, type InkPoint, type LineStroke, type Stroke } from './ink.ts';
+import { apart, away, join, r2, type Box, type P } from './frame.ts';
+import type { InkPoint, LineStroke, Stroke } from './ink.ts';
+import { boundsOf } from './inkItem.ts';
+import { asLines } from './inkShape.ts';
 
 // 消しゴム。消した跡を上から塗るのではなく、線そのものを切り分ける。
 // 残った線はふつうの線なので、あとから動かしたり、もう一度消したりしても崩れない。
 
-interface P { x: number; y: number }
-type Box = [number, number, number, number];
-
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const r2 = (n: number) => Math.round(n * 100) / 100;
-
-/** 点から、消しゴムが動いた道のり（a→b の線分）までの距離 */
-function away(x: number, y: number, a: P, b: P): number {
-  const dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy;
-  const t = len ? Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / len)) : 0;
-  return Math.hypot(x - a.x - dx * t, y - a.y - dy * t);
-}
 
 /** 線の1区間 p→q のうち、消える範囲 [始め, 終わり]（0〜1）。触れなければ null */
 function hitRange(p: InkPoint, q: InkPoint, reach: number, a: P, b: P): [number, number] | null {
-  const d = (t: number) => away(lerp(p[0], q[0], t), lerp(p[1], q[1], t), a, b) - reach;
+  const d = (t: number) => away({ x: lerp(p[0], q[0], t), y: lerp(p[1], q[1], t) }, a, b) - reach;
   // 距離は「近づいて、離れる」の1回だけなので、いちばん近い所から両側へ境目を探す
   let lo = 0, hi = 1;
   for (let i = 0; i < 24; i++) {
@@ -45,7 +37,7 @@ const lengthOf = (pts: InkPoint[]) => pts.reduce((sum, p, i) => (i ? sum + Math.
 export function eraseLine(s: LineStroke, a: P, b: P, r: number): LineStroke[] | null {
   const reach = (f = 1) => r + (s.w * f) / 2;
   const { pts } = s;
-  if (pts.length === 1) return away(pts[0][0], pts[0][1], a, b) < reach(pts[0][2]) ? [] : null;
+  if (pts.length === 1) return away({ x: pts[0][0], y: pts[0][1] }, a, b) < reach(pts[0][2]) ? [] : null;
 
   const pieces: InkPoint[][] = [];
   let piece: InkPoint[] = [];
@@ -72,22 +64,53 @@ export function eraseLine(s: LineStroke, a: P, b: P, r: number): LineStroke[] | 
 
 /**
  * 紙全体に消しゴムをかける。何にも当たらなければ null。box は描き直す範囲。
- * whole なら、触れた線をまるごと消す。以前の版の「塗って消した跡」(t: 'e') には触れない。
+ * whole なら、触れた線をまるごと消す。文字・付箋・写真と、以前の版の「塗って消した跡」(t: 'e') には触れない。
  */
-export function eraseAll(strokes: readonly Stroke[], a: P, b: P, r: number, whole: boolean): { strokes: Stroke[]; box: Box } | null {
-  const left = Math.min(a.x, b.x) - r, right = Math.max(a.x, b.x) + r, top = Math.min(a.y, b.y) - r, bottom = Math.max(a.y, b.y) + r;
-  const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
-  const out: Stroke[] = [];
-  let hit = false;
+export function eraseAll(strokes: readonly Stroke[], a: P, b: P, r: number, whole: boolean, stamps = true): { strokes: Stroke[]; box: Box } | null {
+  const swept: Box = [Math.min(a.x, b.x) - r, Math.min(a.y, b.y) - r, Math.max(a.x, b.x) + r, Math.max(a.y, b.y) + r];
+  /** 消したあとに残るもの。触れなければ null */
+  const rest = (s: Stroke): Stroke[] | null => {
+    if (s.t === 'p') return eraseLine(s, a, b, r);
+    if (s.t === 's') return stamps && away(s, a, b) < r + 28 * (s.k ?? 1) ? [] : null;
+    if (s.t !== 'g') return null;
+    const lines = asLines(s), cut = lines.map((l) => eraseLine(l, a, b, r));
+    return cut.some(Boolean) ? lines.flatMap((l, i) => cut[i] ?? [l]) : null;
+  };
+  let box: Box | null = null;
+  const out = strokes.flatMap((s) => {
+    const own = boundsOf(s), left = apart(own, swept) ? null : rest(s);
+    if (!left) return [s];
+    box = box ? join(box, own) : own;
+    return whole ? [] : left;
+  });
+  return box && { strokes: out, box };
+}
+
+/**
+ * 以前の版の「塗って消した跡」を、本当に切った線に直す（跡のままだと、線を動かしたときに消したはずの所が出てくる）。
+ * 石﨑印は切れないので、ほとんど塗られていれば取り除き、一部なら跡を残して見た目を保つ。
+ */
+export function bake(strokes: Stroke[]): Stroke[] {
+  if (!strokes.some((s) => s.t === 'e')) return strokes;
+  let out: Stroke[] = [];
+  const seen = new Map<Stroke, P[]>(); // 印の中の、まだ見えている点
   for (const s of strokes) {
-    const own: Box | null = s.t === 'e' ? null : s.t === 's' ? [s.x - 32, s.y - 32, s.x + 32, s.y + 32] : boxOf(s);
-    if (!own || own[2] < left || own[0] > right || own[3] < top || own[1] > bottom) { out.push(s); continue; }
-    const rest = s.t === 's' ? (away(s.x, s.y, a, b) < r + 28 ? [] : null) : eraseLine(s as LineStroke, a, b, r);
-    if (!rest) { out.push(s); continue; }
-    hit = true;
-    if (!whole) out.push(...rest);
-    box[0] = Math.min(box[0], own[0]); box[1] = Math.min(box[1], own[1]);
-    box[2] = Math.max(box[2], own[2]); box[3] = Math.max(box[3], own[3]);
+    if (s.t === 's') {
+      const grid = Array.from({ length: 49 }, (_, i) => ({ x: ((i % 7) - 3) * 9, y: (Math.floor(i / 7) - 3) * 9 }));
+      seen.set(s, grid.filter((p) => Math.hypot(p.x, p.y) < 29).map((p) => ({ x: s.x + p.x, y: s.y + p.y })));
+    }
+    if (s.t !== 'e') { out.push(s); continue; }
+    const p = s.pts.map(([x, y]) => ({ x, y })), r = s.w / 2;
+    const steps = p.map((b, i) => [p[Math.max(0, i - 1)], b]);
+    for (const [a, b] of steps) out = eraseAll(out, a, b, r, false, false)?.strokes ?? out;
+    let hides = false;
+    for (const [mark, dots] of seen) {
+      const left = dots.filter((q) => !steps.some(([a, b]) => away(q, a, b) < r));
+      if (left.length === dots.length) continue;
+      if (left.length < dots.length * 0.15) { out = out.filter((x) => x !== mark); seen.delete(mark); }
+      else { seen.set(mark, left); hides = true; }
+    }
+    if (hides) out.push(s);
   }
-  return hit ? { strokes: out, box } : null;
+  return out;
 }

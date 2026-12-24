@@ -9,6 +9,7 @@ const REQUIRED = [
   'tag', 'building', 'pin', 'user', 'worker', 'inbox', 'palette', 'close',
   'chevron-left', 'chevron-right', 'menu', 'sort', 'eraser', 'hand', 'redo',
   'ballpen', 'pencil', 'marker', 'stamp', 'printer',
+  'lasso', 'shapes', 'text', 'note', 'photo', 'ruler', 'copy', 'trash', 'front', 'back',
 ];
 
 test('all required icons exist and are non-empty', () => {

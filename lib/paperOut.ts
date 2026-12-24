@@ -1,5 +1,7 @@
+import type { Box } from './frame.ts';
 import type { Stroke } from './ink.ts';
 import { paintLayer } from './inkPaint.ts';
+import { photosReady } from './inkPhoto.ts';
 import type { Paper } from './paper.ts';
 
 // 紙と書き込みを重ねて、PDFにする・印刷する。1ページずつ作るので、ページの多いPDFでも白紙にならない。
@@ -16,11 +18,14 @@ async function pageImage(paper: Paper, strokes: readonly Stroke[], i: number): P
   over.height = base.height;
   const ctx = base.getContext('2d'), top = over.getContext('2d');
   if (!ctx || !top) throw new Error('画像を作れませんでした');
+  const area: Box = [0, page.y, paper.w, page.y + page.h];
+  ctx.setTransform(scale, 0, 0, scale, 0, -page.y * scale);
+  paintLayer(ctx, strokes, 'base', area);
   for (const layer of ['marker', 'ink'] as const) {
     top.setTransform(1, 0, 0, 1, 0, 0);
     top.clearRect(0, 0, over.width, over.height);
     top.setTransform(scale, 0, 0, scale, 0, -page.y * scale);
-    paintLayer(top, strokes, layer, [0, page.y, paper.w, page.y + page.h]);
+    paintLayer(top, strokes, layer, area);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = layer === 'marker' ? 'multiply' : 'source-over';
     ctx.drawImage(over, 0, 0);
@@ -34,7 +39,7 @@ const toBlob = (canvas: HTMLCanvasElement, type: string): Promise<Blob> =>
 
 /** PDFにして保存する。用紙は元の資料と同じ大きさ。margin(mm) は用紙のまわりの余白 */
 export async function savePdf(paper: Paper, strokes: readonly Stroke[], file: string, margin: number, onPage: (page: number) => void): Promise<void> {
-  const { jsPDF } = await import('jspdf');
+  const [{ jsPDF }] = await Promise.all([import('jspdf'), photosReady(strokes)]);
   const sheet = (i: number) => ({ size: [paper.mm[i].w, paper.mm[i].h] as [number, number], way: paper.mm[i].w > paper.mm[i].h ? ('landscape' as const) : ('portrait' as const) });
   const first = sheet(0);
   const doc = new jsPDF({ unit: 'mm', format: first.size, orientation: first.way });
@@ -57,6 +62,7 @@ export async function printPaper(paper: Paper, strokes: readonly Stroke[], title
   frame.style.cssText = `position:fixed;left:-9999px;top:0;border:0;width:${wide ? 297 : 210}mm;height:${wide ? 210 : 297}mm`;
   const clean = () => { frame.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); };
   try {
+    await photosReady(strokes);
     for (let i = 0; i < paper.pages.length; i++) {
       onPage(i + 1);
       const image = await pageImage(paper, strokes, i);

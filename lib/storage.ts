@@ -16,9 +16,9 @@ const CONTENT_TYPE: Record<string, string> = {
   glb: 'model/gltf-binary',
 };
 
-// ファイル名規則: order_/slip_/recv_/doc_ で始まり、英数と . _ - のみ。
-// doc_ は「資料」タブ（物件別/共通のPDF・DXF・JPG等）用。
-const NAME_RE = /^(order_|slip_|recv_|doc_)[A-Za-z0-9._-]+$/;
+// ファイル名規則: order_/slip_/recv_/doc_/ink_ で始まり、英数と . _ - のみ。
+// doc_ は「資料」タブ（物件別/共通のPDF・DXF・JPG等）用、ink_ は書き込みに貼った写真。
+const NAME_RE = /^(order_|slip_|recv_|doc_|ink_)[A-Za-z0-9._-]+$/;
 
 /**
  * 画像ファイル名を検証する。規則に合えばそのまま返し、合わなければ null。

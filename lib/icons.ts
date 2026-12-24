@@ -42,7 +42,17 @@ export type IconName =
   | 'pencil'
   | 'marker'
   | 'stamp'
-  | 'printer';
+  | 'printer'
+  | 'lasso'
+  | 'shapes'
+  | 'text'
+  | 'note'
+  | 'photo'
+  | 'ruler'
+  | 'copy'
+  | 'trash'
+  | 'front'
+  | 'back';
 
 export const ICON_PATHS: Record<IconName, string> = {
   calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -87,6 +97,16 @@ export const ICON_PATHS: Record<IconName, string> = {
   marker: '<path d="M6.5 2.5h11V11h-11z"/><path d="M8.5 11v4.5h7V11M9.8 15.5v6l4.4-2.2v-3.8M6.5 7h11"/>',
   stamp: '<path d="M10 14c0-2.6-2-3.4-2-6a4 4 0 0 1 8 0c0 2.6-2 3.4-2 6"/><path d="M4.5 18v-1.5A2.5 2.5 0 0 1 7 14h10a2.5 2.5 0 0 1 2.5 2.5V18zM5.5 21h13"/>',
   printer: '<path d="M7 8V3h10v5M7 18H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
+  lasso: '<path d="M7.6 15.4C4.9 14.4 3 12.5 3 10.2 3 6.8 7 4 12 4s9 2.8 9 6.2-4 6.2-9 6.2" stroke-dasharray="3.2 2.8"/><circle cx="9.6" cy="16.6" r="2"/><path d="M8.8 18.5c.2 1.4-.6 2.5-2.3 3"/>',
+  shapes: '<rect x="3" y="10.5" width="10.5" height="10.5" rx="1"/><circle cx="15.5" cy="8.5" r="5.5"/>',
+  text: '<path d="M5 7.5v-3h14v3M12 4.5V20M9 20h6"/>',
+  note: '<path d="M4 4h16v10l-6 6H4z"/><path d="M20 14h-6v6"/>',
+  photo: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><circle cx="8.5" cy="9.5" r="1.7"/><path d="M3.5 17.5l5-4.5 3.5 3 4-4.5 4.8 5"/>',
+  ruler: '<path d="M2.5 16.5l14-14 5 5-14 14z"/><path d="M6 13l2 2M9 10l3 3M12 7l2 2M15 4l3 3"/>',
+  copy: '<rect x="8" y="8" width="12.5" height="12.5" rx="2"/><path d="M16 8V5.5a2 2 0 0 0-2-2H5.5a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2H8"/>',
+  trash: '<path d="M4 6.5h16M9 6.5V4h6v2.5M6.5 6.5l1 14h9l1-14M10 10.5v6M14 10.5v6"/>',
+  front: '<rect x="9" y="9" width="12" height="12" rx="1.5" fill="currentColor"/><path d="M6 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V6"/>',
+  back: '<path d="M18 9h1.5a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 9 19.5V18h7.5a1.5 1.5 0 0 0 1.5-1.5z" fill="currentColor"/><rect x="3" y="3" width="12" height="12" rx="1.5"/>',
 };
 
 export const ICON_NAMES = Object.keys(ICON_PATHS) as IconName[];

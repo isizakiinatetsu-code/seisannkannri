@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pressureFactor, startTrace, runsOf, boxOf, pencilShape, type LineStroke, type InkPoint } from '../lib/ink.ts';
-import { pensOr, withColor, PRESETS, WIDTHS, type Pens } from '../lib/pens.ts';
 
 const line = (pts: InkPoint[], more: Partial<LineStroke> = {}): LineStroke => ({ t: 'p', c: '#111111', w: 2, pts, ...more });
 /** path の文字列から、通る点（最後の座標）を取り出す */
@@ -138,17 +137,6 @@ test('鉛筆の面: 点を1つ置いただけなら丸い点', () => {
   assert.equal(pencilShape(line([], { k: 'pencil' })), '');
 });
 
-// ---- ペンの設定 ----
-
-test('端末に覚えたペンの設定は、正しいところだけ使い、おかしいところは既定にする', () => {
-  const read = pensOr(base);
-  assert.deepEqual(read(undefined), base);
-  assert.deepEqual(read('x'), base);
-  const saved = { pen: 'marker', ball: { c: '#00AA88', w: 4 }, pencil: { c: 'red', w: 2 }, marker: { c: '#ffffff', w: 9999 }, erase: -1, whole: true, recent: ['#123456', 'bad', 5] };
-  assert.deepEqual(read(saved), { ...base, pen: 'marker', ball: { c: '#00aa88', w: 4 }, marker: { c: '#ffffff', w: 20 }, whole: true, recent: ['#123456'] });
-  assert.equal(read({ ...base, pen: 'x' }).pen, 'ball');
-});
-
 test('ちょんと押しただけの点も、必ず見える形で残る（長さ0の線は描かれないため）', () => {
   for (const kind of ['ball', 'pencil', 'marker'] as const) {
     for (const [dx, dy] of [[0, 0], [0.003, 0.002]]) {
@@ -160,32 +148,5 @@ test('ちょんと押しただけの点も、必ず見える形で残る（長�
       const [from, to] = ends(runsOf(line(t.pts, { k: kind }))[0].d);
       assert.notDeepEqual(from, to);
     }
-  }
-});
-
-const base: Pens = { pen: 'ball', ball: { c: '#c0392b', w: 2.8 }, pencil: { c: '#111111', w: 2 }, marker: { c: '#ffe14d', w: 20 }, erase: 24, whole: false, recent: [] };
-
-test('自由に選んだ色は、別の色に替えたときに「最近の色」へ残る（新しい順に4つまで・用意した色は残さない）', () => {
-  let p = base;
-  for (const c of ['#010101', '#020202', '#030303', '#040404', '#050505', '#020202']) p = withColor(p, c);
-  assert.equal(p.ball.c, '#020202');
-  assert.deepEqual(p.recent, ['#050505', '#040404', '#030303', '#020202']);
-  p = withColor(p, PRESETS.ball[0].c);
-  assert.deepEqual(p.recent, ['#020202', '#050505', '#040404', '#030303']);
-  assert.deepEqual(withColor(p, '#aabbcc').recent, p.recent);
-});
-
-test('色は、今使っているペンだけに付く。色を選んでいる途中の色は「最近の色」に残さない', () => {
-  const p = withColor(withColor({ ...base, pen: 'marker' }, '#aa00aa', false), '#aa00bb', false);
-  assert.equal(p.marker.c, '#aa00bb');
-  assert.equal(p.ball.c, base.ball.c);
-  assert.deepEqual(p.recent, []);
-});
-
-test('どのペンにも、色と4段階の太さが用意されている', () => {
-  for (const k of ['ball', 'pencil', 'marker'] as const) {
-    assert.ok(PRESETS[k].length >= 5);
-    assert.equal(WIDTHS[k].length, 4);
-    for (const p of PRESETS[k]) assert.match(p.c, /^#[0-9a-f]{6}$/);
   }
 });

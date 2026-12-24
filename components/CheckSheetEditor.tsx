@@ -5,17 +5,14 @@ import { CHECK_FORMS, type CheckFormType, type CheckRow } from '@/lib/checkSheet
 import { askServer, strokesOf, type SavedInk } from '@/lib/inkStore';
 import type { Stroke } from '@/lib/ink';
 import { drawnPaper, type Paper } from '@/lib/paper';
-import type { Pens } from '@/lib/pens';
+import { startPens } from '@/lib/pens';
 
 // 材料入荷チェックシート。様式（鋼板用・鋼材用）を紙として敷き、その上に手書きする。1予定に1枚。
 
 const W = 820; // 紙の幅（書き込みの座標の基準）。保存済みの書き込みの位置が変わるので、変えないこと
 const A4H = Math.round((W * 297) / 210); // A4縦（210×297mm）の高さ
 
-const PENS: Pens = {
-  pen: 'ball', ball: { c: '#111111', w: 1.8 }, pencil: { c: '#3a3a3a', w: 2.2 }, marker: { c: '#ffe14d', w: 18 },
-  erase: 24, whole: false, recent: [],
-};
+const PENS = startPens({ c: '#111111', w: 1.8 }, 16);
 
 interface Props {
   deliveryId: number;

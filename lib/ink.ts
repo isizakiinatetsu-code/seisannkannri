@@ -1,4 +1,6 @@
-// 手書きの線。保存する形（ストローク）と、線のなめらかさ・太さの計算（画面には依存しない）。
+import { r2, type Box, type Frame } from './frame.ts';
+
+// 書き込みを保存する形（ストローク）と、手書きの線のなめらかさ・太さの計算（画面には依存しない）。
 // 座標は「紙」の論理座標。拡大・縮小しても同じ位置に同じ形で描ける。
 
 export type PenKind = 'ball' | 'pencil' | 'marker';
@@ -6,11 +8,28 @@ export type PenKind = 'ball' | 'pencil' | 'marker';
 export type InkPoint = [x: number, y: number, width?: number];
 /** t: p=線 / e=消しゴム。k はペンの種類（ペンを選べるようになる前の線には無い） */
 export interface LineStroke { t: 'p' | 'e'; c: string; w: number; pts: InkPoint[]; k?: PenKind }
-/** 石﨑印 */
-export interface StampStroke { t: 's'; x: number; y: number }
-export type Stroke = LineStroke | StampStroke;
-
-const r2 = (n: number) => Math.round(n * 100) / 100;
+export type ShapeKind = 'line' | 'arrow' | 'both' | 'rect' | 'round' | 'oval' | 'tri' | 'dia' | 'cloud';
+/** 図形。線と矢印は、枠の幅が長さ・傾きが向き */
+export interface ShapeStroke { t: 'g'; k: ShapeKind; c: string; w: number; f: Frame }
+/** 文字・付箋 */
+export interface TextStroke {
+  t: 't';
+  f: Frame;
+  c: string;
+  z: number;     // 文字の大きさ
+  s: string;     // 入力した文字
+  r: string[];   // 入力した端末で折り返した行。書体の違う端末で開いても、行の切れ目が変わらない
+  b?: 1;         // 太字
+  bg?: string;   // 地の色（付箋・白地）
+  own?: 1;       // 折り返す幅を自分で決めた
+  n?: 1;         // 付箋
+}
+/** 写真。src は社内サーバーに置いた画像（/slips/ink_…） */
+export interface PhotoStroke { t: 'i'; f: Frame; src: string }
+/** 石﨑印。k は大きさの倍率、a は傾き */
+export interface StampStroke { t: 's'; x: number; y: number; k?: number; a?: number }
+/** 書き込みの1つ。後ろにあるものほど上に重なる */
+export type Stroke = LineStroke | ShapeStroke | TextStroke | PhotoStroke | StampStroke;
 
 /** 筆圧(0〜1)から太さの倍率。筆圧のない道具（マウス）は 0.5 で来るので 1 になる */
 export function pressureFactor(kind: PenKind, pressure: number): number {
@@ -167,7 +186,7 @@ function curveNodes(s: LineStroke): Node[] {
 }
 
 /** 線が占める範囲 [左, 上, 右, 下]。いちばん太くなったとき(1.5倍)の半分を余白に含める */
-export function boxOf(s: LineStroke): [number, number, number, number] {
+export function boxOf(s: LineStroke): Box {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of s.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   const m = s.w * 0.75;

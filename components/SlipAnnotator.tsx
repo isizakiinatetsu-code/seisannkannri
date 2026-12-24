@@ -4,14 +4,11 @@ import InkEditor, { type Opened } from '@/components/InkEditor';
 import { askServer, strokesOf, type SavedInk } from '@/lib/inkStore';
 import type { Stroke } from '@/lib/ink';
 import { openPaper } from '@/lib/paper';
-import type { Pens } from '@/lib/pens';
+import { startPens } from '@/lib/pens';
 
 // 納入伝票（写真・PDF）への書き込み。伝票1枚につき1つで、みんなに見える。
 
-const PENS: Pens = {
-  pen: 'ball', ball: { c: '#c0392b', w: 2.8 }, pencil: { c: '#3a3a3a', w: 2.2 }, marker: { c: '#ffe14d', w: 18 },
-  erase: 24, whole: false, recent: [],
-};
+const PENS = startPens({ c: '#c0392b', w: 2.8 });
 
 interface Props {
   slipId: number;

@@ -9,8 +9,9 @@ export interface Area { x: number; y: number; w: number; h: number }
 export interface Drawing { image: Promise<HTMLCanvasElement>; cancel(): void }
 export interface Paper extends Sheet {
   pages: PageBox[];
-  /** 紙の実際の大きさ(mm)。写真は幅210mmとみなす */
+  /** 紙の実際の大きさ(mm)。写真は幅210mmとみなすので、real は false */
   mm: { w: number; h: number }[];
+  real: boolean;
   /** ページの一部分を、論理1 = scale 画素で描く。hold が待ちを返す間（字を書いている間）は続きを描かない */
   draw(page: number, area: Area, scale: number, hold?: () => Promise<void> | null): Drawing;
   close(): void;
@@ -39,6 +40,7 @@ async function openPdf(url: string): Promise<Paper> {
   return {
     ...layPages(sizes, W),
     mm: sizes.map((s) => ({ w: mm(s.w), h: mm(s.h) })),
+    real: true,
     draw(i, area, scale, hold) {
       const { canvas, ctx } = blank(area, scale);
       const viewport = pages[i].getViewport({ scale: (scale * W) / sizes[i].w, offsetX: -area.x * scale, offsetY: -area.y * scale });
@@ -59,9 +61,10 @@ async function openImage(url: string): Promise<Paper> {
   });
   const size = { w: img.naturalWidth || W, h: img.naturalHeight || W };
   const k = size.w / W;
-  return drawnPaper(layPages([size], W), { w: 210, h: (210 * size.h) / size.w }, (ctx, area) => {
+  const paper = drawnPaper(layPages([size], W), { w: 210, h: (210 * size.h) / size.w }, (ctx, area) => {
     ctx.drawImage(img, area.x * k, area.y * k, area.w * k, area.h * k, area.x, area.y, area.w, area.h);
   });
+  return { ...paper, real: false };
 }
 
 /** その場で描ける紙（写真・様式）。paint は論理座標で描く */
@@ -73,6 +76,7 @@ export function drawnPaper(
   return {
     ...sheet,
     mm: [mm],
+    real: true,
     draw(_, area, scale) {
       const { canvas, ctx } = blank(area, scale);
       ctx.setTransform(scale, 0, 0, scale, -area.x * scale, -area.y * scale);
