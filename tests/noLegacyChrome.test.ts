@@ -82,6 +82,7 @@ test('components/DuplicateCheck.tsx: no legacy chrome', () => {
 for (const f of [
   'SideMenu', 'ResourcePanel', 'MediaViewer', 'IfcViewer', 'DxfCadViewer', 'CadLoupe', 'CadCheckNote', 'cadOverlay',
   'InkEditor', 'InkMenu', 'PenBar', 'DocumentAnnotator', 'SlipAnnotator', 'CheckSheetEditor',
+  'NotebookPanel',
 ]) {
   test(`components/${f}.tsx: no legacy chrome`, () => {
     assertNoLegacyChrome(`components/${f}.tsx`);

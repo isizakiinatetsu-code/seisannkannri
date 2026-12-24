@@ -53,7 +53,13 @@ export type IconName =
   | 'trash'
   | 'front'
   | 'back'
-  | 'floors';
+  | 'floors'
+  | 'notebook'
+  | 'pages'
+  | 'page-add'
+  | 'home'
+  | 'more'
+  | 'grip';
 
 export const ICON_PATHS: Record<IconName, string> = {
   calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
@@ -109,6 +115,12 @@ export const ICON_PATHS: Record<IconName, string> = {
   front: '<rect x="9" y="9" width="12" height="12" rx="1.5" fill="currentColor"/><path d="M6 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V6"/>',
   back: '<path d="M18 9h1.5a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 9 19.5V18h7.5a1.5 1.5 0 0 0 1.5-1.5z" fill="currentColor"/><rect x="3" y="3" width="12" height="12" rx="1.5"/>',
   floors: '<path d="M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5"/>',
+  notebook: '<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M9 3v18M5 7.5h4M5 12h4M5 16.5h4M12 8h4M12 12h4"/>',
+  pages: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+  'page-add': '<path d="M13 3H6v18h12V8z"/><path d="M13 3v5h5"/><path d="M12 12v6M9 15h6"/>',
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9.5 20v-6h5v6"/>',
+  more: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
+  grip: '<circle cx="9" cy="6" r="1.3" fill="currentColor"/><circle cx="15" cy="6" r="1.3" fill="currentColor"/><circle cx="9" cy="12" r="1.3" fill="currentColor"/><circle cx="15" cy="12" r="1.3" fill="currentColor"/><circle cx="9" cy="18" r="1.3" fill="currentColor"/><circle cx="15" cy="18" r="1.3" fill="currentColor"/>',
 };
 
 export const ICON_NAMES = Object.keys(ICON_PATHS) as IconName[];

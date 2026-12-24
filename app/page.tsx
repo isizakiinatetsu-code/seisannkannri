@@ -12,6 +12,7 @@ import ContactPanel, { formatContact, formatContactParts } from '@/components/Co
 import SlipGallery from '@/components/SlipGallery';
 import ReceiptGallery from '@/components/ReceiptGallery';
 import ResourcePanel from '@/components/ResourcePanel';
+import NotebookPanel from '@/components/NotebookPanel';
 import SideMenu, { MenuDrawer } from '@/components/SideMenu';
 import { useDeviceSetting } from '@/lib/deviceSetting';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
@@ -19,7 +20,7 @@ import { normalizeName } from '@/lib/textNormalize';
 import Icon from '@/components/Icon';
 import type { IconName } from '@/lib/icons';
 
-type Tab = 'calendar' | 'list' | 'slips' | 'receipts' | 'resources' | 'ifc';
+type Tab = 'calendar' | 'list' | 'slips' | 'receipts' | 'resources' | 'ifc' | 'note';
 
 interface SearchFilters {
   q: string;
@@ -586,6 +587,7 @@ export default function HomePage() {
     { id: 'slips',    icon: 'receipt',  label: '伝票' },
     { id: 'resources', icon: 'inbox',   label: '資料' },
     { id: 'ifc',      icon: 'building', label: 'IFC' },
+    { id: 'note',     icon: 'notebook', label: 'ノート' },
     { id: 'receipts', icon: 'camera',   label: '荷下ろし写真' },
   ];
 
@@ -867,6 +869,10 @@ export default function HomePage() {
                 {/* IFC（物件ごと＋全物件共通のBIM 3Dモデル） */}
                 {tab === 'ifc' && (
                   <ResourcePanel canEdit={canEdit} projectSuggestions={projectOptions} scope="ifc" onBack={goBack} />
+                )}
+                {/* ノート（GoodNotes風・本人だけに見える単体のノート） */}
+                {tab === 'note' && (
+                  <NotebookPanel />
                 )}
                 {/* 荷下ろし写真ギャラリー（降し場所＝工場ごと） */}
                 {tab === 'receipts' && (

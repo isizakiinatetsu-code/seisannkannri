@@ -10,6 +10,7 @@ const REQUIRED = [
   'chevron-left', 'chevron-right', 'menu', 'sort', 'eraser', 'hand', 'redo',
   'ballpen', 'pencil', 'marker', 'stamp', 'printer',
   'lasso', 'shapes', 'text', 'note', 'photo', 'ruler', 'copy', 'trash', 'front', 'back', 'floors',
+  'notebook', 'pages', 'page-add', 'home', 'more', 'grip',
 ];
 
 test('all required icons exist and are non-empty', () => {
