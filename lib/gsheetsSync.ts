@@ -1,5 +1,6 @@
-import { query, run } from '@/lib/db';
-import { prepareAndCollectSheet, SheetCandidate, colorTabsData, markSheetRowDeletedByNo } from '@/lib/gsheetsWrite';
+import { query, transaction } from '@/lib/db';
+import { prepareAndCollectSheet, type SheetCandidate, colorTabsData, markSheetRowDeletedByNo } from '@/lib/gsheetsWrite';
+import { ensureSheetPending, inTurn, pendingIds, writeAllPending } from '@/lib/sheetQueue';
 import { IMPL_START_DATE } from '@/lib/constants';
 
 // スプレッドシート→DB の取り込み処理の本体。
@@ -8,7 +9,13 @@ export type SyncResult =
   | { ok: true; imported: number; updated: number; skipped: number; colored: number; sheetSetup: unknown }
   | { ok: false; reason: string; sheetSetup: unknown };
 
-export async function runGsheetsSync(): Promise<SyncResult> {
+export const runGsheetsSync = (): Promise<SyncResult> => inTurn(sync);
+
+async function sync(): Promise<SyncResult> {
+  await ensureSheetPending();
+  // 前に書けなかったアプリの変更を、シートを読む前に書いておく
+  await writeAllPending(false);
+
   // 運用開始日(2026-07-01)以降のみインポート（それより前の過去データは取り込まない）
   const minDate = IMPL_START_DATE;
 
@@ -53,6 +60,7 @@ export async function runGsheetsSync(): Promise<SyncResult> {
     [minDate],
   )) as unknown as ExRow[];
 
+  const pending = await pendingIds();
   const bySheetNo = new Map<string, ExRow>();
   const byContentFree = new Map<string, ExRow[]>();
   const dbCount = new Map<string, number>();
@@ -86,6 +94,7 @@ export async function runGsheetsSync(): Promise<SyncResult> {
         toRemarkDeleted.push(c.no);
         continue;
       }
+      if (pending.has(String(ex.id))) continue; // アプリの変更がまだシートに届いていない
       if (changedVs(ex, desc)) toUpdate.push({ id: ex.id, fields: desc });
       continue;
     }
@@ -94,7 +103,8 @@ export async function runGsheetsSync(): Promise<SyncResult> {
       const adopt = pool[0];
       adoptedIds.add(adopt.id);
       // シートに（削除印なしで）存在する行なので、DB側が削除済みでも復活させて表示する。
-      toUpdate.push({ id: adopt.id, fields: { ...desc, sheet_no: c.no, deleted: false } });
+      // まだシートに届いていないアプリの変更があれば、番号だけ付けて、内容は次の同期でシートへ書く。
+      toUpdate.push({ id: adopt.id, fields: { ...(pending.has(String(adopt.id)) ? {} : desc), sheet_no: c.no, deleted: false } });
     } else if (!insertedNos.has(c.no)) {
       insertedNos.add(c.no);
       // 当初予定日は取り込み時の予定日。以後シートで日付が動いても、ここは保持され日程変更として検出できる。
@@ -112,7 +122,7 @@ export async function runGsheetsSync(): Promise<SyncResult> {
     for (const [k, list] of groups) {
       const have = dbCount.get(k) ?? 0;
       const need = list.length - have;
-        for (let i = 0; i < need; i++) {
+      for (let i = 0; i < need; i++) {
         const d = descOf(list[i]);
         toInsert.push({ ...d, status: '予定', original_delivery_date: d.delivery_date });
       }
@@ -120,43 +130,51 @@ export async function runGsheetsSync(): Promise<SyncResult> {
   }
 
   // 4) 更新を適用（編集の反映）。fields のキーはコード側で決まる既知列のみ。
-  for (const u of toUpdate) {
-    const vals: unknown[] = [];
-    const sets = Object.keys(u.fields).map((c) => {
-      vals.push(u.fields[c]);
-      return `${c} = $${vals.length}`;
-    });
-    vals.push(u.id);
-    await run(
-      `update deliveries set ${sets.join(', ')}, updated_at = now() where id = $${vals.length}`,
-      vals,
-    );
-    updated++;
-  }
-
-  // 5) 追加を適用。行ごとに列が違う（sheet_noの有無）ので固定列へ正規化し、
-  //    パラメータ上限を避けるため500行ずつに分けて一括INSERTする。
-  const INSERT_COLS = [
-    'delivery_date', 'delivery_time', 'project_name', 'item', 'specification',
-    'vendor', 'unload_location', 'notes', 'status', 'sheet_no', 'original_delivery_date',
-  ];
-  for (let i = 0; i < toInsert.length; i += 500) {
-    const chunk = toInsert.slice(i, i + 500);
-    const vals: unknown[] = [];
-    const rowsSql = chunk.map((r) => {
-      const ph = INSERT_COLS.map((c) => {
-        vals.push(r[c] ?? null);
-        return `$${vals.length}`;
+  //    途中で失敗したら追加(5)もまとめて取り消す（半端に取り込んだ状態を残さない）。
+  await transaction(async (db) => {
+    for (const u of toUpdate) {
+      const vals: unknown[] = [];
+      const sets = Object.keys(u.fields).map((c) => {
+        vals.push(u.fields[c]);
+        return `${c} = $${vals.length}`;
       });
-      return `(${ph.join(', ')})`;
-    });
-    await run(
-      `insert into deliveries (${INSERT_COLS.join(', ')}) values ${rowsSql.join(', ')}`,
-      vals,
-    );
-  }
+      vals.push(u.id);
+      // シートを読んでいる間にアプリで変更された予定は、上書きしない（番号を付けるだけのときは別）
+      const r = await db.query(
+        `update deliveries set ${sets.join(', ')}, updated_at = now() where id = $${vals.length}
+         ${'sheet_no' in u.fields ? '' : 'and id not in (select delivery_id from sheet_pending)'}`,
+        vals,
+      );
+      updated += r.rowCount ?? 0;
+    }
+
+    // 5) 追加を適用。行ごとに列が違う（sheet_noの有無）ので固定列へ正規化し、
+    //    パラメータ上限を避けるため500行ずつに分けて一括INSERTする。
+    const INSERT_COLS = [
+      'delivery_date', 'delivery_time', 'project_name', 'item', 'specification',
+      'vendor', 'unload_location', 'notes', 'status', 'sheet_no', 'original_delivery_date',
+    ];
+    for (let i = 0; i < toInsert.length; i += 500) {
+      const chunk = toInsert.slice(i, i + 500);
+      const vals: unknown[] = [];
+      const rowsSql = chunk.map((r) => {
+        const ph = INSERT_COLS.map((c) => {
+          vals.push(r[c] ?? null);
+          return `$${vals.length}`;
+        });
+        return `(${ph.join(', ')})`;
+      });
+      await db.query(
+        `insert into deliveries (${INSERT_COLS.join(', ')}) values ${rowsSql.join(', ')}`,
+        vals,
+      );
+    }
+  });
   const imported = toInsert.length;
   const skipped = candidates.length - imported - updated;
+
+  // シートに追加できていなかった予定を追加する（上で同じ内容の行が見つかった分は、もう番号が付いている）
+  await writeAllPending(true);
 
   // アプリ削除済みなのにシートに削除印が無い行へ、印を付け直す（削除の取りこぼし防止）。
   for (const no of toRemarkDeleted) {

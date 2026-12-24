@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { one } from '@/lib/db';
 import { requireEditRole, requireUser } from '@/lib/auth';
-import { pushDeliveryToSheetByNo, markSheetRowDeletedByNo, setSheetRowDeliveredByNo } from '@/lib/gsheetsWrite';
+import { markSheetRowDeletedByNo, setSheetRowDeliveredByNo } from '@/lib/gsheetsWrite';
+import { ensureSheetPending, inTurn, NOTE_PENDING, writePending } from '@/lib/sheetQueue';
 import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
 import { fail, jsonOf } from '@/lib/apiError';
 
@@ -13,6 +14,9 @@ const EDITABLE_COLS = new Set([
   'order_number', 'notes', 'status', 'delivered_at', 'slip_image_path',
   'created_by', 'unloaded_by', 'is_partial',
 ]);
+
+// 変わったら、スプレッドシートにも書き戻す項目
+const CONTENT_KEYS = ['delivery_date', 'delivery_time', 'project_name', 'item', 'specification', 'vendor', 'unload_location', 'notes'];
 
 export async function GET(
   req: NextRequest,
@@ -77,8 +81,13 @@ export async function PATCH(
       values.push(expectedUpdatedAt);
       where += ` and date_trunc('milliseconds', updated_at) = $${values.length}::timestamptz`;
     }
+    // 内容が変わり、シートの行に紐付いている（またはこれから追加される）予定なら、同じ命令の中で「まだシートに書いていない」と控える
+    const content = CONTENT_KEYS.some((k) => k in fields);
+    await ensureSheetPending();
     const data = await one(
-      `update deliveries set ${sets.join(', ')} where ${where} returning *`,
+      `with u as (update deliveries set ${sets.join(', ')} where ${where} returning *),
+            p as (${NOTE_PENDING.replace('%s', content ? 'sheet_no is not null or id in (select delivery_id from sheet_pending)' : 'false')})
+       select * from u`,
       values,
     );
 
@@ -95,28 +104,20 @@ export async function PATCH(
       );
     }
 
-    // 内容(日程・物件など)が変わり、かつシートのNoに紐付いている行なら、
-    // スプレッドシートにも書き戻す（同期しても古い内容で重複しないように）。best-effort。
-    const CONTENT_KEYS = ['delivery_date', 'delivery_time', 'project_name', 'item', 'specification', 'vendor', 'unload_location', 'notes'];
-    const row = data as Record<string, unknown>;
-    if (CONTENT_KEYS.some(k => k in fields) && row.sheet_no) {
-      const w = await pushDeliveryToSheetByNo(String(row.sheet_no), {
-        delivery_date: String(row.delivery_date),
-        delivery_time: (row.delivery_time as string) ?? null,
-        project_name: String(row.project_name),
-        item: String(row.item),
-        specification: (row.specification as string) ?? null,
-        vendor: String(row.vendor),
-        unload_location: String(row.unload_location),
-        notes: (row.notes as string) ?? null,
+    // スプレッドシートへの反映は、応答を返した後に行う（同期中でも保存を待たせない）。
+    // 書けなかった内容の変更は控え(sheet_pending)に残り、次の同期で書き直す。
+    const row = data as { sheet_no: string | null; status: string };
+    if (content || ('status' in fields && row.sheet_no)) {
+      after(async () => {
+        try {
+          if (content) await writePending(id);
+          // 納入済み=緑 / 予定=白
+          if ('status' in fields && row.sheet_no) {
+            const c = await inTurn(() => setSheetRowDeliveredByNo(row.sheet_no, row.status === '納入済み'));
+            if (!c.ok) console.warn('sheet color failed:', c.reason);
+          }
+        } catch (e) { console.error(e); }
       });
-      if (!w.ok) console.warn('sheet write-back failed:', w.reason);
-    }
-
-    // ステータスが変わったら、スプレッドシートの該当行を着色する（納入済み=緑 / 予定=白）。best-effort。
-    if ('status' in fields && row.sheet_no) {
-      const c = await setSheetRowDeliveredByNo(String(row.sheet_no), row.status === '納入済み');
-      if (!c.ok) console.warn('sheet color failed:', c.reason);
     }
 
     return NextResponse.json(data);
@@ -144,7 +145,7 @@ export async function DELETE(
     // シートのNoに紐付く行なら、シート側にも「削除」の印をつける（best-effort）
     const sheetNo = (data as Record<string, unknown>).sheet_no;
     if (sheetNo) {
-      const w = await markSheetRowDeletedByNo(String(sheetNo));
+      const w = await inTurn(() => markSheetRowDeletedByNo(String(sheetNo)));
       if (!w.ok) console.warn('sheet delete-mark failed:', w.reason);
     }
 
