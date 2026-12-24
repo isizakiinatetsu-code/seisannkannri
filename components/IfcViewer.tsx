@@ -7,8 +7,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import Icon from '@/components/Icon';
 import IfcFilterPanel, { type Panel } from '@/components/IfcFilterPanel';
+import IfcProgressBar from '@/components/IfcProgressBar';
 import { countOf, describePart, listProducts, visibleParts, type Filter, type PartInfo, type PartTable, type Product } from '@/lib/ifcParts';
-import { boxesOfParts, boxOfAll, createPartState, createPicker, setShown, withPartState, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
+import { boxesOfParts, boxOfAll, createPartState, createPicker, setDone, setShown, withPartState, DONE_COLOR, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
+import { doneParts, type Progress } from '@/lib/progress';
 import { findFloors } from '@/lib/ifcFloors';
 import { createGrid, GRID_LAYER, type GridData } from '@/lib/ifcGrid';
 import { aimBeside, boxCorners, fitDistance, FIRST_VIEW } from '@/lib/fitView';
@@ -21,18 +23,20 @@ import { isCurrent, rebuildState, type PreparedStatus, type RebuildState } from 
 // 見た目は鋼材グレー＋面ごとの陰影。「色分け」でIFCに付いている色に切り替えられる。
 // 部材をタップすると、名前・断面・寸法などを出し、その部材と同じ製品を光らせる。
 // 「階」で選んだ階だけを、「種類と台数」で柱・大梁などや工区を選ぶとその製品だけを、「この製品だけ表示」で1台だけを出す。
+// progress を渡すと【出来高】になり、灰色の建物のうち製作済みの製品に色が付く。
 
 interface Props {
   url: string; // IFCの配信URL（フォールバック用）
   name: string;
   onClose: () => void;
   docId?: number; // 変換済みモデルの問い合わせ用
+  progress?: { project: string; canEdit: boolean }; // 出来高として開く（project は物件フォルダ）
 }
 
 const ALL: Filter = { kind: null, area: null, floor: null };
 interface Solo { lo: number; hi: number; name: string }
 // 読み込んだモデルへの操作（画面のボタンから使う）
-interface Controls3d { show: (f: Filter, solo: Solo | null) => void; grid: (on: boolean) => void; cover: (left: number, top: number) => void }
+interface Controls3d { show: (f: Filter, solo: Solo | null) => void; grid: (on: boolean) => void; cover: (left: number, top: number) => void; done: (flags: Uint8Array | null) => void }
 
 type DoneGroup = { color: number[]; positions: Float32Array; normals: Float32Array; indices: Uint32Array };
 
@@ -47,7 +51,7 @@ function applyLook(looks: Look[], colored: boolean) {
   for (const l of looks) l.mesh.material = colored ? l.color : l.grey;
 }
 
-export default function IfcViewer({ url, name, onClose, docId }: Props) {
+export default function IfcViewer({ url, name, onClose, docId, progress }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const fitRef = useRef<() => void>(() => {});
@@ -61,6 +65,8 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
   // 階・種類・工区の絞り込みと、1台だけの表示（solo が優先）
   const [products, setProducts] = useState<Product[]>([]);
   const [floors, setFloors] = useState<string[]>([]); // 上の階から順
+  const [parts, setParts] = useState<PartTable | null>(null);
+  const [made, setMade] = useState<Progress | null>(null); // 出来高（製作台帳との照合）
   const [filter, setFilter] = useState<Filter>(ALL);
   const [solo, setSolo] = useState<Solo | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -117,6 +123,11 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
     if (list) ro.observe(list);
     return () => ro.disconnect();
   }, [panel, phase]);
+
+  // --- 出来高: 製作済みの製品に色を付ける ---
+  useEffect(() => {
+    if (parts) controls3dRef.current?.done(made && doneParts(parts.p.length, products, made));
+  }, [parts, products, made]);
 
   async function retryConversion() {
     try {
@@ -283,6 +294,7 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
       picker.dispose();
       grid?.dispose();
       state.shown.value.dispose();
+      state.done.value.dispose();
       try { viewHelper.dispose(); } catch { /* ignore */ }
       try { controls.dispose(); } catch { /* ignore */ }
       try { renderer.dispose(); renderer.domElement.remove(); } catch { /* ignore */ }
@@ -359,8 +371,10 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
           },
           grid: three.showGrid,
           cover: three.cover,
+          done: (flags) => setDone(state, flags),
         };
         setProducts(list);
+        setParts(parts ?? null);
         setFloors(levels.names);
         setFilter(ALL);
         setSolo(null);
@@ -447,6 +461,7 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
     };
   }, [useFallback, url]);
 
+  const pickedState = picked?.product && made?.status.get(picked.product.lo);
   const filtered = Object.values(filter).some((v) => v !== null);
   const chip = 'pointer-events-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold shadow-lg';
   const toggle = (on: boolean) => ({ className: `${chip} ${on ? 'text-white' : 'bg-white text-gray-700'}`, style: on ? { background: '#2563eb' } : undefined, 'aria-pressed': on });
@@ -460,14 +475,16 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
     <div className="fixed inset-0 z-[70] flex flex-col" style={{ background: 'var(--bg-app, #f3f4f6)' }}>
       <div className="flex-shrink-0 bg-white border-b px-3 py-2 flex items-center gap-2">
         <button onClick={onClose} className={btn}><Icon name="chevron-left" size={16} /> 戻る</button>
-        <span className="font-bold text-sm text-gray-800 truncate">{name}</span>
+        <span className="font-bold text-sm text-gray-800 truncate">{progress && '【出来高】'}{name}</span>
         <span className="text-[11px] text-gray-400 hidden sm:inline whitespace-nowrap">3Dモデル</span>
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-          <button className={btn} onClick={toggleColor} disabled={phase !== 'done'} aria-pressed={colored}>{colored ? 'グレー表示' : '色分け'}</button>
+          {!progress && <button className={btn} onClick={toggleColor} disabled={phase !== 'done'} aria-pressed={colored}>{colored ? 'グレー表示' : '色分け'}</button>}
           <button className={btn} onClick={() => fitRef.current()} disabled={phase !== 'done'}>全体表示</button>
           <a href={url} download={name} className={btn} title="保存"><Icon name="download" size={15} /><span className="hidden sm:inline">保存</span></a>
         </div>
       </div>
+
+      {progress && <IfcProgressBar {...progress} parts={parts} products={products} filter={filter} onResult={setMade} />}
 
       <div className="flex-1 relative min-h-0" style={{ background: '#2b3139' }}>
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />
@@ -514,6 +531,12 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
               <div className="text-xs text-gray-600">
                 {useFallback ? 'この端末で直接開いたモデルでは、部材情報を表示できません。'
                   : '部材情報つきのモデルをサーバーで作っています。IFCの入れ直しは不要です。進み具合は左上に出ます。'}
+              </div>
+            )}
+            {progress && made && picked.product && (
+              <div className="flex items-center gap-1.5 text-sm font-bold">
+                <span className="w-2.5 h-2.5 rounded-sm" style={{ background: pickedState?.state === 'done' ? DONE_COLOR : '#939ba4' }} />
+                {pickedState?.state === 'done' ? `製作済み${pickedState.date && `（${pickedState.date.replaceAll('-', '/')}）`}` : pickedState ? '保留中' : '未製作'}
               </div>
             )}
             {!solo && (picked.product || picked.floor) && (

@@ -3,25 +3,31 @@
 // 頂点に付いている部材番号 _PART（three.js では小文字の _part）をシェーダーで使う。
 import * as THREE from 'three';
 
-/** 光らせる部材（sel）と、同じ製品の範囲（lo〜hi）、出す部材の表（shown）。番号は PartTable の行の位置。 */
+/** 光らせる部材（sel）と、同じ製品の範囲（lo〜hi）、出す部材の表（shown）、製作済みの部材の表（done）。番号は PartTable の行の位置。 */
 export interface PartState {
   sel: { value: number }; lo: { value: number }; hi: { value: number };
   shown: { value: THREE.DataTexture };
+  done: { value: THREE.DataTexture };
 }
 
-/** 1=出す / 0=隠す を部材の番号順に並べた画像。シェーダーから番号で引く。null はすべて出す。 */
-function shownTexture(flags: Uint8Array | null): THREE.DataTexture {
+/** 部材の番号順に 1 / 0 を並べた画像。シェーダーから番号で引く。載っていない番号は rest とみなす。 */
+function flagTexture(flags: Uint8Array | null, rest: 0 | 1): THREE.DataTexture {
   const size = Math.max(1, Math.ceil(Math.sqrt(flags?.length ?? 1)));
-  const data = new Uint8Array(size * size).fill(255);
+  const data = new Uint8Array(size * size).fill(rest * 255);
   flags?.forEach((v, i) => { data[i] = v ? 255 : 0; });
   const tex = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.UnsignedByteType);
   tex.needsUpdate = true;
   return tex;
 }
-export const createPartState = (): PartState => ({ sel: { value: -1 }, lo: { value: 0 }, hi: { value: -1 }, shown: { value: shownTexture(null) } });
+export const createPartState = (): PartState => ({ sel: { value: -1 }, lo: { value: 0 }, hi: { value: -1 }, shown: { value: flagTexture(null, 1) }, done: { value: flagTexture(null, 0) } });
 export function setShown(state: PartState, flags: Uint8Array) {
   state.shown.value.dispose();
-  state.shown.value = shownTexture(flags);
+  state.shown.value = flagTexture(flags, 1);
+}
+/** 製作済みの部材に色を付ける（null はすべて元の色） */
+export function setDone(state: PartState, flags: Uint8Array | null) {
+  state.done.value.dispose();
+  state.done.value = flagTexture(flags, 0);
 }
 
 // 隠す部材は、全頂点を画面の外の同じ1点に集めて描かれなくする（三角形は部材をまたがない）
@@ -33,16 +39,19 @@ const HIDE = `{
 
 export const SELECTED_COLOR = '#ff7a1a';
 export const PRODUCT_COLOR = '#ffd766';
+export const DONE_COLOR = '#2fa866';
 const glsl = (hex: string) => { const c = new THREE.Color(hex); return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; };
 
 export function withPartState<M extends THREE.Material>(material: M, h: PartState): M {
   material.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { uSel: h.sel, uLo: h.lo, uHi: h.hi, uShown: h.shown });
-    sh.vertexShader = `${HIDE_HEAD}varying float vPart;\n`
-      + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = _part;')
+    Object.assign(sh.uniforms, { uSel: h.sel, uLo: h.lo, uHi: h.hi, uShown: h.shown, uDone: h.done });
+    sh.vertexShader = `${HIDE_HEAD}uniform sampler2D uDone;\nvarying float vPart;\nvarying float vDone;\n`
+      + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\nvPart = _part;
+{ int id = int(_part + 0.5), w = textureSize(uDone, 0).x; vDone = id < w * w ? texelFetch(uDone, ivec2(id % w, id / w), 0).r : 0.0; }`)
         .replace('#include <project_vertex>', `#include <project_vertex>\n${HIDE}`);
-    sh.fragmentShader = 'uniform float uSel;\nuniform float uLo;\nuniform float uHi;\nvarying float vPart;\n'
+    sh.fragmentShader = 'uniform float uSel;\nuniform float uLo;\nuniform float uHi;\nvarying float vPart;\nvarying float vDone;\n'
       + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+if (vDone > 0.5) diffuseColor.rgb = ${glsl(DONE_COLOR)};
 if (abs(vPart - uSel) < 0.5) diffuseColor.rgb = ${glsl(SELECTED_COLOR)};
 else if (vPart > uLo - 0.5 && vPart < uHi + 0.5) diffuseColor.rgb = ${glsl(PRODUCT_COLOR)};`);
   };

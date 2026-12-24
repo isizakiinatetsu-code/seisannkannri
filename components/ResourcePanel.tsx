@@ -8,6 +8,7 @@ import DocumentAnnotator from '@/components/DocumentAnnotator';
 import { useDeviceSetting } from '@/lib/deviceSetting';
 import { SORTS, latest, sortItems, sortKeyOr, type SortKey } from '@/lib/docSort';
 import { formatDateTimeJst } from '@/lib/format';
+import { DONE_COLOR } from '@/lib/ifcPick';
 
 // 「資料」タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
 // 「フォルダ」が並び、フォルダを開くとその物件の関連資料が出てくる。
@@ -36,6 +37,7 @@ interface Folder {
 const COMMON = '__common__'; // 共通フォルダのキー
 const labelOf = (key: string) => (key === COMMON ? '全物件共通' : key);
 const isPreviewable = (kind: string) => kind === 'jpg' || kind === 'png' || kind === 'pdf' || kind === 'dxf' || kind === 'ifc';
+const newestOf = (docs: Doc[]) => docs.reduce<Doc | null>((a, d) => (!a || d.created_at > a.created_at ? d : a), null);
 const sameProj = (a: string | null, b: string | null) => (a ?? '') === (b ?? '');
 // 物件の一覧は名前で探すので名前順、フォルダの中は新しい物が分かるよう新しい順を最初の並びにする
 const rootSortOf = sortKeyOr('name');
@@ -85,6 +87,7 @@ export default function ResourcePanel({
   const [rootSort, setRootSort] = useDeviceSetting('docRootSort', rootSortOf);
   const [fileSort, setFileSort] = useDeviceSetting('docSort', fileSortOf);
   const [viewDoc, setViewDoc] = useState<Doc | null>(null);
+  const [progressDoc, setProgressDoc] = useState<Doc | null>(null); // 【出来高】で開いているIFC
   const [annotateDoc, setAnnotateDoc] = useState<Doc | null>(null); // 資料への「自分用の書き込み」中の資料
 
   // 選択削除
@@ -120,7 +123,7 @@ export default function ResourcePanel({
     };
   }, []);
 
-  async function load() {
+  async function load(): Promise<Doc[] | null> {
     try {
       const [dRes, fRes] = await Promise.all([
         fetch('/api/documents', { cache: 'no-store' }),
@@ -132,9 +135,12 @@ export default function ResourcePanel({
         setDocs(dData);
         setFolders(Array.isArray(fData) ? fData : []);
         setError(false);
-      } else setError(true);
+        return dData;
+      }
+      setError(true);
     } catch { setError(true); }
     finally { setLoading(false); }
+    return null;
   }
   // このパネルは scope（資料/IFC）ごとに別インスタンスで、scope は固定。初回マウント時に読み込む。
   // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps
@@ -207,6 +213,14 @@ export default function ResourcePanel({
       currentFiles: sortItems(currentFiles, fileSort, d => ({ name: d.file_name, at: d.created_at, kind: d.kind })),
     };
   }, [folders, docsInScope, openFolder, proj, subPath, fileSort]);
+
+  // 【出来高】: 物件フォルダにIFCがあれば自動で1つ出る。いつも、いちばん新しく追加されたIFCを使う
+  const newest = scope === 'ifc' && subPath === '' ? newestOf(docsInScope) : null;
+  async function openProgress() {
+    // ほかの人が追加した分も含めるため、開くときに一覧を取り直す
+    const fresh = await load();
+    setProgressDoc(newestOf((fresh ?? []).filter(d => cfg.match(d.kind) && sameProj(d.project_name, proj))) ?? newest);
+  }
 
   const crumbs = subPath ? subPath.split('/') : [];
 
@@ -334,8 +348,9 @@ export default function ResourcePanel({
   }
 
   // ドラッグ＆ドロップでアップロード
+  // 【出来高】を開いている間のドロップは製作台帳なので、ここでは受け取らない（資料として登録しない）
   function onDragOverRoot(e: React.DragEvent) {
-    if (!canEdit) return;
+    if (!canEdit || progressDoc) return;
     if (Array.from(e.dataTransfer.types).includes('Files')) {
       e.preventDefault();
       setDragOver(true);
@@ -347,7 +362,7 @@ export default function ResourcePanel({
   function onDropRoot(e: React.DragEvent) {
     e.preventDefault();
     setDragOver(false);
-    if (!canEdit) return;
+    if (!canEdit || progressDoc) return;
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
     if (openFolder == null) {
@@ -534,6 +549,16 @@ export default function ResourcePanel({
         ) : (
           // フォルダの中（小分類フォルダ＋資料）
           <div className="flex flex-col gap-4">
+            {newest && (
+              <button onClick={openProgress} className="flex items-center gap-3 p-3 rounded-xl border border-gray-200 bg-white hover:bg-blue-50 text-left w-full sm:max-w-md">
+                <span className="w-11 h-11 rounded-lg flex items-center justify-center text-white flex-shrink-0" style={{ background: DONE_COLOR }}><Icon name="factory" size={24} /></span>
+                <span className="min-w-0">
+                  <span className="block font-bold text-sm text-gray-800">【出来高】</span>
+                  <span className="block text-xs text-gray-600 break-all">製作済みの製品に色を付けて表示</span>
+                  <span className="block text-[11px] text-gray-500 break-all">最新のIFC：{newest.file_name}（{formatDateTimeJst(newest.created_at)}）</span>
+                </span>
+              </button>
+            )}
             {childFolders.length > 0 && (
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-x-3 gap-y-5">
                 {childFolders.map(c => (
@@ -579,6 +604,14 @@ export default function ResourcePanel({
           </div>
         )}
       </div>
+
+      {progressDoc && (
+        <IfcViewer
+          url={progressDoc.file_path} name={progressDoc.file_name} docId={progressDoc.id}
+          progress={{ project: progressDoc.project_name ?? '', canEdit }}
+          onClose={() => setProgressDoc(null)}
+        />
+      )}
 
       {viewDoc && (
         viewDoc.kind === 'dxf' ? (
