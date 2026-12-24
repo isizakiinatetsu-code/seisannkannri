@@ -485,7 +485,7 @@ export default function ResourcePanel({
       {/* 選択（フォルダの中だけ）と並び順 */}
       {!loading && !error && !empty && (
         <div className="flex-shrink-0 px-4 py-1.5 bg-gray-50 border-b flex items-center gap-2 flex-wrap text-sm">
-          {openFolder == null && <span className="text-xs text-gray-500">日時は、中に最後に追加された日時です</span>}
+          {scope === 'docs' && openFolder == null && <span className="text-xs text-gray-500">日時は、中に最後に追加された日時です</span>}
           {canEdit && currentFiles.length > 0 && (!selectMode ? (
             <button onClick={() => setSelectMode(true)} className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-gray-300 text-gray-700 bg-white">選択</button>
           ) : (
