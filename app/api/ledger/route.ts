@@ -3,6 +3,7 @@ import { one, query, run } from '@/lib/db';
 import { getCurrentUser, requireEditRole, requireUser } from '@/lib/auth';
 import { ensureLedgerSchema } from '@/lib/ledgerSchema';
 import { LedgerError, parseLedger, type Ledger, type LedgerRow } from '@/lib/ledger';
+import { fail, formOf, jsonOf } from '@/lib/apiError';
 
 // 出来高: 製作台帳（Excel）の取り込みと、物件ごとの読み出し。
 // GET ?project=物件フォルダ : ログイン必須。対応する台帳の行を返す。対応がまだ無ければ、選ぶために全物件の行を返す。
@@ -13,8 +14,7 @@ const MAX_SIZE = 30 * 1024 * 1024;
 
 const failed = (e: unknown) => {
   if (e instanceof LedgerError) return NextResponse.json({ error: e.message }, { status: 400 });
-  console.error(e);
-  return NextResponse.json({ error: '製作台帳の処理に失敗しました' }, { status: 500 });
+  return fail(e, '製作台帳の処理に失敗しました');
 };
 
 export async function GET(req: NextRequest) {
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   try {
-    const file = (await req.formData()).get('file');
+    const file = (await formOf(req)).get('file');
     if (!(file instanceof File)) return NextResponse.json({ error: 'ファイルがありません' }, { status: 400 });
     if (file.size > MAX_SIZE) return NextResponse.json({ error: 'ファイルが大きすぎます（最大30MB）' }, { status: 400 });
     const ledger = parseLedger(new Uint8Array(await file.arrayBuffer()));
@@ -61,7 +61,7 @@ export async function PUT(req: NextRequest) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   try {
-    const { project, name } = await req.json().catch(() => ({}));
+    const { project, name } = await jsonOf(req).catch(() => ({}));
     if (typeof project !== 'string' || typeof name !== 'string') return NextResponse.json({ error: '指定が不正です' }, { status: 400 });
     await ensureLedgerSchema();
     const n = await run(

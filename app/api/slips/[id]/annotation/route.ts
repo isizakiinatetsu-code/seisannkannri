@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { one } from '@/lib/db';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureSlipAnnotationSchema } from '@/lib/slipAnnotationSchema';
+import { fail, jsonOf } from '@/lib/apiError';
 
 // 納入伝票（原本）への手書き書き込みを取得・保存する。伝票1枚につき1レコード。
 // GET: ログイン必須。伝票の情報（画像パス等）＋保存済みの手書きを返す。
@@ -37,8 +38,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     );
     return NextResponse.json({ slip, annotation });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -48,7 +48,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params;
   if (!/^\d+$/.test(id)) return NextResponse.json({ error: '伝票が見つかりません' }, { status: 404 });
   try {
-    const body = (await req.json()) as { strokes?: unknown };
+    const body = (await jsonOf(req)) as { strokes?: unknown };
     if (!Array.isArray(body.strokes)) {
       return NextResponse.json({ error: '手書きデータが不正です' }, { status: 400 });
     }
@@ -76,7 +76,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     );
     return NextResponse.json({ annotation: saved });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }

@@ -16,10 +16,11 @@ interface Answer {
   all?: Ledger;
 }
 
-export default function IfcProgressBar({ project, canEdit, parts, products, filter, onResult }: {
+export default function IfcProgressBar({ project, canEdit, parts, loaded, products, filter, onResult }: {
   project: string; // 物件フォルダ（'' = 全物件共通）
   canEdit: boolean;
   parts: PartTable | null; // 3Dモデルを読み終えるまで null
+  loaded: boolean; // 3Dモデルを読み終えた。それでも parts が無いのは、部材の情報が無いモデル
   products: Product[];
   filter: Filter;
   onResult: (p: Progress | null) => void;
@@ -124,6 +125,7 @@ export default function IfcProgressBar({ project, canEdit, parts, products, filt
             {count.held > 0 && <span className="text-xs text-gray-600 tabular-nums">保留中 {n(count.held)}台</span>}
           </div>
         )}
+        {loaded && !parts && <span className="text-gray-600">この3Dモデルには部材の情報が無いため、出来高を出せません</span>}
         {parts && answer && !rows && (
           <span className="text-gray-600">
             {!answer.names.length ? (canEdit ? '製作台帳のExcelを、この画面にドロップしてください' : '製作台帳がまだ登録されていません')

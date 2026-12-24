@@ -5,11 +5,11 @@ import { hashPassword } from '@/lib/password';
 import { signToken } from '@/lib/session';
 import { ensureAuthSchema } from '@/lib/authSchema';
 import { SESSION_MAX_AGE_SEC, MIN_PASSWORD_LEN } from '@/lib/authConfig';
+import { jsonOf } from '@/lib/apiError';
 
 export async function POST(req: NextRequest) {
   await ensureAuthSchema();
-  const { token, newPassword } = await req
-    .json()
+  const { token, newPassword } = await jsonOf(req)
     .catch(() => ({ token: undefined, newPassword: undefined }));
 
   if (typeof token !== 'string' || typeof newPassword !== 'string') {

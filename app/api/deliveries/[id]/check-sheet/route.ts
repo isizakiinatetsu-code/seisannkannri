@@ -3,6 +3,7 @@ import { one } from '@/lib/db';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureCheckSheetSchema } from '@/lib/checkSheetSchema';
 import { formTypeForItem, isCheckFormType } from '@/lib/checkSheet';
+import { fail, jsonOf } from '@/lib/apiError';
 
 // 1予定の材料入荷チェックシート（手書きストローク）を取得・保存する。
 // GET: ログイン必須。保存済みシート＋品目から推奨する様式を返す。
@@ -32,8 +33,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       item: delivery.item,
     });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -43,7 +43,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params;
   if (!/^\d+$/.test(id)) return NextResponse.json({ error: '予定が見つかりません' }, { status: 404 });
   try {
-    const body = (await req.json()) as { form_type?: unknown; strokes?: unknown };
+    const body = (await jsonOf(req)) as { form_type?: unknown; strokes?: unknown };
     if (!isCheckFormType(body.form_type)) {
       return NextResponse.json({ error: '様式が不正です' }, { status: 400 });
     }
@@ -75,7 +75,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     );
     return NextResponse.json({ sheet: saved });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }

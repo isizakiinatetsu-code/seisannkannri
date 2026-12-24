@@ -1,7 +1,10 @@
 // アプリの本物のコード（proxy.ts や app/**/route.ts）を node のテストから読み込めるようにする。
 // Next.js が解決してくれる書き方（'@/lib/x'・拡張子なしの './x'・'next/server'）を node 向けに読み替えるだけ。
 // 使い方: この行を先頭で import し、アプリ側は await import(...) で読み込む。
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { registerHooks } from 'node:module';
+
+globalThis.AsyncLocalStorage ??= AsyncLocalStorage; // Next.js が起動時に用意しているもの
 
 const ROOT = new URL('../../', import.meta.url);
 

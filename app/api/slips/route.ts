@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
+import { fail } from '@/lib/apiError';
 
 // 納入伝票ギャラリー用の一覧API。
 // delivery_slips（予定ごとの添付）を deliveries と結合して、
@@ -88,7 +89,6 @@ export async function GET(req: NextRequest) {
       headers: { 'Cache-Control': 'no-store, max-age=0' },
     });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }

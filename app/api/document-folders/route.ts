@@ -6,6 +6,7 @@ import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema';
 import { ensureLedgerSchema } from '@/lib/ledgerSchema';
 import { checkName } from '@/lib/fileNames';
+import { fail, jsonOf } from '@/lib/apiError';
 
 // 資料の小分類フォルダ（空フォルダも保持できる）の一覧取得・作成。
 // GET : ログイン必須。全フォルダを返す。
@@ -25,8 +26,7 @@ export async function GET(req: NextRequest) {
     );
     return NextResponse.json(rows);
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   try {
-    const body = await req.json().catch(() => ({}));
+    const body = await jsonOf(req).catch(() => ({}));
     const scope = body.scope === 'ifc' ? 'ifc' : 'docs';
 
     // top=true: 大分類フォルダ（物件など）をファイルなしで作成する。
@@ -42,18 +42,18 @@ export async function POST(req: NextRequest) {
     let projectName: string | null;
     let path: string;
     if (body.top === true) {
-      const folderName = (body.name as string | null)?.trim().slice(0, 100) || '';
-      if (!folderName) return NextResponse.json({ error: 'フォルダ名を入力してください' }, { status: 400 });
-      projectName = folderName;
+      const checked = checkName(String(body.name ?? ''), 'project');
+      if ('error' in checked) return NextResponse.json(checked, { status: 400 });
+      projectName = checked.name;
       path = '';
     } else {
-      const rawProject = (body.project_name as string | null)?.trim() || '';
+      const rawProject = String(body.project_name ?? '').trim();
       projectName = rawProject.length > 0 ? rawProject : null;
       const parent = sanitizeSubfolder(body.parent as string | null);
-      const name = sanitizeSubfolder(body.name as string | null); // 1階層ぶんの名前も整える
-      if (!name) return NextResponse.json({ error: 'フォルダ名を入力してください' }, { status: 400 });
-      path = sanitizeSubfolder(parent ? `${parent}/${name}` : name);
-      if (!path) return NextResponse.json({ error: 'フォルダ名が不正です' }, { status: 400 });
+      const checked = checkName(String(body.name ?? ''), 'folder');
+      if ('error' in checked) return NextResponse.json(checked, { status: 400 });
+      if (parent.split('/').length >= 8) return NextResponse.json({ error: 'フォルダは8段までです' }, { status: 400 });
+      path = parent ? `${parent}/${checked.name}` : checked.name;
     }
 
     await ensureDocumentsSchema();
@@ -69,8 +69,7 @@ export async function POST(req: NextRequest) {
     // 既に同名フォルダがある場合も成功扱い（on conflict で row は null）
     return NextResponse.json(row ?? { ok: true, existed: true });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -80,7 +79,7 @@ export async function PATCH(req: NextRequest) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   try {
-    const body = await req.json().catch(() => ({}));
+    const body = await jsonOf(req).catch(() => ({}));
     const scope = body?.scope === 'ifc' ? 'ifc' : 'docs';
     const project = String(body?.project_name ?? '').trim(), path = sanitizeSubfolder(String(body?.path ?? ''));
     if (!path && !project) return NextResponse.json({ error: 'このフォルダの名前は変えられません' }, { status: 400 });
@@ -116,8 +115,7 @@ export async function PATCH(req: NextRequest) {
     });
     return taken ? NextResponse.json({ error: `「${name}」は既にあります。別の名前にしてください` }, { status: 409 }) : NextResponse.json({ name });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: '名前を変えられませんでした' }, { status: 500 });
+    return fail(e, '名前を変えられませんでした');
   }
 }
 
@@ -128,9 +126,9 @@ export async function DELETE(req: NextRequest) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   try {
-    const body = await req.json().catch(() => ({}));
+    const body = await jsonOf(req).catch(() => ({}));
     const scope = body.scope === 'ifc' ? 'ifc' : 'docs';
-    const rawProject = (body.project_name as string | null)?.trim() || '';
+    const rawProject = String(body.project_name ?? '').trim();
     const projectName = rawProject.length > 0 ? rawProject : null;
     const path = sanitizeSubfolder(body.path as string | null);
     // path 空＝物件フォルダ（大分類）ごと削除。物件名が無いと対象が決まらないので不可。
@@ -173,7 +171,6 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ ok: true, removed });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }

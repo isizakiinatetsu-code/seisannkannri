@@ -7,6 +7,7 @@ import DxfCadViewer from '@/components/DxfCadViewer';
 import IfcViewer from '@/components/IfcViewer';
 import DocumentAnnotator from '@/components/DocumentAnnotator';
 import { useDeviceSetting } from '@/lib/deviceSetting';
+import { COMMON, COMMON_LABEL, extOf } from '@/lib/fileNames';
 import { SORTS, latest, sortItems, sortKeyOr, type SortKey } from '@/lib/docSort';
 
 // 「資料」タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
@@ -34,8 +35,7 @@ interface Folder {
   created_at: string;
 }
 
-const COMMON = '__common__'; // 共通フォルダのキー
-const labelOf = (key: string) => (key === COMMON ? '全物件共通' : key);
+const labelOf = (key: string) => (key === COMMON ? COMMON_LABEL : key);
 const newestOf = (docs: Doc[]) => docs.reduce<Doc | null>((a, d) => (!a || d.created_at > a.created_at ? d : a), null);
 const sameProj = (a: string | null, b: string | null) => (a ?? '') === (b ?? '');
 // 物件の一覧は名前で探すので名前順、フォルダの中は新しい物が分かるよう新しい順を最初の並びにする
@@ -257,8 +257,12 @@ export default function ResourcePanel({
     setShowAdd(v => !v);
   }
 
-  async function handleUpload(files: FileList | null) {
-    if (!files || files.length === 0) return;
+  async function handleUpload(list: FileList | null) {
+    if (!list?.length || uploading) return;
+    // このタブで扱わない種類は受け取らない（別のタブに入ってしまい、追加したのに見つからなくなる）
+    const allowed = (name: string) => cfg.accept.split(',').includes(extOf(name).toLowerCase());
+    const files = Array.from(list).filter(f => allowed(f.name));
+    const failed = Array.from(list).filter(f => !allowed(f.name)).map(f => `${f.name}（${cfg.rootLabel}に入れられるのは ${cfg.uploadHint}）`);
     // アップロード先の物件・サブフォルダを決める
     let projectName: string | null;
     let sub = '';
@@ -272,8 +276,7 @@ export default function ResourcePanel({
     try {
       // 1枚が失敗しても残りは続ける。どのファイルが何MBで失敗したかを後でまとめて表示。
       let ok = 0;
-      const failed: string[] = [];
-      for (const file of Array.from(files)) {
+      for (const file of files) {
         try {
           const fd = new FormData();
           fd.append('file', file);
@@ -285,8 +288,8 @@ export default function ResourcePanel({
             throw new Error(d?.error || `HTTP ${res.status}`);
           }
           ok++;
-        } catch {
-          failed.push(`${file.name}（${(file.size / 1024 / 1024).toFixed(1)}MB）`);
+        } catch (e) {
+          failed.push(`${file.name}（${(file.size / 1024 / 1024).toFixed(1)}MB${e instanceof TypeError ? '・通信できませんでした' : e instanceof Error ? `・${e.message}` : ''}）`);
         }
       }
       await load();
@@ -295,6 +298,7 @@ export default function ResourcePanel({
         setShowAdd(false); setAddProject(''); setAddCommon(false);
       } else {
         // 失敗分は画面に残して知らせる（大きいファイルはサイズ上限に当たっている可能性）。
+        setShowAdd(true); // ドロップで追加したときは閉じているので、開いて見せる
         setAddError(`${ok}件を追加しました。${failed.length}件が失敗: ${failed.join('、')}`);
       }
     } finally {
@@ -389,10 +393,13 @@ export default function ResourcePanel({
     } finally { setDeleting(false); }
   }
 
+  // 図面・3D・書き込みなどを上に重ねて開いている間は、下の一覧を操作させない（見えない所で名前の変更や削除が始まるため）
+  const covered = !!(viewDoc || progressDoc || annotateDoc);
+
   // ドラッグ＆ドロップでアップロード
   // 【出来高】を開いている間のドロップは製作台帳なので、ここでは受け取らない（資料として登録しない）
   function onDragOverRoot(e: React.DragEvent) {
-    if (!canEdit || progressDoc) return;
+    if (!canEdit || covered) return;
     if (Array.from(e.dataTransfer.types).includes('Files')) {
       e.preventDefault();
       setDragOver(true);
@@ -404,7 +411,7 @@ export default function ResourcePanel({
   function onDropRoot(e: React.DragEvent) {
     e.preventDefault();
     setDragOver(false);
-    if (!canEdit || progressDoc) return;
+    if (!canEdit || covered) return;
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
     if (openFolder == null) {
@@ -476,7 +483,7 @@ export default function ResourcePanel({
             {openFolder == null ? '大分類フォルダ（物件など）を作成:' : `${labelOf(openFolder)}${subPath ? ` / ${subPath}` : ''} の中に作成:`}
           </span>
           <input autoFocus value={newFolderName} onChange={e => setNewFolderName(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') createFolder(); }}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) createFolder(); }}
             list={openFolder == null ? 'resource-projects-nf' : undefined}
             placeholder={openFolder == null ? '物件名を選ぶ / 自由に入力' : 'フォルダ名（例: 一般図）'} className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-gray-300 text-sm" />
           {openFolder == null && <datalist id="resource-projects-nf">{suggestions.map(p => <option key={p} value={p} />)}</datalist>}
@@ -510,7 +517,7 @@ export default function ResourcePanel({
             <label className="inline-flex items-center gap-1 text-sm font-bold text-white px-3 py-1.5 rounded-lg cursor-pointer" style={{ background: '#0d2c66' }}>
               <Icon name={uploading ? 'spinner' : 'paperclip'} size={15} className={uploading ? 'animate-spin' : ''} />
               {uploading ? 'アップロード中...' : (cfg.multi ? 'ファイルを選ぶ（複数可）' : 'ファイルを選ぶ')}
-              <input type="file" multiple={cfg.multi} accept={cfg.accept} className="hidden" disabled={uploading} onChange={e => handleUpload(e.target.files)} />
+              <input type="file" multiple={cfg.multi} accept={cfg.accept} className="hidden" disabled={uploading} onChange={e => { handleUpload(e.target.files); e.target.value = ''; }} />
             </label>
             <span className="text-xs text-gray-500">{cfg.uploadHint}</span>
           </div>
@@ -537,7 +544,7 @@ export default function ResourcePanel({
       )}
 
       {/* 本体 */}
-      <div className="flex-1 min-h-0 overflow-y-auto bg-white">
+      <div inert={covered} className="flex-1 min-h-0 overflow-y-auto bg-white">
         {loading ? (
           <div className="text-gray-400 flex items-center gap-2 justify-center py-10"><Icon name="spinner" size={24} className="animate-spin" /> 読み込み中...</div>
         ) : error ? (

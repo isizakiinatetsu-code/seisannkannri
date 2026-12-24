@@ -81,7 +81,7 @@ export default function SearchPanel({ filters, onChange, onClose, total, vendors
           type="search"
           value={draft.q}
           onChange={set('q')}
-          onKeyDown={e => { if (e.key === 'Enter') handleSearch(); }}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleSearch(); }}
           placeholder="キーワード（物件・品目・規格・業者・備考など）"
           className="input"
         />

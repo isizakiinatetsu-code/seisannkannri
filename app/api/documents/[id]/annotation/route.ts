@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { one } from '@/lib/db';
 import { requireUser, getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema } from '@/lib/documentsSchema';
+import { fail, jsonOf } from '@/lib/apiError';
 
 // 資料（documents）への「自分用の書き込み」を取得・保存する。
 // ログインユーザーごと・資料1つにつき1レコード（本人だけが見える個人用レイヤー）。
@@ -28,8 +29,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     );
     return NextResponse.json({ annotation });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -39,7 +39,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params;
   if (!/^\d+$/.test(id)) return NextResponse.json({ error: '資料が見つかりません' }, { status: 404 });
   try {
-    const body = (await req.json()) as { strokes?: unknown };
+    const body = (await jsonOf(req)) as { strokes?: unknown };
     if (!Array.isArray(body.strokes)) {
       return NextResponse.json({ error: '書き込みデータが不正です' }, { status: 400 });
     }
@@ -65,7 +65,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     );
     return NextResponse.json({ annotation: saved });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }

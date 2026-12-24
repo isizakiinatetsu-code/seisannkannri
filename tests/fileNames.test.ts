@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkName, extOf, kindLabel, pick, sizeLabel } from '../lib/fileNames.ts';
+import { checkName, cutName, extOf, kindLabel, pick, sizeLabel } from '../lib/fileNames.ts';
 
 test('ファイルの名前: 拡張子は変わらない。消しても付け直す', () => {
   assert.deepEqual(checkName(' W-9 (溶接基準図　9).dxf ', 'file', 'W-8.dxf'), { name: 'W-9 (溶接基準図　9).dxf' });
@@ -30,4 +30,17 @@ test('選び方: クリックは1つ、Ctrlは足し引き、Shiftは範囲', ()
   assert.equal(on(pick(ids, new Set(['a', 'c']), 'a', 'c', { ctrl: true })), 'a');
   assert.equal(on(pick(ids, new Set(['d']), 'd', 'b', { shift: true })), 'bcd');
   assert.equal(on(pick(ids, new Set(), null, 'b', { shift: true })), 'b');
+});
+
+test('「全物件共通」と、その目印は、物件フォルダの名前にできない', () => {
+  assert.ok('error' in checkName('全物件共通', 'project'));
+  assert.ok('error' in checkName(' __common__ ', 'project'));
+  assert.deepEqual(checkName('全物件共通', 'folder'), { name: '全物件共通' });
+});
+
+test('長すぎるファイル名を詰めても、拡張子は残る', () => {
+  assert.equal(cutName('図面.pdf'), '図面.pdf');
+  const cut = cutName(`${'あ'.repeat(300)}.dxf`);
+  assert.equal(cut.length, 200);
+  assert.ok(cut.endsWith('あ.dxf'));
 });

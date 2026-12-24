@@ -3,6 +3,7 @@ import { Delivery } from '@/lib/types';
 import { query } from '@/lib/db';
 import { jstYmd } from '@/lib/dates';
 import { requireUser } from '@/lib/auth';
+import { fail } from '@/lib/apiError';
 
 // 重複候補を返す。判定キー = 納入予定日＋物件名＋品目＋業者名＋内容・規格＋降し場所。
 // （内容・規格や降し場所が違う別便は別物とみなし、重複扱いしない）
@@ -47,7 +48,6 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(dupes, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }

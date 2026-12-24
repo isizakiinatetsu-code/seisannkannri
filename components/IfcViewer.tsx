@@ -486,7 +486,7 @@ export default function IfcViewer({ url, name, onClose, docId, progress }: Props
         </div>
       </div>
 
-      {progress && <IfcProgressBar {...progress} parts={parts} products={products} filter={filter} onResult={setMade} />}
+      {progress && <IfcProgressBar {...progress} parts={parts} loaded={phase === 'done'} products={products} filter={filter} onResult={setMade} />}
 
       <div className="flex-1 relative min-h-0" style={{ background: '#2b3139' }}>
         <div ref={hostRef} className="absolute inset-0" style={{ touchAction: 'none' }} />

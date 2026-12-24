@@ -4,6 +4,7 @@ import { requireUser } from '@/lib/auth';
 import { ensureDocumentsSchema } from '@/lib/documentsSchema';
 import { ensurePrepared, preparingProgress } from '@/lib/prepareQueue';
 import type { PreparedRow } from '@/lib/prepared';
+import { fail } from '@/lib/apiError';
 
 // IFC・DXFを、すぐ開ける形に準備できているか。
 // GET : 開くときと「準備中」の間に問い合わせる。中断されていた準備はここで再開し、順番の先頭に回す。
@@ -12,7 +13,7 @@ async function handle(req: NextRequest, params: Promise<{ id: string }>, retry: 
   const denied = await requireUser(req);
   if (denied) return denied;
   const docId = Number((await params).id);
-  if (!Number.isInteger(docId) || docId <= 0) {
+  if (!Number.isSafeInteger(docId) || docId <= 0) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
   try {
@@ -29,8 +30,7 @@ async function handle(req: NextRequest, params: Promise<{ id: string }>, retry: 
       ...preparingProgress(docId),
     });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 

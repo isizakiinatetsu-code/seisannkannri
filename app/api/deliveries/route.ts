@@ -6,6 +6,7 @@ import { requireEditRole, requireUser } from '@/lib/auth';
 import { appendDeliveryToSheet } from '@/lib/gsheetsWrite';
 import { IMPL_START_DATE } from '@/lib/constants';
 import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
+import { fail, jsonOf } from '@/lib/apiError';
 
 export async function GET(req: NextRequest) {
   try {
@@ -33,8 +34,7 @@ export async function GET(req: NextRequest) {
       headers: { 'Cache-Control': 'no-store, max-age=0' },
     });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   try {
-    const body: DeliveryInput & { force?: boolean } = await req.json();
+    const body: DeliveryInput & { force?: boolean } = await jsonOf(req);
 
     // 前後の空白は重複判定・保存の両方でズレの原因になるため揃える。
     const trim = (v: string | null | undefined) => (typeof v === 'string' ? v.trim() : v);
@@ -128,7 +128,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(inserted, { status: 201 });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }

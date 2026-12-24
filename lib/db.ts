@@ -21,6 +21,8 @@ export function getPool(): Pool {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error('DATABASE_URL が設定されていません');
     pool = new Pool({ connectionString: url });
+    // DBの再起動などで、使っていない接続が切れたとき。受け取り手が無いとアプリごと止まってしまう（次の問い合わせで自動でつなぎ直す）
+    pool.on('error', (e) => console.error('DBとの接続が切れました', e));
   }
   return pool;
 }

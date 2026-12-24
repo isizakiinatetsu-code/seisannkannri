@@ -3,6 +3,7 @@ import { one } from '@/lib/db';
 import { requireEditRole, requireUser } from '@/lib/auth';
 import { pushDeliveryToSheetByNo, markSheetRowDeletedByNo, setSheetRowDeliveredByNo } from '@/lib/gsheetsWrite';
 import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
+import { fail, jsonOf } from '@/lib/apiError';
 
 // PATCH で更新を許可する列（SQLの列名に使うためホワイトリストで固定）。
 // id/created_at/updated_at/deleted/sheet_no/original_delivery_date は専用処理のみで変更する。
@@ -25,8 +26,7 @@ export async function GET(
     if (!data) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     return NextResponse.json(data);
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -38,7 +38,7 @@ export async function PATCH(
   if (denied) return denied;
   try {
     const { id } = await params;
-    const body = await req.json();
+    const body = await jsonOf(req);
 
     // 楽観ロック用：クライアントが読み込んだ時点の updated_at。
     // これと現在の値が食い違えば「別の人が先に更新した」と判断する。
@@ -121,8 +121,7 @@ export async function PATCH(
 
     return NextResponse.json(data);
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -151,7 +150,6 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }

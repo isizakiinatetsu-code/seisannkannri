@@ -69,6 +69,7 @@ export default function HomePage() {
   const [showReschedule, setShowReschedule] = useState(false);
   const [rescheduleFailed, setRescheduleFailed] = useState(false);
   const [allVendors, setAllVendors] = useState<string[]>([]); // 全期間の業者名（入力・検索の選択肢）
+  const [allProjects, setAllProjects] = useState<string[]>([]); // 全期間の物件名（納入日の新しい順）
   const [reschedules, setReschedules] = useState<Delivery[] | null>(null); // 当初予定日から日程が動いた予定
   const [rescheduleLoading, setRescheduleLoading] = useState(false);
   const [todayContact, setTodayContact] = useState<string | null>(null);
@@ -213,13 +214,16 @@ export default function HomePage() {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { loadReschedules(); }, [loadReschedules]);
 
-  // 業者名の選択肢。取れなくても、表示中の予定から作った分で続けられる。
-  useEffect(() => {
-    fetch('/api/deliveries/vendors', { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : []))
-      .then(v => { if (Array.isArray(v)) setAllVendors(v); })
+  // 業者名・物件名の選択肢。取れなくても、表示中の予定から作った分で続けられる。
+  const loadNames = useCallback(() => {
+    const load = (url: string, set: (names: string[]) => void) => fetch(url, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(v => { if (Array.isArray(v)) set(v); })
       .catch(() => {});
+    load('/api/deliveries/vendors', setAllVendors);
+    load('/api/deliveries/projects', setAllProjects);
   }, []);
+  useEffect(() => { loadNames(); }, [loadNames]);
 
   // 実際に取得するクエリ。検索中は条件そのまま、そうでなければ
   // 表示中の月の前後（前月・当月・翌月）だけに絞って軽くする。
@@ -404,7 +408,7 @@ export default function HomePage() {
       // 誤って「他の人が更新」と競合扱いになることがある。
       try {
         const saved = await res.json();
-        if (saved && typeof saved.id === 'number' && saved.updated_at) {
+        if (saved?.id && saved.updated_at) {
           setDeliveries(prev => prev.map(d => d.id === saved.id ? { ...d, ...saved } as Delivery : d));
           setSelectedDelivery(prev => (prev && prev.id === saved.id ? { ...prev, ...saved } as Delivery : prev));
         }
@@ -413,6 +417,8 @@ export default function HomePage() {
     fetchDeliveries(effectiveQuery);
     fetchToday();
     loadOverdue();
+    loadReschedules();
+    loadNames();
   }
 
   async function handleMarkDelivered(id: number) {
@@ -469,9 +475,10 @@ export default function HomePage() {
       });
     }
     // 失敗したときはフォームを開いたままにして、入力内容を失わないようにする
-    if (finalRes.ok) setShowAddForm(false);
-    // 自分が登録した分は「新着お知らせ」に出さないよう、既読時刻を進める
-    markNotificationsSeen();
+    if (finalRes.ok) {
+      setShowAddForm(false);
+      markNotificationsSeen(); // 自分が登録した分は「新着お知らせ」に出さないよう、既読時刻を進める
+    }
     // 発注書PDFが選ばれていれば、できた予定に添付する（本文は finalizeMutation が読むので複製して読む）
     if (finalRes.ok && orderFiles.length) {
       const created = await finalRes.clone().json().catch(() => null) as { id?: number } | null;
@@ -501,7 +508,8 @@ export default function HomePage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }),
     });
-    setEditDelivery(null);
+    // 通信の失敗などで保存できなかったときは、フォームを開いたままにして入力内容を失わないようにする
+    if (res.ok || res.status === 409 || res.status === 404) setEditDelivery(null);
     await finalizeMutation(res, '編集内容を保存できませんでした。');
   }
 
@@ -569,13 +577,15 @@ export default function HomePage() {
   const projectOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const d of deliveries.slice().sort((a, b) => b.delivery_date.localeCompare(a.delivery_date))) {
-      const name = normalizeName(d.project_name);
+    // 表示中の予定だけから作ると、検索した後や別の月を見ているときに、ほかの物件を選べなくなる
+    const shown = deliveries.slice().sort((a, b) => b.delivery_date.localeCompare(a.delivery_date)).map(d => d.project_name);
+    for (const p of [...allProjects, ...shown]) {
+      const name = normalizeName(p);
       if (!name || seen.has(name)) continue;
       seen.add(name); out.push(name);
     }
     return out;
-  }, [deliveries]);
+  }, [allProjects, deliveries]);
 
   const hasFilters = Object.values(filters).some(v => v !== '');
 

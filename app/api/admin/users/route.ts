@@ -5,6 +5,7 @@ import { listUsers, createUser, createInvite, DuplicateError, type AppRole } fro
 import { inviteLink, inviteQrDataUrl, resolveOrigin } from '@/lib/invite';
 import { sendInviteEmail } from '@/lib/email';
 import { INVITE_TTL_SEC } from '@/lib/authConfig';
+import { jsonOf } from '@/lib/apiError';
 
 const ROLES: AppRole[] = ['admin', 'edit', 'view'];
 
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
   const gate = await requireAdminUser(req);
   if ('error' in gate) return gate.error;
 
-  const body = await req.json().catch(() => ({}));
+  const body = await jsonOf(req).catch(() => ({}));
   const loginId = typeof body.loginId === 'string' ? body.loginId.trim() : '';
   const role = body.role as AppRole;
   const email = typeof body.email === 'string' && body.email.trim() ? body.email.trim() : null;

@@ -3,6 +3,7 @@ import { one, query, run } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema } from '@/lib/documentsSchema';
 import { parseMeasure } from '@/lib/cadMeasure';
+import { fail, jsonOf } from '@/lib/apiError';
 
 // DXF図面に残した「自分用の計測」。本人だけが見え、共有の図面（ファイル本体）には反映しない。
 // GET   : 自分の計測の一覧（古い順）
@@ -25,8 +26,7 @@ async function handle(req: NextRequest, { params }: Ctx, fn: (docId: string, use
     if (!doc) return NextResponse.json({ error: '資料が見つかりません' }, { status: 404 });
     return await fn(id, user.id);
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -39,7 +39,7 @@ export const GET = (req: NextRequest, ctx: Ctx) => handle(req, ctx, async (docId
 });
 
 export const POST = (req: NextRequest, ctx: Ctx) => handle(req, ctx, async (docId, userId) => {
-  const measure = parseMeasure(await req.json().catch(() => null));
+  const measure = parseMeasure(await jsonOf(req).catch(() => null));
   if (!measure) return NextResponse.json({ error: '計測データが不正です' }, { status: 400 });
   const saved = await one(
     `insert into document_measures (document_id, user_id, data)

@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
-import { requireEditRole } from '@/lib/auth';
+import { requireEditRole, requireUser } from '@/lib/auth';
 import { runGsheetsSync } from '@/lib/gsheetsSync';
 
 // 大きなシートでは Google API 呼び出しが多く時間がかかるため、実行時間上限を延ばす。
 export const maxDuration = 60;
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await requireUser(req);
+  if (denied) return denied;
   try {
     const spreadsheetId = process.env.GOOGLE_SPREADSHEET_ID;
     const keyJson = process.env.GOOGLE_SERVICE_ACCOUNT_KEY;

@@ -4,7 +4,9 @@ import { saveFile, publicPath, deleteFile, fileSize } from '@/lib/storage';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema';
 import { ensurePrepared } from '@/lib/prepareQueue';
+import { checkName, cutName } from '@/lib/fileNames';
 import type { PreparedRow } from '@/lib/prepared';
+import { fail, formOf } from '@/lib/apiError';
 
 // 「資料」タブ: 物件別/共通の資料(PDF/DXF/JPG等)の一覧取得・アップロード。
 // GET : ログイン必須。全資料を返す（クライアントで物件ごとに束ねる）。
@@ -43,8 +45,7 @@ export async function GET(req: NextRequest) {
     }));
     return NextResponse.json(rows);
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -53,13 +54,15 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
   let savedName: string | null = null;
   try {
-    const formData = await req.formData();
+    const formData = await formOf(req);
     const file = formData.get('file') as File | null;
-    if (!file) return NextResponse.json({ error: 'ファイルがありません' }, { status: 400 });
+    if (!(file instanceof File)) return NextResponse.json({ error: 'ファイルがありません' }, { status: 400 });
 
     // 物件名（空文字・未指定なら共通＝null）
     const rawProject = (formData.get('project_name') as string | null)?.trim() || '';
-    const projectName = rawProject.length > 0 ? rawProject : null;
+    const checked = rawProject ? checkName(rawProject, 'project') : null;
+    if (checked && 'error' in checked) return NextResponse.json(checked, { status: 400 });
+    const projectName = checked?.name ?? null;
     // 小分類フォルダ（'' = フォルダ直下）
     const subfolder = sanitizeSubfolder(formData.get('subfolder') as string | null);
 
@@ -90,7 +93,7 @@ export async function POST(req: NextRequest) {
            values ($1, $2, $3, $4, $5, $6, $7)
          returning id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at,
                    model_path, model_status, file_size::float8 as file_size`,
-        [projectName, file.name.slice(0, 200), publicPath(filename), kind, subfolder, uploadedBy, file.size],
+        [projectName, cutName(file.name), publicPath(filename), kind, subfolder, uploadedBy, file.size],
       );
     } catch (insertError) {
       await deleteFile(filename);
@@ -104,7 +107,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(data);
   } catch (e) {
     if (savedName) await deleteFile(savedName);
-    console.error(e);
-    return NextResponse.json({ error: `アップロードに失敗しました: ${e}` }, { status: 500 });
+    return fail(e, 'アップロードに失敗しました');
   }
 }

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Delivery } from '@/lib/types';
 import { query } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
+import { fail } from '@/lib/apiError';
 
 // 全予定をCSVで書き出す（バックアップ・引き継ぎ用）。
 // ExcelでそのままひらけるようUTF-8 BOM付き。
@@ -64,7 +65,6 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }
