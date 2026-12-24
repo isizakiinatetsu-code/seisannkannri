@@ -9,9 +9,9 @@ import type { Paper } from './paper.ts';
 const DPI = 200;
 const MOST = 10e6; // 1ページの画素数の上限（iPadで表示できなくなるのを防ぐ）
 
-async function pageImage(paper: Paper, strokes: readonly Stroke[], i: number): Promise<HTMLCanvasElement> {
+async function pageImage(paper: Paper, strokes: readonly Stroke[], i: number, want?: number): Promise<HTMLCanvasElement> {
   const page = paper.pages[i];
-  const scale = Math.min(((paper.mm[i].w / 25.4) * DPI) / paper.w, Math.sqrt(MOST / (paper.w * page.h)));
+  const scale = want ?? Math.min(((paper.mm[i].w / 25.4) * DPI) / paper.w, Math.sqrt(MOST / (paper.w * page.h)));
   const base = await paper.draw(i, { x: 0, y: 0, w: paper.w, h: page.h }, scale).image;
   const over = document.createElement('canvas');
   over.width = base.width;
@@ -36,6 +36,24 @@ async function pageImage(paper: Paper, strokes: readonly Stroke[], i: number): P
 
 const toBlob = (canvas: HTMLCanvasElement, type: string): Promise<Blob> =>
   new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('画像を作れませんでした'))), type, 0.95));
+
+/** 1ページ（ふつうは1ページ目）を、小さなJPEG(data URL)にする。一覧の表紙サムネに使う */
+export async function pageThumb(paper: Paper, strokes: readonly Stroke[], i: number, maxW = 360): Promise<string> {
+  await photosReady(strokes);
+  const img = await pageImage(paper, strokes, i, maxW / paper.w);
+  const out = document.createElement('canvas');
+  out.width = img.width;
+  out.height = img.height;
+  const ctx = out.getContext('2d');
+  if (!ctx) throw new Error('画像を作れませんでした');
+  ctx.fillStyle = '#ffffff'; // JPEGは透けないので、白地にしてから重ねる
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(img, 0, 0);
+  img.width = 0;
+  const url = out.toDataURL('image/jpeg', 0.6);
+  out.width = 0;
+  return url;
+}
 
 /** PDFにして保存する。用紙は元の資料と同じ大きさ。margin(mm) は用紙のまわりの余白 */
 export async function savePdf(paper: Paper, strokes: readonly Stroke[], file: string, margin: number, onPage: (page: number) => void): Promise<void> {

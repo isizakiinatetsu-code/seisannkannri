@@ -11,7 +11,7 @@ import { sizeOfPaper, type Ruling } from '@/lib/note';
 import { openNote, type NoteHandle, type NoteState } from '@/lib/noteBook';
 import { importFiles } from '@/lib/noteImport';
 import { notePaper } from '@/lib/notePaper';
-import { printPaper, savePdf } from '@/lib/paperOut';
+import { pageThumb, printPaper, savePdf } from '@/lib/paperOut';
 import { pensOr, startPens, styled, toolOf, type Using } from '@/lib/pens';
 
 // ノートを開いて書く画面。書き味・道具・拡大・PDFは資料や伝票と同じ（lib/inkBoard.ts, components/PenBar.tsx）。
@@ -50,13 +50,35 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
   const files = useRef<HTMLInputElement>(null);
   const using = canEdit ? chosen : 'hand', tip = fresh && !picked ? TIPS[using] : undefined;
 
+  // 一覧に出す表紙サムネ。書いたあと・ページが変わったあとに、1ページ目を小さな画像にして覚えさせる
+  const coverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const coverBusy = useRef(false);
+  const scheduleCoverRef = useRef(() => {});
+  const snapCover = async () => {
+    const h = note.current;
+    if (!board || !h || coverBusy.current) return;
+    const pages = h.state().pages;
+    if (!pages.length) return;
+    coverBusy.current = true;
+    const paper = notePaper(pages);
+    try { h.cover(await pageThumb(paper, board.strokes(), 0)); }
+    catch { /* 表紙は作れなくても困らない */ }
+    finally { paper.close(); coverBusy.current = false; }
+  };
+  const scheduleCover = () => {
+    if (coverTimer.current) clearTimeout(coverTimer.current);
+    coverTimer.current = setTimeout(() => void snapCover(), 3000);
+  };
+  useEffect(() => { scheduleCoverRef.current = scheduleCover; }); // onInk から最新のものを呼べるようにする
+  useEffect(() => () => { if (coverTimer.current) clearTimeout(coverTimer.current); }, []);
+
   const attach = useCallback((root: HTMLDivElement | null) => {
     if (!root) return;
     const made = createInkBoard(root, {
       onState: setBs,
       onStroke: (s) => { setHint(false); setFresh(false); if (s.t === 's') setUsing('pen'); },
       onPick: (p) => { setPicked(p); if (p) setFresh(false); },
-      onInk: () => note.current?.touched(),
+      onInk: () => { note.current?.touched(); scheduleCoverRef.current(); },
     }, canEdit ? optionsSide : undefined, false); // deepUndo=false：ノートの「戻す」は、開いてから書いた分だけ
     setBoard(made);
     return () => { made.destroy(); setBoard(null); setPicked(null); };
@@ -73,6 +95,9 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
     window.addEventListener('pagehide', onLeave);
     return () => { document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', onLeave); unsub(); note.current = null; void h.close(); };
   }, [board, id]);
+
+  // 読み込み直後やページが変わったときも表紙を撮り直す（書かないPDF/写真のノートも1ページ目を表紙にできる）
+  useEffect(() => { if (board && ns.pages.length) scheduleCoverRef.current(); }, [board, ns.pages]);
 
   const tool = useMemo(() => toolOf(using, pens), [using, pens]);
   useEffect(() => { board?.setTool(tool); }, [board, tool]);

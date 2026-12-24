@@ -54,7 +54,7 @@ export default function NotebookPanel() {
 
   const enter = (id: number) => setNotes({ open: open.includes(id) ? open : [...open, id].slice(-TABS_MAX), active: id });
   const pick = (id: number) => setNotes({ open, active: id });
-  const home = () => setNotes({ open, active: null });
+  const home = () => { setNotes({ open, active: null }); void load(); }; // 表紙サムネが変わっているかもしれないので読み直す
   const closeTab = (id: number) => { const next = open.filter((x) => x !== id); setNotes({ open: next, active: active === id ? (next.at(-1) ?? null) : active }); void load(); };
   const label = (id: number) => titles[id] ?? rows?.find((r) => r.id === id)?.title ?? '無題';
 
