@@ -1,8 +1,9 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import NotebookEditor from './NotebookEditor';
 import { RULINGS, sizeOfPaper, type NotebookRow, type Ruling } from '@/lib/note';
+import { importFiles } from '@/lib/noteImport';
 
 // 「ノート」タブ。GoodNotesのように、白紙から書き始められる単体のノート。
 // 見えるのは本人だけ（サーバー側が持ち主のIDで絞る）。閲覧だけの人も自分のノートは作れる。
@@ -32,11 +33,11 @@ export default function NotebookPanel() {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
-  const create = useCallback(async (title: string, ruling: Ruling, wide: boolean) => {
-    const { w, h } = sizeOfPaper(wide);
+  const post = useCallback(async (title: string, pages: object[], files: File[] = []) => {
     const body = new FormData();
     body.set('title', title.trim() || 'ノート');
-    body.set('pages', JSON.stringify([{ kind: ruling, w, h }]));
+    body.set('pages', JSON.stringify(pages));
+    for (const f of files) body.append('file', f);
     const res = await fetch('/api/notebooks', { method: 'POST', body });
     if (!res.ok) { setErr('ノートを作れませんでした'); return; }
     const { id } = await res.json();
@@ -44,6 +45,16 @@ export default function NotebookPanel() {
     await load();
     setOpen(id);
   }, [load]);
+
+  const create = useCallback((title: string, ruling: Ruling, wide: boolean) => {
+    const { w, h } = sizeOfPaper(wide);
+    return post(title, [{ kind: ruling, w, h }]);
+  }, [post]);
+
+  const createFrom = useCallback(async (title: string, list: File[]) => {
+    const { pages, files } = await importFiles(list);
+    await post(title, pages, files);
+  }, [post]);
 
   const rename = useCallback(async (row: NotebookRow) => {
     const title = window.prompt('ノートの名前', row.title || '')?.trim();
@@ -129,18 +140,24 @@ export default function NotebookPanel() {
         </div>
       )}
 
-      {making && <CreateForm onClose={() => setMaking(false)} onCreate={create} />}
+      {making && <CreateForm onClose={() => setMaking(false)} onCreate={create} onCreateFiles={createFrom} />}
     </div>
   );
 }
 
-// 新しいノートを作る小さな窓（名前・用紙・向き）。PDF・写真から作るのは、取り込みの段で足す。
-function CreateForm({ onClose, onCreate }: { onClose: () => void; onCreate: (title: string, ruling: Ruling, wide: boolean) => Promise<void> }) {
+// 新しいノートを作る小さな窓（名前・用紙・向き）。または、PDF・写真を選んで、その中身から作る。
+function CreateForm({ onClose, onCreate, onCreateFiles }: { onClose: () => void; onCreate: (title: string, ruling: Ruling, wide: boolean) => Promise<void>; onCreateFiles: (title: string, files: File[]) => Promise<void> }) {
   const [title, setTitle] = useState('ノート');
   const [ruling, setRuling] = useState<Ruling>('grid');
   const [wide, setWide] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const go = async () => { setBusy(true); try { await onCreate(title, ruling, wide); } finally { setBusy(false); } };
+  const [busy, setBusy] = useState('');
+  const files = useRef<HTMLInputElement>(null);
+  const go = async () => { setBusy('作成中…'); try { await onCreate(title, ruling, wide); } finally { setBusy(''); } };
+  const fromFiles = async (list: File[]) => {
+    if (!list.length) return;
+    setBusy('取り込んでいます…');
+    try { await onCreateFiles(title, list); } catch (e) { alert(e instanceof Error ? e.message : '取り込めませんでした'); } finally { setBusy(''); }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
@@ -175,10 +192,20 @@ function CreateForm({ onClose, onCreate }: { onClose: () => void; onCreate: (tit
           ))}
         </div>
 
-        <div className="flex justify-end gap-2">
+        <button
+          onClick={() => files.current?.click()} disabled={!!busy}
+          className="mb-3 flex w-full items-center justify-center gap-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-60"
+        ><Icon name="document" size={16} /> PDF・写真から作る</button>
+        <input
+          ref={files} type="file" accept="application/pdf,image/*" multiple hidden
+          onChange={(e) => { const list = Array.from(e.target.files ?? []); e.target.value = ''; void fromFiles(list); }}
+        />
+
+        <div className="flex items-center justify-end gap-2">
+          {busy && <span className="mr-auto inline-flex items-center gap-1 text-xs text-gray-500"><Icon name="spinner" size={14} className="animate-spin" /> {busy}</span>}
           <button onClick={onClose} className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100">やめる</button>
-          <button onClick={go} disabled={busy} className="rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-60" style={{ background: '#0d2c66' }}>
-            {busy ? '作成中…' : '作る'}
+          <button onClick={go} disabled={!!busy} className="rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-60" style={{ background: '#0d2c66' }}>
+            {busy === '作成中…' ? '作成中…' : '白紙で作る'}
           </button>
         </div>
       </div>

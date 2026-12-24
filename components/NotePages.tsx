@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Icon from './Icon';
 import { RULINGS, type PageRow, type Ruling } from '@/lib/note';
 
@@ -8,12 +8,13 @@ import { RULINGS, type PageRow, type Ruling } from '@/lib/note';
 
 const KIND: Record<string, string> = { grid: '方眼', ruled: '罫線', plain: '無地', pdf: 'PDF', photo: '写真' };
 
-export default function NotePages({ pages, page, canEdit, onGo, onAdd, onRemove, onClose }: {
+export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFiles, onRemove, onClose }: {
   pages: PageRow[];
   page: number;
   canEdit: boolean;
   onGo: (i: number) => void;
   onAdd: (before: number | null, ruling: Ruling, wide: boolean) => void;
+  onAddFiles: (before: number | null, files: File[]) => void;
   onRemove: (id: number) => void;
   onClose: () => void;
 }) {
@@ -22,12 +23,10 @@ export default function NotePages({ pages, page, canEdit, onGo, onAdd, onRemove,
   const [ruling, setRuling] = useState<Ruling>('grid');
   const [wide, setWide] = useState(here ? here.w > here.h : false);
   const [last, setLast] = useState(true); // 最後に足すか（false なら今のページの次）
+  const files = useRef<HTMLInputElement>(null);
 
-  const add = () => {
-    const before = last ? null : (pages[page + 1]?.id ?? null);
-    onAdd(before, ruling, wide);
-    setAdding(false);
-  };
+  const beforeId = () => (last ? null : (pages[page + 1]?.id ?? null));
+  const add = () => { onAdd(beforeId(), ruling, wide); setAdding(false); };
 
   return (
     <div className="flex h-full w-full flex-col bg-white">
@@ -83,9 +82,17 @@ export default function NotePages({ pages, page, canEdit, onGo, onAdd, onRemove,
                   <button key={o.n} onClick={() => setLast(o.v)} className={`flex-1 rounded-md border px-1 py-1.5 text-xs ${last === o.v ? 'border-transparent text-white' : 'border-gray-300 text-gray-600'}`} style={last === o.v ? { background: '#0d2c66' } : undefined}>{o.n}</button>
                 ))}
               </div>
+              <button
+                onClick={() => files.current?.click()}
+                className="mb-2 flex w-full items-center justify-center gap-1 rounded-md border border-gray-300 px-2 py-1.5 text-xs text-gray-600 hover:bg-gray-100"
+              ><Icon name="document" size={14} /> PDF・写真から取り込む</button>
+              <input
+                ref={files} type="file" accept="application/pdf,image/*" multiple hidden
+                onChange={(e) => { const list = Array.from(e.target.files ?? []); e.target.value = ''; if (list.length) { onAddFiles(beforeId(), list); setAdding(false); } }}
+              />
               <div className="flex gap-1">
                 <button onClick={() => setAdding(false)} className="flex-1 rounded-md px-2 py-1.5 text-xs text-gray-600 hover:bg-gray-100">やめる</button>
-                <button onClick={add} className="flex-1 rounded-md px-2 py-1.5 text-xs font-medium text-white" style={{ background: '#0d2c66' }}>足す</button>
+                <button onClick={add} className="flex-1 rounded-md px-2 py-1.5 text-xs font-medium text-white" style={{ background: '#0d2c66' }}>白紙を足す</button>
               </div>
             </div>
           )}

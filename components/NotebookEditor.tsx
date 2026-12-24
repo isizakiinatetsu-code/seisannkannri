@@ -9,6 +9,7 @@ import { createInkBoard, type BoardState, type InkBoard, type Picked } from '@/l
 import { sendPhoto, type Photo } from '@/lib/inkPhoto';
 import { sizeOfPaper, type Ruling } from '@/lib/note';
 import { openNote, type NoteHandle, type NoteState } from '@/lib/noteBook';
+import { importFiles } from '@/lib/noteImport';
 import { notePaper } from '@/lib/notePaper';
 import { printPaper, savePdf } from '@/lib/paperOut';
 import { pensOr, startPens, styled, toolOf, type Using } from '@/lib/pens';
@@ -140,6 +141,18 @@ export default function NotebookEditor({ id, canEdit = true, onClose }: { id: nu
     const { w, h } = sizeOfPaper(wide);
     void note.current?.addPages(before, [{ kind: ruling, w, h }]);
   };
+  async function addFiles(before: number | null, list: File[]) {
+    if (!list.length || busy) return;
+    setBusy('取り込んでいます…');
+    try {
+      const { pages, files: send } = await importFiles(list);
+      await note.current?.addPages(before, pages, send);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '取り込めませんでした');
+    } finally {
+      setBusy('');
+    }
+  }
   const removePage = (pid: number) => {
     if (ns.pages.length <= 1) return;
     if (!window.confirm('このページを消します。書いた内容も消えます。よろしいですか？')) return;
@@ -198,7 +211,7 @@ export default function NotebookEditor({ id, canEdit = true, onClose }: { id: nu
                 <NotePages
                   pages={ns.pages} page={ns.page} canEdit={canEdit}
                   onGo={(i) => { note.current?.goPage(i); setShowPages(false); }}
-                  onAdd={addPage} onRemove={removePage} onClose={() => setShowPages(false)}
+                  onAdd={addPage} onAddFiles={addFiles} onRemove={removePage} onClose={() => setShowPages(false)}
                 />
               </div>
             </>
