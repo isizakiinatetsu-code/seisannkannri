@@ -62,3 +62,32 @@ test('IFCに階の高さが書いてあれば、その順に並べる（外壁�
   const f = findFloors(walls, at, [['GL', 0], ['2FL', 4.5], ['3FL', 8]]);
   assert.deepEqual([f.names, f.tops], [['塔屋', '2FL', 'GL'], [6.4, 4.5, 0]]);
 });
+
+// ---- 柱の継手（節の切れ目） ----
+// 2階ごとに1節の柱。寸法は実際の軸組図のもの（継手は 3FL+950mm、溶接のすき間 7mm）。1FL を 0 とする
+const joined = table([
+  /* 0 1節 */ [-1, { Data_Floor: '2FL' }], [0, part('本柱', '2FL')], [0, part('仕口単管', '2FL')], [0, part('本柱', '3FL')], [0, part('仕口単管', '3FL')],
+  /* 5 継手までの短い柱 */ [0, part('本柱', '4FL')], /* 6 */ [0, part('エレクションピース', '4FL')], /* 7 */ [0, bolt],
+  /* 8 2節 */ [-1, { Data_Floor: '4FL' }], [8, part('本柱', '4FL')], [8, part('エレクションピース', '4FL')], [8, part('仕口単管', '4FL')], [8, part('本柱', '5FL')], [8, part('仕口単管', '5FL')],
+]);
+const joinedAt = (over: Record<number, [number, number, number?, number?]> = {}) => boxes({
+  1: [-0.5, 3.6], 2: [3.6, 4.2], 3: [4.2, 6.9], 4: [6.9, 7.5], 5: [7.5, 8.65], 6: [8.4, 8.6, 0.4, 0.1], 7: [8.45, 8.5, 0.42, 0.02],
+  9: [8.657, 10.2], 10: [8.7, 8.9, 0.4, 0.1], 11: [10.2, 10.8], 12: [10.8, 13.5], 13: [13.5, 14.1], ...over,
+});
+const floorOf = (at: ReturnType<typeof boxes>) => { const f = findFloors(joined, at); return (i: number) => f.names[f.of[i]]; };
+
+test('柱の継手: 継手から下の短い柱と金物は、下の節の階にする。継手から上は上の階', () => {
+  const at = floorOf(joinedAt());
+  assert.deepEqual([5, 6, 7].map(at), ['3FL', '3FL', '3FL']);
+  assert.deepEqual([9, 10, 11].map(at), ['4FL', '4FL', '4FL']);
+  assert.deepEqual([1, 2, 3, 4, 12, 13].map(at), ['2FL', '2FL', '3FL', '3FL', '5FL', '5FL']); // 継手の無い階は、仕口で分けたまま
+});
+
+test('柱の継手: 上に別の節が載っていない柱は、書かれている階のまま', () => {
+  assert.equal(floorOf(joinedAt({ 9: [8.657, 10.2, 6] }))(5), '4FL'); // 上の節は、離れた場所の柱
+  assert.equal(floorOf(joinedAt({ 9: [9.5, 10.2] }))(5), '4FL'); // 継手にしては離れすぎ
+});
+
+test('柱の継手: 仕口の無い階を通り抜ける長い柱は、短い柱とは見なさない', () => {
+  assert.equal(floorOf(joinedAt({ 5: [7.5, 11], 9: [11.007, 12] }))(5), '4FL');
+});

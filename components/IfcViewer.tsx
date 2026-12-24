@@ -340,9 +340,9 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
           if (i === null) { light(-1, [0, -1]); setPicked(null); return; } // 何もない所をタップしたら解除
           const p = list.find((q) => i >= q.lo && i <= q.hi);
           light(i, p && !alone ? [p.lo, p.hi] : [0, -1]);
-          const info = describePart(parts, i);
+          const floor = levels.names[levels.of[i]], info = describePart(parts, i, floor);
           const mark = info.sections.flatMap((x) => x.rows).find(([k]) => k === '製品符号')?.[1];
-          setPicked({ info, product: p && { lo: p.lo, hi: p.hi, name: mark ? `製品 ${mark}` : '選んだ製品' }, floor: levels.names[levels.of[i]] });
+          setPicked({ info, product: p && { lo: p.lo, hi: p.hi, name: mark ? `製品 ${mark}` : '選んだ製品' }, floor });
         };
         controls3dRef.current = {
           show: (f, s) => {

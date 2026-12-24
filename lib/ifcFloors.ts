@@ -21,6 +21,34 @@ function cellsOf(b: PartBox, room: number): string[] {
   return xs.flatMap((x) => ys.flatMap((y) => zs.map((z) => `${x},${y},${z}`)));
 }
 
+// 継手とみなす上下の柱のすき間（図面では7mm）と、下の仕口から継手までの長さの上限（図面では約1m）（m）
+const ROOT_GAP = 0.1, STUB = 2;
+const HAIR = 0.01; // 仕口の上に載っているかを見るときの、測り方の誤差（m）
+
+/**
+ * 柱の継手（節の切れ目）で階を分ける。下の節のうち、いちばん上の仕口から継手までの短い柱と金物には
+ * 上の階が書かれているが、下の節の柱なので、その仕口の階に直す。継手の無い階は、書かれている階のまま。
+ */
+function splitAtJoints(t: PartTable, boxes: ReadonlyMap<number, PartBox>, of: Int16Array) {
+  const type = column(t, 'Data_ComponentType');
+  const columns: { lo: number; hi: number; shafts: PartBox[]; bottom: number }[] = [];
+  for (const [lo, hi] of productsIn(t)) {
+    const shafts: PartBox[] = [];
+    for (let i = lo; i <= hi; i++) { const b = boxes.get(i); if (b && said(type(i)) === '本柱') shafts.push(b); }
+    if (shafts.length) columns.push({ lo, hi, shafts, bottom: Math.min(...shafts.map((b) => b.min.y)) });
+  }
+  const above = (a: PartBox, b: PartBox) => a.min.x < b.max.x && b.min.x < a.max.x && a.min.z < b.max.z && b.min.z < a.max.z;
+  for (const c of columns) {
+    let core = -1;
+    for (let i = c.lo; i <= c.hi; i++) if (of[i] >= 0 && boxes.has(i) && said(type(i)) === '仕口単管' && (core < 0 || boxes.get(i)!.max.y > boxes.get(core)!.max.y)) core = i;
+    if (core < 0) continue;
+    const from = boxes.get(core)!.max.y, top = c.shafts.reduce((a, b) => (b.max.y > a.max.y ? b : a));
+    if (top.max.y <= from || top.max.y - from > STUB) continue;
+    const joined = columns.some((u) => u !== c && Math.abs(u.bottom - top.max.y) < ROOT_GAP && u.shafts.some((b) => b.min.y === u.bottom && above(b, top)));
+    if (joined) for (let i = c.lo; i <= c.hi; i++) if ((boxes.get(i)?.min.y ?? -Infinity) >= from - HAIR) of[i] = of[core];
+  }
+}
+
 /** heights は、IFCに書かれている階の名前と高さ（以前の版の3Dモデルには無い） */
 export function findFloors(t: PartTable, boxes: ReadonlyMap<number, PartBox>, heights: [string, number][] = []): Floors {
   const written = column(t, 'Data_Floor'), placed = column(t, '@floor'); // @floor は、IFCでその階に置かれているという情報
@@ -31,6 +59,7 @@ export function findFloors(t: PartTable, boxes: ReadonlyMap<number, PartBox>, he
   });
   if (!found.length) return { names: [], tops: [], of };
 
+  splitAtJoints(t, boxes, of);
   const labelled = [...boxes.keys()].filter((i) => of[i] >= 0), lost: [number, number][] = [];
   for (const [lo, hi] of productsIn(t)) {
     const floors = new Set(of.subarray(lo, hi + 1));

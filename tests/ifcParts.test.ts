@@ -152,3 +152,17 @@ test('部材の情報: 階が書かれていない他のソフトのIFCでは、
   const t6 = table([[-1, { '@class': 'IFCBEAM', '@name': 'G1', '@floor': '2F' }]]);
   assert.deepEqual(describePart(t6, 0).sections[1], { title: '場所・製作', rows: [['階', '2F']] });
 });
+
+test('部材の情報: 階を渡せば、書かれている階より優先する（継手の下の短い柱など）', () => {
+  const rows = describePart(t, 1, '3FL').sections.find((x) => x.title === '場所・製作')!.rows;
+  assert.deepEqual(rows[0], ['階', '3FL']);
+});
+
+test('柱の継手: 継手のある階でも、柱は1台と数える', () => {
+  const t7 = table([
+    [-1, asm('1')], [0, on('仕口単管', '3FL')], [0, on('本柱', '4FL')],
+    [-1, asm('1')], [3, on('本柱', '4FL')], [3, on('仕口単管', '4FL')],
+  ]);
+  const { floors: fl, ps } = list(t7, { 1: [6.9, 7.5], 2: [7.5, 8.65], 4: [8.657, 10.2], 5: [10.2, 10.8] });
+  assert.deepEqual(countProducts(ps, f({ kind: '柱' }), fl.names).floors, [['4FL', 1], ['3FL', 1]]);
+});

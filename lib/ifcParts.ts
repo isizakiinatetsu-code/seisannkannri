@@ -66,7 +66,8 @@ const text = (v: string | number | undefined) => (v === undefined ? '' : String(
 /** 書かれている値。「なし」や「-」は、書かれていないのと同じ */
 export const said = (v: string | number | undefined) => { const x = text(v); return x === '-' || x === 'なし' ? '' : x; };
 
-export function describePart(t: PartTable, i: number): PartInfo {
+/** floor は、階の一覧で使っている階（lib/ifcFloors.ts）。書かれている階と違うときは、こちらを出す */
+export function describePart(t: PartTable, i: number, floor?: string): PartInfo {
   const own = propsOf(t, i);
   const g = t.p[i]?.[0] ?? -1;
   const product = g >= 0 ? propsOf(t, g) : null;
@@ -93,6 +94,7 @@ export function describePart(t: PartTable, i: number): PartInfo {
   for (const k of Object.keys(LABEL)) if (!rest.has(k) && product?.has(k)) rest.set(k, product.get(k)!);
   const placed = own.get('@floor') ?? product?.get('@floor');
   if (placed !== undefined && !rest.has('Data_Floor')) rest.set('Data_Floor', placed);
+  if (floor) rest.set('Data_Floor', floor);
   const order = [...Object.keys(LABEL).filter((k) => rest.has(k)), ...[...rest.keys()].filter((k) => !(k in LABEL))];
   for (const k of order) {
     const v = text(num(rest.get(k)!));
