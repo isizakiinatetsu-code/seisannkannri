@@ -5,9 +5,6 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-# dxf-viewer への線種(破線)対応パッチ。postinstall(patch-package)が npm ci 時に適用するため、
-# patches/ を npm ci より前に用意しておく必要がある。
-COPY patches ./patches
 RUN npm ci
 
 # ---- 2. ビルド ----
@@ -37,10 +34,11 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# IFC→GLB 変換は別プロセス(scripts/ifc-to-glb.cjs)で実行する。standalone には
-# このスクリプトと依存(web-ifc node版 / gltf-transform / meshoptimizer)が含まれないため、
-# スクリプト本体と完全な node_modules を同梱する（trimmed版の上に上書き）。
+# 資料の準備(IFC→GLB / DXF→すぐ開ける図面)は別プロセス(scripts/)で実行する。standalone には
+# このスクリプトと依存(web-ifc node版 / gltf-transform / dxf-viewer など)が含まれないため、
+# スクリプト本体・それが使う lib・完全な node_modules を同梱する（trimmed版の上に上書き）。
 COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
+COPY --from=builder --chown=nextjs:nodejs /app/lib ./lib
 COPY --from=deps --chown=nextjs:nodejs /app/node_modules ./node_modules
 
 USER nextjs

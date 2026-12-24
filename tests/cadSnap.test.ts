@@ -1,11 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSnapIndex, isCrowded, nearbyMarks, placePoint, snapAt, undoPoint, type Snap } from '../lib/cadSnap.ts';
+import { isCrowded, nearbyMarks, placePoint, snapAt, snapIndexOf, undoPoint, type Snap } from '../lib/cadSnap.ts';
 import { measureText, type MeasureMode } from '../lib/cadMeasure.ts';
+import { buildDrawing } from '../lib/dxfBuild.ts';
+import { FONT, bytesOf, dxf, ent, type Sheet } from './cad.ts';
 
 const near = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≒ ${b}`);
-const line = (x1: number, y1: number, x2: number, y2: number, more = {}) => ({ type: 'LINE', vertices: [{ x: x1, y: y1 }, { x: x2, y: y2 }], ...more });
-const index = (...entities: object[]) => buildSnapIndex({ entities });
+const line = (x1: number, y1: number, x2: number, y2: number, ...more: (string | number)[]) => ent('LINE', 10, x1, 20, y1, 11, x2, 21, y2, ...more);
+const circle = (x: number, y: number, r: number) => ent('CIRCLE', 10, x, 20, y, 40, r);
+// 画面と同じく、DXF → 準備した図面 → 吸い付く相手 の順に作る
+const indexOf = (sheet: Sheet) => snapIndexOf(buildDrawing(bytesOf(dxf(sheet)), FONT));
+const index = (...body: string[]) => indexOf({ body });
 const at = (ix: ReturnType<typeof index>, x: number, y: number, mode: MeasureMode = 'dist', placed: Snap[] = [], tol = 10) =>
   snapAt(ix, { x, y }, tol, mode, placed)!;
 // 画面と同じ手順で、押した所の並びから点を置く / 測った文字を出す
@@ -38,10 +43,7 @@ test('近くに点が2つあれば、押した所に近いほうを選ぶ', () =
 });
 
 test('円・円弧の中心と、円弧の端に吸い付く', () => {
-  const ix = index(
-    { type: 'CIRCLE', center: { x: 0, y: 0 }, radius: 100 },
-    { type: 'ARC', center: { x: 1000, y: 0 }, radius: 200, startAngle: 0, endAngle: Math.PI / 2 },
-  );
+  const ix = index(circle(0, 0, 100), ent('ARC', 10, 1000, 20, 0, 40, 200, 50, 0, 51, 90));
   assert.equal(at(ix, 3, 3).kind, 'center');
   const e = at(ix, 1203, 4);
   assert.equal(e.kind, 'end'); near(e.x, 1200); near(e.y, 0);
@@ -49,23 +51,18 @@ test('円・円弧の中心と、円弧の端に吸い付く', () => {
 });
 
 test('ブロックの中身は、置かれた位置・倍率・回転・裏返しに合わせる。基準点そのものには吸い付かない', () => {
-  const blocks = { B: { position: { x: 0, y: 0 }, entities: [line(100, 0, 200, 0)] } };
-  const put = (more: object) => buildSnapIndex({ blocks, entities: [{ type: 'INSERT', name: 'B', position: { x: 5000, y: 0 }, ...more }] });
-  const turned = at(put({ xScale: 2, yScale: 2, rotation: 90 }), 5000, 402);
+  const put = (...more: number[]) => indexOf({ blocks: { B: [line(100, 0, 200, 0)] }, body: [ent('INSERT', 2, 'B', 10, 5000, 20, 0, ...more)] });
+  const turned = at(put(41, 2, 42, 2, 50, 90), 5000, 402);
   assert.equal(turned.kind, 'end'); near(turned.x, 5000); near(turned.y, 400);
-  assert.equal(at(put({}), 5000, 0).kind, 'free');
+  assert.equal(at(put(), 5000, 0).kind, 'free');
   // 裏返し（押し出し方向が-Z）は、画面の表示と同じく左右が反対になる
-  near(at(put({ extrusionDirection: { x: 0, y: 0, z: -1 } }), -5203, 0).x, -5200);
+  near(at(put(210, 0, 220, 0, 230, -1), -5203, 0).x, -5200);
 });
 
 test('画面に出ていない図形には吸い付かない（隠した図形・消してある画層）', () => {
-  const layers = { off: { visible: false }, ice: { frozen: true }, on: { visible: true } };
-  const ix = buildSnapIndex({
-    tables: { layer: { layers } },
-    entities: [
-      line(0, 0, 10, 0, { hidden: true }), line(1000, 0, 1010, 0, { layer: 'off' }),
-      line(2000, 0, 2010, 0, { layer: 'ice' }), line(3000, 0, 3010, 0, { layer: 'on' }),
-    ],
+  const ix = indexOf({
+    layers: [['off', 62, -7], ['ice', 62, 7, 70, 1], ['on', 62, 7]],
+    body: [line(0, 0, 10, 0, 60, 1), line(1000, 0, 1010, 0, 8, 'off'), line(2000, 0, 2010, 0, 8, 'ice'), line(3000, 0, 3010, 0, 8, 'on')],
   });
   for (const x of [0, 1000, 2000]) assert.equal(at(ix, x, 0).kind, 'free', `${x}`);
   assert.equal(at(ix, 3000, 0).kind, 'end');
@@ -161,7 +158,7 @@ test('角度: 押した所の近くに別の線との交わりがあっても、
   assert.equal(at(ix, 900, 2, 'angle').kind, 'online');
   assert.equal(measure(ix, 'angle', [900, 2], deg(75, 1200)), '75.0°');
   // 穴の中心どうしの角度も測れる（中心は線より優先）
-  const holes = index({ type: 'CIRCLE', center: { x: 1000, y: 0 }, radius: 11 }, line(980, 0, 1020, 0), line(0, 0, 0, 50), { type: 'CIRCLE', center: { x: 0, y: 500 }, radius: 11 });
+  const holes = index(circle(1000, 0, 11), line(980, 0, 1020, 0), line(0, 0, 0, 50), circle(0, 500, 11));
   assert.equal(measure(holes, 'angle', [1001, 1], [0, 0], [1, 501]), '90.0°');
 });
 
@@ -190,23 +187,50 @@ test('最後の点だけ取り消せる。2本の線で測った角度は、2本
 });
 
 test('円の線の上にも吸い付く。円弧を直線で結んだ所（描かれていない線）には吸い付かない', () => {
-  const ix = index({ type: 'CIRCLE', center: { x: 0, y: 0 }, radius: 100 });
+  const ix = index(circle(0, 0, 100));
   const s = at(ix, 0, 104);
   assert.equal(s.kind, 'online'); near(s.y, 100); assert.equal(s.circle?.r, 100);
-  const arc = index({ type: 'LWPOLYLINE', vertices: [{ x: 0, y: 0, bulge: 1 }, { x: 1000, y: 0 }] });
+  const arc = index(ent('LWPOLYLINE', 90, 2, 70, 0, 10, 0, 20, 0, 42, 1, 10, 1000, 20, 0));
   assert.equal(at(arc, 500, 0).kind, 'free');
   assert.equal(at(arc, 500, -498).kind, 'online');
+  assert.deepEqual([at(arc, 1002, 1).kind, at(arc, 1002, 1).x], ['end', 1000]);
+});
+
+test('円弧は、描かれている側だけを拾う（0°をまたぐ弧も）', () => {
+  const ix = index(ent('ARC', 10, 0, 20, 0, 40, 100, 50, 330, 51, 30));
+  assert.equal(at(ix, 101, 0).circle?.r, 100);
+  assert.equal(at(ix, -101, 0).kind, 'free');
+});
+
+test('ブロックの中の円は、拡大しても半径が分かる。縦横の倍率が違えば楕円なので、半径は出さない', () => {
+  const put = (xs: number, ys: number) => indexOf({ blocks: { B: [circle(2, 0, 1)] }, body: [ent('INSERT', 2, 'B', 10, 100, 20, 50, 41, xs, 42, ys, 50, 90)] }).circles;
+  const [c] = put(5, 5);
+  near(c.x, 100); near(c.y, 60); near(c.r, 5);
+  assert.equal(put(-5, 5).length, 1); // 反転は円のまま
+  assert.equal(put(5, 2).length, 0);
+});
+
+test('長さ0の線があっても、ほかの線に正しく吸い付く', () => {
+  const ix = index(line(500, 5, 500, 5), line(0, 0, 1000, 0));
+  assert.deepEqual([at(ix, 300, 3).kind, at(ix, 300, 3).y], ['online', 0]);
+  assert.equal(at(ix, 501, 6).kind, 'end'); // 点としては押さえられる
+});
+
+test('吸い付く数字は、原本に書かれた数字そのもの', () => {
+  const ix = index(line(0.123457, -7.000001, 252300.000003, 9.1), ent('POINT', 10, 33333.333333, 20, 0.1));
+  const e = at(ix, 252299, 9), p = at(ix, 33333, 0);
+  assert.deepEqual([e.x, e.y, p.x, p.y], [252300.000003, 9.1, 33333.333333, 0.1]);
 });
 
 test('半径: 円の線の近くだけ拾い、何も無ければ点を置かない', () => {
-  const ix = index({ type: 'CIRCLE', center: { x: 0, y: 0 }, radius: 11 });
+  const ix = index(circle(0, 0, 11));
   const s = at(ix, 12, 0, 'radius', [], 2);
   near(s.x, 11); assert.equal(s.circle?.r, 11);
   assert.equal(snapAt(ix, { x: 0, y: 0 }, 2, 'radius'), null);
 });
 
 test('近くにある押さえられる点を並べる（拡大鏡に印を出すため）', () => {
-  const ix = index(line(0, 0, 1000, 0), line(400, -500, 400, 500), { type: 'CIRCLE', center: { x: 420, y: 20 }, radius: 5 });
+  const ix = index(line(0, 0, 1000, 0), line(400, -500, 400, 500), circle(420, 20, 5));
   const m = nearbyMarks(ix, { x: 405, y: 5 }, 60).map((p) => p.kind).sort();
   assert.deepEqual(m, ['center', 'cross']);
 });
@@ -220,7 +244,7 @@ test('長さは、端数があるときだけ小数1桁まで出す', () => {
 test('線がとても多い図面でも、1回の計算が画面の1コマに収まる', () => {
   const many = [];
   for (let i = 0; i < 60000; i++) many.push(line(i % 300, Math.floor(i / 300), (i % 300) + 0.9, Math.floor(i / 300) + 0.3));
-  const ix = buildSnapIndex({ entities: many });
+  const ix = index(...many);
   const t0 = performance.now();
   for (let i = 0; i < 20; i++) snapAt(ix, { x: 100 + i, y: 100 }, 3, 'dist');
   const ms = (performance.now() - t0) / 20;

@@ -1,13 +1,8 @@
-import { measureText, type Measure, type Pt } from '@/lib/cadMeasure';
+import { measureText, type Measure } from '@/lib/cadMeasure';
 import type { Snap, SnapKind } from '@/lib/cadSnap';
+import { PAPER_COLOR, toPx, type Px, type XForm } from '@/lib/cadView';
 
 // 図面の上に重ねて描くもの（計測の線・吸い付いた所の印）。図面全体と拡大鏡の両方で使う。
-
-/** 図面座標 → 画面の画素(CSS px)の変換。ex・ey は1pxあたりの図面座標 */
-export interface XForm { ox: number; oy: number; s0x: number; s0y: number; ex: number; ey: number }
-export interface Px { cx: number; cy: number }
-export const toPx = (f: XForm, p: Pt): Px => ({ cx: (p.x - f.ox - f.s0x) / f.ex, cy: (p.y - f.oy - f.s0y) / f.ey });
-export const toWorld = (f: XForm, p: Px): Pt => ({ x: f.ox + f.s0x + p.cx * f.ex, y: f.oy + f.s0y + p.cy * f.ey });
 
 export const SNAP_NAME: Record<SnapKind, string> = {
   end: '端点', cross: '交点', center: '中心', point: '点', perp: '垂線', online: '線上',
@@ -39,7 +34,7 @@ export function PickedLine({ s, f }: { s: Snap; f: XForm }) {
   const style = { stroke: '#22d3ee', strokeWidth: 3, opacity: 0.75, fill: 'none' };
   if (s.circle) {
     const c = toPx(f, s.circle);
-    return <circle cx={c.cx} cy={c.cy} r={s.circle.r / Math.abs(f.ex)} {...style} />;
+    return <circle cx={c.cx} cy={c.cy} r={s.circle.r * f.k} {...style} />;
   }
   if (!s.line) return null;
   const a = toPx(f, { x: s.line.x1, y: s.line.y1 }), b = toPx(f, { x: s.line.x2, y: s.line.y2 });
@@ -58,7 +53,7 @@ export function MeasureShape({ m, f, color, label }: { m: Measure; f: XForm; col
   let size = 0; // 画面上の大きさ(px)
   if (m.mode === 'radius') {
     if (m.circle && p[0]) {
-      const c = toPx(f, m.circle), rad = m.circle.r / Math.abs(f.ex);
+      const c = toPx(f, m.circle), rad = m.circle.r * f.k;
       shape = (
         <>
           <circle cx={c.cx} cy={c.cy} r={rad} strokeWidth={2} strokeDasharray="6 4" />
@@ -91,7 +86,7 @@ export function MeasureShape({ m, f, color, label }: { m: Measure; f: XForm; col
     <>
       <g stroke={color} fill="none">{shape}</g>
       {text && at && (
-        <text x={at.cx + 6} y={at.cy - 6} fill={color} fontSize={13} fontWeight={700} stroke="#111317" strokeWidth={4} style={{ paintOrder: 'stroke' }}>{text}</text>
+        <text x={at.cx + 6} y={at.cy - 6} fill={color} fontSize={13} fontWeight={700} stroke={PAPER_COLOR} strokeWidth={4} style={{ paintOrder: 'stroke' }}>{text}</text>
       )}
     </>
   );

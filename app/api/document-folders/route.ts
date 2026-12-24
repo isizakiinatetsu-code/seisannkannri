@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { one, query, run } from '@/lib/db';
 import { deleteFile } from '@/lib/storage';
-import { filesOf } from '@/lib/ifcModel';
+import { filesOf } from '@/lib/prepared';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema';
 

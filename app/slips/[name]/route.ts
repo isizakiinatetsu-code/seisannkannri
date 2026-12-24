@@ -23,6 +23,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
   if (!file) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   return new NextResponse(new Uint8Array(file.buffer), {
     status: 200,
-    headers: { ...headers, 'Content-Type': file.contentType },
+    headers: { ...headers, 'Content-Type': file.contentType, ...(file.gzip && { 'Content-Encoding': 'gzip' }) },
   });
 }

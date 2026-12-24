@@ -11,7 +11,7 @@ import { countOf, describePart, listProducts, visibleParts, type Filter, type Pa
 import { boxesOfParts, boxOfParts, createPartState, createPicker, setShown, withPartState, PRODUCT_COLOR, SELECTED_COLOR } from '@/lib/ifcPick';
 import { createGrid, GRID_LAYER, type GridData } from '@/lib/ifcGrid';
 import { boxCorners, fitDistance, FIRST_VIEW } from '@/lib/fitView';
-import { isCurrentModel, rebuildState, type ModelStatus, type RebuildState } from '@/lib/ifcModel';
+import { isCurrent, rebuildState, type PreparedStatus, type RebuildState } from '@/lib/prepared';
 
 // IFC（BIM 3Dモデル）をシステム内で3D表示する。
 // 「事前変換したGLB」を読む（軽量・iPadでも数秒で開く）。まだ無ければサーバーの変換を待つ。
@@ -76,7 +76,7 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
   const waiting = !glbUrl && !useFallback && !failed; // 変換中の待機表示
   // 旧版のモデルを開いている間は、サーバーでの作り直しの様子を案内する
   const [rebuild, setRebuild] = useState<RebuildState | null>(null);
-  const oldModel = !!glbUrl && !isCurrentModel(glbUrl);
+  const oldModel = !!glbUrl && !isCurrent(glbUrl);
   const [phase, setPhase] = useState<'idle' | 'loading' | 'parsing' | 'building' | 'done' | 'error'>('idle');
 
   // --- 変換が終わるのを待つ。中断されていた変換は、この問い合わせでサーバーが再開する ---
@@ -87,7 +87,7 @@ export default function IfcViewer({ url, name, onClose, docId }: Props) {
       try {
         const res = await fetch(`/api/documents/${docId}/status`, { cache: 'no-store' });
         if (!res.ok || stop) return;
-        const j = await res.json() as ModelStatus;
+        const j = await res.json() as PreparedStatus;
         if (stop) return;
         if (glbUrl) { setRebuild(rebuildState(glbUrl, j)); return; }
         if (j.model_status === 'ready' && j.model_path) setGlbUrl(j.model_path);

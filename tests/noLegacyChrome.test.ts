@@ -80,7 +80,7 @@ test('components/DuplicateCheck.tsx: no legacy chrome', () => {
 
 // メニュー・資料・図面・書き込みまわり（2026-12-24 に追加・作り直し）
 for (const f of [
-  'SideMenu', 'ResourcePanel', 'MediaViewer', 'IfcViewer', 'DxfCadViewer', 'CadLoupe', 'cadOverlay',
+  'SideMenu', 'ResourcePanel', 'MediaViewer', 'IfcViewer', 'DxfCadViewer', 'CadLoupe', 'CadCheckNote', 'cadOverlay',
   'InkEditor', 'PenBar', 'DocumentAnnotator', 'SlipAnnotator', 'CheckSheetEditor',
 ]) {
   test(`components/${f}.tsx: no legacy chrome`, () => {

@@ -1,114 +1,28 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DxfViewer as DxfViewerType } from 'dxf-viewer';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Icon from '@/components/Icon';
+import CadCheckNote from '@/components/CadCheckNote';
 import CadLoupe, { type Aim } from '@/components/CadLoupe';
-import { MeasureShape, PickedLine, SNAP_NAME, SnapMark, toPx, type Px, type XForm } from '@/components/cadOverlay';
+import { MeasureShape, PickedLine, SNAP_NAME, SnapMark } from '@/components/cadOverlay';
+import type { CadInfo } from '@/lib/cadDrawing';
 import { MODE_POINTS, angleOf, lengthOf, measureText, mm1, ratioText, slopeOf, type Measure, type MeasureMode } from '@/lib/cadMeasure';
-import { buildSnapIndex, isCrowded, placePoint, snapAt, undoPoint, type Snap, type SnapIndex } from '@/lib/cadSnap';
+import { isCrowded, placePoint, snapAt, snapIndexOf, undoPoint, type Snap, type SnapIndex } from '@/lib/cadSnap';
+import { PAPER_COLOR, openView, toPx, toWorld, type CadView, type Px } from '@/lib/cadView';
 import { useDeviceSetting } from '@/lib/deviceSetting';
+import { loadDrawing, type Step } from '@/lib/loadDrawing';
 
-// DXFを本物のCADビューア（dxf-viewer / WebGL）でシステム内表示する。
+// DXFをシステム内で表示する。原本はサーバーで前もって読み取り・照合してあり(lib/loadDrawing.ts)、ここでは描くだけ。
 // デザインはこのアプリの画像/PDFビューア(MediaViewer)と同じ作法に揃える。
 // - 指のピンチで拡大、1本指のドラッグで移動。PCはホイールで拡大・ドラッグで移動。
 // - 「計測」で 寸法・水平・垂直・半径/直径・角度・勾配 を測れる。押さえる所は拡大鏡で確かめられる。
 // - 測った結果は「図面に残す」で保存でき、次に開いたときも表示される（本人だけに見える）。
-// - 文字・寸法は日本語対応フォント(IPAexゴシック)で表示。文字コードは自動判定。
+// - 画面に描くのも、計測で吸い付くのも、原本と照合した同じ数字を使う。照合の結果は左下に出す。
 
 interface Props {
   docId: number; // 残した計測の保存先
   url: string;
   name: string;
   onClose: () => void;
-}
-
-// 日本語CADのDXFは文字コードが Shift-JIS のことが多く、UTF-8で読むと日本語が化ける。
-// ファイルの $DWGCODEPAGE とバイト列から文字コードを自動判定する。
-function detectEncodingFromBytes(bytes: Uint8Array): string {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 16000)));
-  const m = head.match(/\$DWGCODEPAGE\s*[\r\n]+\s*3\s*[\r\n]+\s*([A-Za-z0-9_-]+)/);
-  if (m) {
-    const cp = m[1].toUpperCase();
-    if (cp.includes('932')) return 'shift_jis';
-    if (cp.includes('936')) return 'gbk';
-    if (cp.includes('949')) return 'euc-kr';
-    if (cp.includes('950')) return 'big5';
-    if (cp.includes('UTF') || cp.includes('65001')) return 'utf-8';
-  }
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return 'utf-8';
-  } catch {
-    return 'shift_jis';
-  }
-}
-
-// ＠フォント(縦書き)のTEXTを、1文字ずつ上から縦に積んだ通常TEXTへ変換する。
-// dxf-viewer は「＠フォント＝縦書き」の約束を解釈できず、横書きのまま回転させて
-// 文字が重なってしまうため、読み込み前に図形化しておく（印鑑の名前など）。
-function transformVerticalText(dxfText: string): string | null {
-  const lines = dxfText.split(/\r\n|\r|\n/);
-  const pairs: [string, string][] = [];
-  for (let i = 0; i + 1 < lines.length; i += 2) pairs.push([lines[i].trim(), lines[i + 1]]);
-
-  // ＠フォントのスタイル名を集める
-  const vStyles = new Set<string>();
-  let inStyle = false, sName: string | null = null, sFont: string | null = null;
-  for (const [c, v] of pairs) {
-    const vt = (v ?? '').trim();
-    if (c === '0') {
-      if (inStyle && sName && sFont && sFont.startsWith('@')) vStyles.add(sName);
-      inStyle = vt === 'STYLE'; sName = null; sFont = null; continue;
-    }
-    if (inStyle) { if (c === '2') sName = vt; if (c === '3') sFont = vt; }
-  }
-  if (vStyles.size === 0) return null;
-
-  const out: [string, string][] = [];
-  let converted = 0, i = 0;
-  while (i < pairs.length) {
-    const [c, v] = pairs[i];
-    if (c === '0' && (v ?? '').trim() === 'TEXT') {
-      let j = i + 1;
-      const raw: [string, string][] = [['0', 'TEXT']];
-      const e: Record<string, string> = {};
-      while (j < pairs.length && pairs[j][0] !== '0') {
-        const [cc, vv] = pairs[j]; raw.push([cc, vv]);
-        if (e[cc] === undefined) e[cc] = vv;
-        j++;
-      }
-      const style = (e['7'] ?? 'STANDARD').trim();
-      if (vStyles.has(style)) {
-        const chars = [...((e['1'] ?? '').trim())];
-        const h = parseFloat(e['40'] ?? '0') || 0;
-        const gh = h * 0.8; // 文字は少し小さく描き、上下に隙間を作る（重なり防止）
-        const ax = parseFloat((e['11'] ?? e['10']) ?? '0') || 0;
-        const ay = parseFloat((e['21'] ?? e['20']) ?? '0') || 0;
-        const layer = e['8'] ?? '0';
-        const color = e['62'];
-        const N = chars.length || 1;
-        for (let k = 0; k < N; k++) {
-          const cy = ay + ((N - 1) / 2 - k) * h; // スロット間隔は元の高さhのまま、先頭文字を上に
-          out.push(['0', 'TEXT'], ['100', 'AcDbEntity'], ['8', layer]);
-          if (color != null) out.push(['62', color]);
-          out.push(['100', 'AcDbText'],
-            ['10', String(ax)], ['20', String(cy)], ['30', '0'],
-            ['40', String(gh)], ['1', chars[k]], ['50', '0'], ['7', 'STANDARD'],
-            ['72', '1'], ['11', String(ax)], ['21', String(cy)], ['31', '0'],
-            ['100', 'AcDbText'], ['73', '2']);
-        }
-        converted++;
-        i = j; continue;
-      }
-      for (const p of raw) out.push(p);
-      i = j; continue;
-    }
-    out.push([c, v]); i++;
-  }
-  if (converted === 0) return null;
-  const serial: string[] = [];
-  for (const [c, v] of out) { serial.push(c); serial.push(v); }
-  return serial.join('\r\n') + '\r\n';
 }
 
 // 計測の種類。hints=次に何を押すかの案内（置いた点数の順）、icon=24x24の線画
@@ -135,6 +49,7 @@ const measureOf = (mode: MeasureMode, points: Snap[]): Measure => {
   return { mode, points: points.map(({ x, y }) => ({ x, y })), circle: c && { x: c.x, y: c.y, r: c.r } };
 };
 const onUnlessOff = (v: unknown) => v !== false;
+const never = () => () => {}; // 見え方の変化を追わないとき
 
 function ModeIcon({ mode, size }: { mode: MeasureMode; size: number }) {
   return (
@@ -155,80 +70,46 @@ function BigValue({ label, value, unit }: { label: string; value: string; unit: 
 
 export default function DxfCadViewer({ docId, url, name, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [cad, setCad] = useState<{ viewer: DxfViewerType; index: SnapIndex } | null>(null); // 読み込みが終わった図面
+  const [cad, setCad] = useState<{ view: CadView; index: SnapIndex; info: CadInfo } | null>(null); // 読み込みが終わった図面
+  const [step, setStep] = useState<Step>({ kind: 'load' }); // 読み込みの途中の様子
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const [mode, setMode] = useState<MeasureMode>('dist');
   const [points, setPoints] = useState<Snap[]>([]);
   const [hover, setHover] = useState<Hover | null>(null); // いま狙っている所
   const [loupeOn, setLoupeOn] = useDeviceSetting('cadLoupe', onUnlessOff);
-  // 現在の表示(拡大・移動)を表すアフィン変換。viewChanged のたびに更新し、描画はこれだけを使う
-  // （描画中にビューアのrefを読まないため、ワールド→画素の変換をstateに持たせる）。
-  const [xform, setXform] = useState<XForm | null>(null);
   // 図面に残した計測（本人だけのもの）
   const [saved, setSaved] = useState<SavedMeasure[]>([]);
   const [savedError, setSavedError] = useState(false);
   const [showSaved, setShowSaved] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const loading = !cad && !error;
   // ネイティブのcanvasリスナーから最新の確定点列/モードを参照するためのミラー（再アタッチ不要にする）
   const pointsRef = useRef<Snap[]>([]);
   const modeRef = useRef<MeasureMode>('dist');
   useEffect(() => { pointsRef.current = points; }, [points]);
   useEffect(() => { modeRef.current = mode; }, [mode]);
 
+  // 図面を読み込んで描く。描く部品(lib/cadView.ts)は、この枠の中に自分の canvas を置く
   useEffect(() => {
-    let alive = true;
-    let viewer: DxfViewerType | null = null;
+    const stop = new AbortController();
+    let view: CadView | null = null;
     (async () => {
-      let blobUrl: string | null = null;
       try {
-        const mod = await import('dxf-viewer');
-        // ファイルを1回だけ取得し、文字コード判定＋縦書き補正を行う
-        const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-        const encoding = detectEncodingFromBytes(bytes);
-        // 縦書き補正は万一失敗しても表示を止めない（元ファイルで読み込む）
-        let fixed: string | null = null;
-        try { fixed = transformVerticalText(new TextDecoder(encoding).decode(bytes)); } catch { fixed = null; }
-        let loadUrl = url, loadEnc = encoding;
-        if (fixed) {
-          blobUrl = URL.createObjectURL(new Blob([fixed], { type: 'text/plain' }));
-          loadUrl = blobUrl; loadEnc = 'utf-8';
-        }
-        if (!alive || !hostRef.current) return;
-        viewer = new mod.DxfViewer(hostRef.current, { autoResize: true, fileEncoding: loadEnc, retainParsedDxf: true });
-        viewer.SetClearColor(0x111317); // 図面は濃色背景の方が線が見やすい
-        // 文字・寸法を表示するため日本語対応フォントを読み込む。失敗しても図形は出す。
-        try {
-          await viewer.Load({ url: loadUrl, fonts: ['/fonts/ipaexg.ttf'] });
-        } catch {
-          if (!alive) { viewer.Destroy(); return; }
-          await viewer.Load({ url: loadUrl, fonts: null });
-        }
-        if (!alive) { viewer.Destroy(); return; }
-        // 計測で吸い付く相手を集める（失敗しても、押した所そのままで測れるようにする）
-        let index: SnapIndex;
-        try { index = buildSnapIndex(viewer.GetDxf()); } catch { index = buildSnapIndex(null); }
-        setCad({ viewer, index });
+        const drawing = await loadDrawing(docId, url, { signal: stop.signal, retry: attempt > 0, say: setStep });
+        if (stop.signal.aborted || !hostRef.current) return;
+        view = openView(hostRef.current, drawing);
+        setCad({ view, index: snapIndexOf(drawing), info: drawing.info });
       } catch (e) {
-        if (alive) setError(`${e}`);
-      } finally {
-        if (blobUrl) URL.revokeObjectURL(blobUrl);
+        if (!stop.signal.aborted) setError(e instanceof Error ? e.message : `${e}`);
       }
     })();
-    return () => {
-      alive = false;
-      if (viewer) { try { viewer.Destroy(); } catch { /* ignore */ } }
-    };
-  }, [url]);
+    return () => { stop.abort(); view?.close(); };
+  }, [docId, url, attempt]);
 
-  function fitView() {
-    if (!cad) return;
-    const v = cad.viewer;
-    const b = v.GetBounds();
-    const o = v.GetOrigin();
-    if (b) v.FitView(b.minX - o.x, b.maxX - o.x, b.minY - o.y, b.maxY - o.y);
+  function openAgain() {
+    setError(null); setStep({ kind: 'load' }); setAttempt((n) => n + 1);
   }
 
   // 残した計測を読み込む
@@ -294,22 +175,18 @@ export default function DxfCadViewer({ docId, url, name, onClose }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [measuring, started]);
 
-  // 計測の操作。dxf-viewer のキャンバスに直接リスナーを付け、拡大・移動はそのまま通す。
+  // 計測の操作。図面のキャンバスに直接リスナーを付け、拡大・移動はそのまま通す。
   // ・マウス … 動かすと吸い付く所が見え、クリックで決まる。ドラッグ=移動、ホイール=拡大
   // ・指・ペン … さっと押すとその場で決まる。押したまま止めると拡大鏡が出て、動かして合わせ、離すと決まる。
   //   すぐに動かせば図面の移動、2本指なら拡大
   useEffect(() => {
     if (!measuring || !cad) return;
-    const { viewer, index } = cad;
-    const canvas = viewer.GetCanvas();
-    // 狙っている間だけ、図面が指に付いて動かないようにする（公開されていない部品なので型を補う）
-    const { controls } = viewer as unknown as { controls: { enabled: boolean } };
+    const { view, index } = cad, { canvas } = view;
     const at = (e: PointerEvent): Px => { const r = canvas.getBoundingClientRect(); return { cx: e.clientX - r.left, cy: e.clientY - r.top }; };
     const gap = (a: Px, b: Px) => Math.hypot(a.cx - b.cx, a.cy - b.cy);
     const snapTo = (p: Px, px: number) => {
-      const o = viewer.GetOrigin(), s = viewer.CanvasToSceneCoord(p.cx, p.cy);
-      const tol = px * (Math.abs(viewer.CanvasToSceneCoord(p.cx + 1, p.cy).x - s.x) || 1);
-      return { snap: snapAt(index, { x: s.x + o.x, y: s.y + o.y }, tol, modeRef.current, pointsRef.current), tol };
+      const f = view.now(), tol = px / f.k;
+      return { snap: snapAt(index, toWorld(f, p), tol, modeRef.current, pointsRef.current), tol };
     };
 
     let raf = 0, next: { aim: Aim; loupe: boolean; px: number } | null = null;
@@ -325,19 +202,20 @@ export default function DxfCadViewer({ docId, url, name, onClose }: Props) {
     const down = new Set<number>();
     let press: { id: number; start: Px; now: Px; t: number; aim: Px; moved: boolean; aiming: boolean } | null = null;
     let timer = 0, last = { p: { cx: 0, cy: 0 }, t: 0 }, near = false;
-    const release = () => { clearTimeout(timer); controls.enabled = true; press = null; };
+    const release = () => { clearTimeout(timer); view.hold(false); press = null; };
 
     const onDown = (e: PointerEvent) => {
       down.add(e.pointerId);
       if (down.size > 1) { release(); hide(); return; } // 2本指は拡大。点は置かない
       const p = at(e), mouse = e.pointerType === 'mouse';
+      if (mouse && e.button !== 0) return; // ホイールや右ボタンのドラッグは、図面の移動だけ
       clearTimeout(timer);
       press = { id: e.pointerId, start: p, now: p, t: e.timeStamp, aim: p, moved: false, aiming: false };
       if (mouse) return;
       show({ ...p, hand: p, touch: true }, false, TAP_PX);
       timer = window.setTimeout(() => {
         if (!press) return;
-        press.aiming = true; press.aim = press.now; controls.enabled = false;
+        press.aiming = true; press.aim = press.now; view.hold(true); // 狙っている間は、図面が指に付いて動かないようにする
         show({ ...press.aim, hand: press.now, touch: true }, true);
       }, HOLD_MS);
     };
@@ -383,56 +261,31 @@ export default function DxfCadViewer({ docId, url, name, onClose }: Props) {
     const onLeave = (e: PointerEvent) => { if (e.pointerType === 'mouse' && !press) { clearTimeout(timer); near = false; hide(); } };
     const onViewChanged = () => { if (next && !press) show(next.aim, next.loupe, next.px); }; // ホイールで拡大したとき
 
-    const cursor = canvas.style.cursor;
-    canvas.style.cursor = 'crosshair';
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onCancel);
     canvas.addEventListener('pointerleave', onLeave);
-    viewer.Subscribe('viewChanged', onViewChanged);
+    const unwatch = view.watch(onViewChanged);
     return () => {
       release();
       cancelAnimationFrame(raf);
-      canvas.style.cursor = cursor;
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onCancel);
       canvas.removeEventListener('pointerleave', onLeave);
-      try { viewer.Unsubscribe('viewChanged', onViewChanged); } catch { /* 閉じたあと */ }
+      unwatch();
     };
   }, [measuring, cad]);
 
-  // 拡大・移動(viewChanged)のたびに、現在の表示変換(xform)を取り込んで計測線を描き直す。
-  // 点は図面座標で保持し、描画は xform で画素へ変換するので、計測位置が図面に
-  // ぴったり貼り付いたまま追従する（ズレ防止）。
+  // 図面の上に描くもの（計測の線・印）の位置。点は図面座標のまま持ち、いまの見え方で画素に直す。
+  // 図面を描き直すのと同じコマで更新されるので、動かしている間もずれない。
   const overlay = measuring || saved.length > 0; // 図面の上に何か描くか
-  useEffect(() => {
-    if (!overlay || !cad) return;
-    const v = cad.viewer;
-    const readXform = () => {
-      const o = v.GetOrigin();
-      const s0 = v.CanvasToSceneCoord(0, 0);
-      const sx = v.CanvasToSceneCoord(1, 0);
-      const sy = v.CanvasToSceneCoord(0, 1);
-      setXform({ ox: o.x, oy: o.y, s0x: s0.x, s0y: s0.y, ex: (sx.x - s0.x) || 1, ey: (sy.y - s0.y) || 1 });
-    };
-    readXform(); // 描き始めに一度取り込む
-    let raf = 0;
-    const onViewChanged = () => {
-      if (raf) cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(readXform);
-    };
-    v.Subscribe('viewChanged', onViewChanged);
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      try { v.Unsubscribe('viewChanged', onViewChanged); } catch { /* ignore */ }
-    };
-  }, [overlay, cad]);
+  const xform = useSyncExternalStore(cad && overlay ? cad.view.watch : never, () => cad?.view.now() ?? null, () => null);
 
   // いま測っているもの（保存データと同じ形）。狙っている所も、置いたつもりで計算して見せる。
-  const upp = xform ? Math.abs(xform.ex) : 0; // 画面の1pxあたりの図面の長さ
+  const upp = xform ? 1 / xform.k : 0; // 画面の1pxあたりの図面の長さ
   const done = points.length === MODE_POINTS[mode]; // 必要な点が全部置かれた
   const snap = hover?.snap ?? null;
   const aimed = snap ? placePoint(points, snap, mode, AIM_PX * upp) : points;
@@ -466,17 +319,17 @@ export default function DxfCadViewer({ docId, url, name, onClose }: Props) {
           <button onClick={toggleMeasure} className={measuring ? btnOn : btn} style={measuring ? { background: 'var(--accent-blue)', borderColor: 'transparent' } : undefined}>
             <Icon name="tag" size={15} /> 計測
           </button>
-          <button className={btn} onClick={fitView}>全体表示</button>
+          <button className={btn} onClick={() => cad?.view.fit()}>全体表示</button>
           <a href={url} download={name} className={btn} title="保存"><Icon name="download" size={15} /><span className="hidden sm:inline">保存</span></a>
         </div>
       </div>
 
-      <div className="flex-1 relative min-h-0" style={{ background: '#111317' }}>
-        {/* dxf-viewer がこの中に canvas を作る。サイズ確定のため absolute で親いっぱいに。 */}
-        <div ref={hostRef} className="absolute inset-0 select-none" style={{ touchAction: 'none', WebkitTouchCallout: 'none' }} />
+      <div className="flex-1 relative min-h-0" style={{ background: PAPER_COLOR }}>
+        {/* この中に canvas ができる。サイズ確定のため absolute で親いっぱいに。 */}
+        <div ref={hostRef} className="absolute inset-0 select-none" style={{ touchAction: 'none', WebkitTouchCallout: 'none', cursor: measuring ? 'crosshair' : 'grab' }} />
 
         {/* 計測モードのプレビュー層。入力は透過（pointer-events:none）し、タップ/移動/拡大は
-            dxf-viewer のキャンバスが直接受け取る（＝計測中もズーム・移動できる）。点を置く処理は
+            図面のキャンバスが直接受け取る（＝計測中もズーム・移動できる）。点を置く処理は
             上の useEffect がキャンバスに付けたリスナーで行う。 */}
         {overlay && xform && cad && (
           <div className="absolute inset-0 pointer-events-none">
@@ -512,7 +365,7 @@ export default function DxfCadViewer({ docId, url, name, onClose }: Props) {
 
         {/* 拡大鏡。押さえようとしている所を大きく見せる */}
         {measuring && cad && xform && hover?.loupe && loupeOn && (
-          <CadLoupe viewer={cad.viewer} index={cad.index} aim={hover.aim} area={hover.area} snap={snap} live={measureOf(mode, aimed)} liveColor={aligned && !done ? ALIGNED : LIVE} f={xform} />
+          <CadLoupe view={cad.view} index={cad.index} aim={hover.aim} area={hover.area} snap={snap} live={measureOf(mode, aimed)} liveColor={aligned && !done ? ALIGNED : LIVE} f={xform} />
         )}
 
         {/* 計測の情報バー（右上・縦。スマホは図面を隠さないよう下に横長）。数値が常に同じ位置に出て見やすい。 */}
@@ -611,15 +464,20 @@ export default function DxfCadViewer({ docId, url, name, onClose }: Props) {
           </div>
         )}
 
-        {loading && !error && (
-          <div className="absolute inset-0 flex items-center justify-center text-gray-300 gap-2">
-            <Icon name="spinner" size={24} className="animate-spin" /> CADデータを読み込み中...
+        {cad && <CadCheckNote info={cad.info} hideOnPhone={measuring} />}
+
+        {!cad && !error && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-300 gap-2 px-6 text-center">
+            <Icon name="spinner" size={24} className="animate-spin" />
+            <div className="text-sm">{step.kind === 'load' ? '図面を読み込んでいます…' : step.kind === 'here' ? 'この端末で図面を読み取っています…' : `図面を準備しています…${step.waiting ? `（あと${step.waiting}件待ち）` : ''}`}</div>
+            {step.kind !== 'load' && <div className="text-xs text-gray-400">{step.kind === 'wait' ? '準備は最初の1回だけです。次からはすぐ開きます。' : 'サーバーで準備できなかったため、少し時間がかかります。'}</div>}
           </div>
         )}
         {error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-red-400 gap-2 text-sm px-4 text-center">
             表示できませんでした。「保存」でCADソフトで開いてください。
             <span className="text-xs text-gray-500 break-all">{error}</span>
+            <button className={btn} onClick={openAgain}><Icon name="refresh" size={15} /> もう一度</button>
           </div>
         )}
       </div>

@@ -3,8 +3,8 @@ import { one, query } from '@/lib/db';
 import { saveFile, publicPath, deleteFile } from '@/lib/storage';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema';
-import { ensureIfcConversion } from '@/lib/ifcConvertQueue';
-import type { IfcModelRow } from '@/lib/ifcModel';
+import { ensurePrepared } from '@/lib/prepareQueue';
+import type { PreparedRow } from '@/lib/prepared';
 
 // 「資料」タブ: 物件別/共通の資料(PDF/DXF/JPG等)の一覧取得・アップロード。
 // GET : ログイン必須。全資料を返す（クライアントで物件ごとに束ねる）。
@@ -28,14 +28,14 @@ export async function GET(req: NextRequest) {
   if (denied) return denied;
   try {
     await ensureDocumentsSchema();
-    const rows = await query<IfcModelRow & { id: number }>(
+    const rows = await query<PreparedRow & { id: number }>(
       `select id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at,
               model_path, model_status
          from documents
         order by created_at desc`,
     );
-    // 未変換・中断・旧版のIFCがあれば裏で変換する（一括変換コマンドは不要）。
-    for (const row of rows) await ensureIfcConversion(row);
+    // まだ準備していない・中断した・旧版のIFCとDXFがあれば、裏で準備する（一括のコマンドは不要）。
+    for (const row of rows) await ensurePrepared(row);
     return NextResponse.json(rows);
   } catch (e) {
     console.error(e);
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
 
     let data;
     try {
-      data = await one<IfcModelRow & { id: number }>(
+      data = await one<PreparedRow & { id: number }>(
         `insert into documents (project_name, file_name, file_path, kind, subfolder, uploaded_by)
            values ($1, $2, $3, $4, $5, $6)
          returning id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at,
@@ -93,8 +93,8 @@ export async function POST(req: NextRequest) {
       throw insertError;
     }
 
-    // IFC は裏で表示用GLBへの変換を始める（別プロセス）。応答はすぐ返す。
-    if (data) await ensureIfcConversion(data);
+    // IFC・DXF は、すぐ開ける形への準備を裏で始める（別プロセス）。応答はすぐ返す。
+    if (data) await ensurePrepared(data);
 
     return NextResponse.json(data);
   } catch (e) {

@@ -37,7 +37,7 @@ export function publicPath(filename: string): string {
   return `/slips/${filename}`;
 }
 
-/** IMAGE_DIR 配下のファイルの絶対パス。別プロセス（IFC→GLB変換）に渡す用。不正名は null。 */
+/** IMAGE_DIR 配下のファイルの絶対パス。別プロセス（資料の準備）に渡す用。不正名は null。 */
 export function fsPath(filename: string): string | null {
   const name = safeName(filename);
   if (!name) return null;
@@ -60,12 +60,12 @@ export async function saveFile(filename: string, data: Buffer): Promise<void> {
 /** 画像を読み出す。存在しなければ null。 */
 export async function readFile(
   filename: string,
-): Promise<{ buffer: Buffer; contentType: string } | null> {
+): Promise<{ buffer: Buffer; contentType: string; gzip: boolean } | null> {
   const name = safeName(filename);
   if (!name) return null;
   try {
     const buffer = await fs.readFile(path.join(IMAGE_DIR, name));
-    return { buffer, contentType: contentTypeOf(name) };
+    return { buffer, contentType: contentTypeOf(name), gzip: name.endsWith('.cad') }; // 準備した図面は、縮めて置いてある
   } catch {
     return null;
   }

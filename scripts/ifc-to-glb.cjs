@@ -14,7 +14,7 @@
  * - 部材情報: 頂点ごとに「何番目の部材か」(_PART)を持ち、名前・断面・材質などの表を
  *   シーンの extras.parts に入れる。形は lib/ifcParts.ts の PartTable。
  * - 通り芯: 名前と線を extras.grid に入れる。形は lib/ifcGrid.ts の GridData。
- * - DBは触らない。成否は終了コードで返し、状態の更新は lib/ifcConvertQueue.ts が行う。
+ * - DBは触らない。成否は終了コードで返し、状態の更新は lib/prepareQueue.ts が行う。
  *
  * CLI: node scripts/ifc-to-glb.cjs <ifcPath> <glbPath>
  *      標準出力の「@progress <0-100>」が進捗。

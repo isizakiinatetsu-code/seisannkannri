@@ -1,5 +1,6 @@
 // 図面の計測で「どこに吸い付くか」を決める計算（純関数）。座標はすべて図面座標(mm)。
-import { MODE_POINTS, collectCircles, eachEdge, eachEntity, nearestCircle, type Circle, type MeasureMode, type Pt } from './cadMeasure.ts';
+import { arcOfBulge, sweepOf, turn, type CadDrawing } from './cadDrawing.ts';
+import { MODE_POINTS, nearestCircle, type Circle, type MeasureMode, type Pt } from './cadMeasure.ts';
 
 /**
  * 吸い付いた相手。end=線の端 / cross=線の交わり / center=円の中心 / point=点の図形 / perp=直前の点から下ろした垂線 /
@@ -11,30 +12,33 @@ export interface Line { x1: number; y1: number; x2: number; y2: number }
 export interface Snap extends Pt { kind: SnapKind; line?: Line; circle?: Circle; auto?: true }
 
 const POINT_KINDS = ['end', 'center', 'point'] as const;
-/** 吸い付く相手の一覧。lines は x1,y1,x2,y2 の繰り返し、points は x,y の繰り返し。 */
+/** 吸い付く相手の一覧。lines は図面の表そのもの（始点x,y 終点x,y）。points は線の端のほかの点で、x,y の繰り返し。 */
 export interface SnapIndex { lines: Float64Array; points: Float64Array; kinds: Uint8Array; circles: Circle[] }
 
-export function buildSnapIndex(dxf: unknown): SnapIndex {
-  const lines: number[] = [], points: number[] = [], kinds: number[] = [];
-  const add = (p: Pt, kind: (typeof POINT_KINDS)[number]) => {
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
-    points.push(p.x, p.y); kinds.push(POINT_KINDS.indexOf(kind));
-  };
-  eachEntity(dxf, (e, tf) => {
-    if (e.type === 'LINE' || e.type === 'LWPOLYLINE' || e.type === 'POLYLINE') {
-      for (const v of e.vertices ?? []) add(tf(v), 'end');
-      eachEdge(e, (a, b) => {
-        if (a.bulge) return; // 円弧の部分。両端を結んだ直線は描かれていない
-        const p = tf(a), q = tf(b);
-        if ([p.x, p.y, q.x, q.y].every(Number.isFinite) && (p.x !== q.x || p.y !== q.y)) lines.push(p.x, p.y, q.x, q.y);
-      });
-    } else if ((e.type === 'CIRCLE' || e.type === 'ARC' || e.type === 'ELLIPSE') && e.center) {
-      add(tf(e.center), 'center');
-      if (e.type !== 'ARC' || !e.radius) return;
-      for (const a of [e.startAngle ?? 0, e.endAngle ?? 0]) add(tf({ x: e.center.x + e.radius * Math.cos(a), y: e.center.y + e.radius * Math.sin(a) }), 'end');
-    } else if (e.type === 'POINT' && e.position) add(tf(e.position), 'point');
-  });
-  return { lines: Float64Array.from(lines), points: Float64Array.from(points), kinds: Uint8Array.from(kinds), circles: collectCircles(dxf) };
+/** 準備した図面から、吸い付く相手を作る。数字は画面に描くものと同じで、写したり丸めたりしない。 */
+export function snapIndexOf(d: CadDrawing): SnapIndex {
+  const points: number[] = [], kinds: number[] = [], circles: Circle[] = [];
+  const add = (x: number, y: number, kind: (typeof POINT_KINDS)[number]) => { points.push(x, y); kinds.push(POINT_KINDS.indexOf(kind)); };
+  const rad = Math.PI / 180;
+  for (let i = 0; i < d.arcs.length; i += 5) {
+    const [x, y, r, from, to] = d.arcs.subarray(i, i + 5), sweep = sweepOf(from, to);
+    add(x, y, 'center');
+    if (sweep === 360) { if (r > 0) circles.push({ x, y, r }); continue; }
+    for (const a of [from, to]) { const [c, s] = turn(a); add(x + r * c, y + r * s, 'end'); }
+    if (r > 0) circles.push({ x, y, r, arc: { start: from * rad, mid: (from + sweep / 2) * rad, end: (from + sweep) * rad } });
+  }
+  for (let i = 0; i < d.bulges.length; i += 5) { // 折れ線の円弧の辺。両端を結んだ直線は描かれていない
+    const [x1, y1, x2, y2, bulge] = d.bulges.subarray(i, i + 5), { x, y, r, start, sweep } = arcOfBulge(x1, y1, x2, y2, bulge);
+    add(x1, y1, 'end'); add(x2, y2, 'end');
+    if (r > 0) circles.push({ x, y, r, arc: { start, mid: start + sweep / 2, end: start + sweep } });
+  }
+  for (let i = 0; i < d.curves.length; i += 8) { // 楕円。半径は無い
+    const [x, y, ux, uy, vx, vy, from, to] = d.curves.subarray(i, i + 8);
+    add(x, y, 'center');
+    if (Math.abs(to - from) < 2 * Math.PI - 1e-9) for (const a of [from, to]) add(x + ux * Math.cos(a) + vx * Math.sin(a), y + uy * Math.cos(a) + vy * Math.sin(a), 'end');
+  }
+  for (let i = 0; i < d.dotInk.length; i++) if (d.dotInk[i] >>> 24 === 0) add(d.dots[i * 2], d.dots[i * 2 + 1], 'point'); // 模様の中の点は除く
+  return { lines: d.lines, points: Float64Array.from(points), kinds: Uint8Array.from(kinds), circles };
 }
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -66,7 +70,7 @@ function linesNear(ix: SnapIndex, p: Pt, r: number): { found: { i: number; d: nu
     const x1 = lines[k] - p.x, y1 = lines[k + 1] - p.y, vx = lines[k + 2] - lines[k], vy = lines[k + 3] - lines[k + 1];
     const t = clamp01(-(x1 * vx + y1 * vy) / (vx * vx + vy * vy));
     const x = x1 + vx * t, y = y1 + vy * t, d = x * x + y * y;
-    if (d > limit) continue;
+    if (!(d <= limit)) continue; // 長さ0の線は d が数にならず、ここで外れる
     found.push({ i, d });
     if (found.length >= MAX_NEAR * 4) {
       found.sort((a, b) => a.d - b.d);
@@ -84,9 +88,11 @@ const MAX_MARKS = 60;
 export function nearbyMarks(ix: SnapIndex, p: Pt, r: number, near = linesNear(ix, p, r)): Snap[] {
   const all: { s: Snap; d: number }[] = [];
   const add = (s: Snap) => { const d = dist(s, p); if (d <= r) all.push({ s, d }); };
-  for (let i = 0, k = 0; k < ix.points.length; i++, k += 2) {
-    if (Math.abs(ix.points[k] - p.x) <= r && Math.abs(ix.points[k + 1] - p.y) <= r) add({ x: ix.points[k], y: ix.points[k + 1], kind: POINT_KINDS[ix.kinds[i]] });
-  }
+  const each = (xy: Float64Array, kind: (i: number) => SnapKind) => {
+    for (let k = 0; k < xy.length; k += 2) if (Math.abs(xy[k] - p.x) <= r && Math.abs(xy[k + 1] - p.y) <= r) add({ x: xy[k], y: xy[k + 1], kind: kind(k / 2) });
+  };
+  each(ix.lines, () => 'end');
+  each(ix.points, (i) => POINT_KINDS[ix.kinds[i]]);
   const ls = near.found.map((n) => lineAt(ix, n.i));
   for (let a = 0; a < ls.length; a++) for (let b = a + 1; b < ls.length; b++) {
     const c = crossOf(ls[a], ls[b]);

@@ -1,9 +1,9 @@
 'use client';
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import type { DxfViewer } from 'dxf-viewer';
 import { measureText, type Measure } from '@/lib/cadMeasure';
 import { nearbyMarks, type Snap, type SnapIndex } from '@/lib/cadSnap';
-import { MeasureShape, PickedLine, SNAP_COLOR, SNAP_NAME, SnapMark, toPx, toWorld, type Px, type XForm } from '@/components/cadOverlay';
+import { PAPER_COLOR, partOf, toPx, toWorld, type CadView, type Px, type XForm } from '@/lib/cadView';
+import { MeasureShape, PickedLine, SNAP_COLOR, SNAP_NAME, SnapMark } from '@/components/cadOverlay';
 
 // 計測で押さえようとしている所を丸く拡大して見せる「拡大鏡」。
 // 画面の写しを引き伸ばすのではなく、その部分だけを細かく描き直すので、線がぼやけない。
@@ -15,7 +15,7 @@ const PANEL = 236; // 右上の計測パネルの幅。広い画面では、そ�
 export interface Aim extends Px { hand: Px; touch: boolean }
 
 interface Props {
-  viewer: DxfViewer;
+  view: CadView;
   index: SnapIndex;
   aim: Aim;
   snap: Snap | null;
@@ -23,23 +23,6 @@ interface Props {
   liveColor: string;
   f: XForm;
   area: { w: number; h: number };
-}
-
-function drawZoomed(viewer: DxfViewer, out: HTMLCanvasElement, at: Px) {
-  const renderer = viewer.GetRenderer(), ctx = out.getContext('2d');
-  if (!renderer || !ctx) return;
-  const canvas = viewer.GetCanvas(), w = canvas.clientWidth, h = canvas.clientHeight;
-  const px = Math.round(SIZE * renderer.getPixelRatio()), part = SIZE / ZOOM;
-  if (out.width !== px) out.width = out.height = px;
-  const camera = viewer.GetCamera().clone();
-  camera.setViewOffset(w, h, at.cx - part / 2, at.cy - part / 2, part, part);
-  // 図面と同じ描画面の左下に拡大した絵を描いて写し取り、すぐ元の絵に戻す。
-  // ひと続きの処理の中で終わるので、途中の絵が画面に出ることはない。
-  renderer.setViewport(0, 0, SIZE, SIZE);
-  renderer.render(viewer.GetScene(), camera);
-  ctx.drawImage(canvas, 0, canvas.height - px, px, px, 0, 0, px, px);
-  renderer.setViewport(0, 0, w, h);
-  viewer.Render();
 }
 
 /** 指やカーソルで隠れない場所を選ぶ */
@@ -55,20 +38,19 @@ function placeOf({ hand, touch }: Aim, whole: { w: number; h: number }) {
   return { left: clamp(left ? hand.cx - 64 - SIZE : hand.cx + 64, area.w), top: clamp(hand.cy - SIZE / 2, area.h) };
 }
 
-export default function CadLoupe({ viewer, index, aim, snap, live, liveColor, f, area }: Props) {
+export default function CadLoupe({ view, index, aim, snap, live, liveColor, f, area }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { cx, cy } = aim;
-  useLayoutEffect(() => { if (canvasRef.current) drawZoomed(viewer, canvasRef.current, { cx, cy }); }, [viewer, cx, cy, f]);
+  useLayoutEffect(() => { if (canvasRef.current) view.zoomed(canvasRef.current, { cx, cy }, SIZE, ZOOM); }, [view, cx, cy, f]);
 
-  const part = SIZE / ZOOM;
-  const zf: XForm = { ...f, ex: f.ex / ZOOM, ey: f.ey / ZOOM, s0x: f.s0x + (cx - part / 2) * f.ex, s0y: f.s0y + (cy - part / 2) * f.ey };
-  const marks = useMemo(() => nearbyMarks(index, toWorld(f, { cx, cy }), (part / 2) * Math.abs(f.ex)), [index, f, cx, cy, part]);
+  const zf = partOf(f, { cx, cy }, SIZE, ZOOM);
+  const marks = useMemo(() => nearbyMarks(index, toWorld(f, { cx, cy }), SIZE / ZOOM / 2 / f.k), [index, f, cx, cy]);
   const picked = snap && snap.kind !== 'free';
   const value = live.points.length > 1 || live.circle ? measureText(live) : '';
   const c = SIZE / 2;
 
   return (
-    <div className="absolute z-10 pointer-events-none rounded-full overflow-hidden" style={{ ...placeOf(aim, area), width: SIZE, height: SIZE, background: '#111317', boxShadow: '0 0 0 3px #fff, 0 10px 28px rgba(0,0,0,.55)' }}>
+    <div className="absolute z-10 pointer-events-none rounded-full overflow-hidden" style={{ ...placeOf(aim, area), width: SIZE, height: SIZE, background: PAPER_COLOR, boxShadow: '0 0 0 3px #fff, 0 10px 28px rgba(0,0,0,.55)' }}>
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
       <svg className="absolute inset-0 w-full h-full">
         {snap && <PickedLine s={snap} f={zf} />}
