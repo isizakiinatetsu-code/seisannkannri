@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SORTS, sortKeyOr, sortItems, latest } from '../lib/docSort.ts';
+import { SORTS, nextSort, sortKeyOr, sortItems, latest } from '../lib/docSort.ts';
 
 const f = (name: string, at: string | null, kind = 'pdf') => ({ name, at, kind });
 const names = (items: { name: string }[]) => items.map((i) => i.name);
@@ -28,6 +28,21 @@ test('種類順は、種類ごとにまとめて中を名前順にする', () =>
   assert.deepEqual(names(sortItems(items, 'kind', self)), ['z.dxf', 'm.jpg', 'a.pdf', 'b.pdf']);
 });
 
+test('サイズ順・種類の逆順', () => {
+  const items = [{ ...f('a.pdf', null), size: 5 }, { ...f('b.dxf', null, 'dxf'), size: 20 }, { ...f('c.pdf', null), size: null }];
+  const by = (i: (typeof items)[number]) => i;
+  assert.deepEqual(names(sortItems(items, 'size', by)), ['c.pdf', 'a.pdf', 'b.dxf']);
+  assert.deepEqual(names(sortItems(items, 'size-desc', by)), ['b.dxf', 'a.pdf', 'c.pdf']);
+  assert.deepEqual(names(sortItems(items, 'kind-desc', by)), ['a.pdf', 'c.pdf', 'b.dxf']);
+});
+
+test('見出しを押すとその列で並べ、もう一度押すと逆になる', () => {
+  assert.equal(nextSort('name', 'new'), 'name');
+  assert.equal(nextSort('name', 'name'), 'name-desc');
+  assert.equal(nextSort('at', 'new'), 'old');
+  assert.equal(nextSort('size', 'size-desc'), 'size');
+});
+
 test('並べ替えても、もとの一覧は変えない', () => {
   const items = [f('b', null), f('a', null)];
   sortItems(items, 'name', self);
@@ -38,7 +53,7 @@ test('端末に覚えた並び順がおかしいときは、既定の並び順�
   assert.equal(sortKeyOr('new')('old'), 'old');
   assert.equal(sortKeyOr('new')('でたらめ'), 'new');
   assert.equal(sortKeyOr('name')(undefined), 'name');
-  assert.deepEqual(SORTS.map((s) => s.label), ['新しい順', '古い順', '名前順', '名前の逆順', '種類順']);
+  assert.deepEqual(SORTS.map((s) => s.label), ['新しい順', '古い順', '名前順', '名前の逆順', '種類順', '種類の逆順', '小さい順', '大きい順']);
 });
 
 test('フォルダの日時は、中で最後に追加された日時。空のフォルダは作った日時', () => {

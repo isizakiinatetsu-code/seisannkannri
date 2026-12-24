@@ -24,6 +24,7 @@ alter table documents add column if not exists subfolder text not null default '
 -- model_path: 準備したファイルの配信パス（IFC→/slips/doc_….glb、DXF→/slips/doc_….cad）。ほかの種類は常にnull。
 alter table documents add column if not exists model_path text;
 alter table documents add column if not exists model_status text;
+alter table documents add column if not exists file_size bigint; -- 本体の大きさ（byte）。null = まだ調べていない
 create index if not exists idx_documents_project on documents (project_name);
 
 create table if not exists document_folders (

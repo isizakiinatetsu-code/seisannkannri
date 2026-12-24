@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { one, query } from '@/lib/db';
-import { saveFile, publicPath, deleteFile } from '@/lib/storage';
+import { one, query, run } from '@/lib/db';
+import { saveFile, publicPath, deleteFile, fileSize } from '@/lib/storage';
 import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
 import { ensureDocumentsSchema, sanitizeSubfolder } from '@/lib/documentsSchema';
 import { ensurePrepared } from '@/lib/prepareQueue';
@@ -28,14 +28,19 @@ export async function GET(req: NextRequest) {
   if (denied) return denied;
   try {
     await ensureDocumentsSchema();
-    const rows = await query<PreparedRow & { id: number }>(
+    const rows = await query<PreparedRow & { id: number; file_size: number | null }>(
       `select id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at,
-              model_path, model_status
+              model_path, model_status, file_size::float8 as file_size
          from documents
         order by created_at desc`,
     );
     // まだ準備していない・中断した・旧版のIFCとDXFがあれば、裏で準備する（一括のコマンドは不要）。
     for (const row of rows) await ensurePrepared(row);
+    // 大きさを覚える前に追加された資料は、初めて一覧に出すときに調べて覚える
+    await Promise.all(rows.filter((r) => r.file_size === null).map(async (row) => {
+      row.file_size = await fileSize(row.file_path.split('/').pop() ?? '');
+      if (row.file_size !== null) await run('update documents set file_size = $2 where id = $1', [row.id, row.file_size]);
+    }));
     return NextResponse.json(rows);
   } catch (e) {
     console.error(e);
@@ -81,11 +86,11 @@ export async function POST(req: NextRequest) {
     let data;
     try {
       data = await one<PreparedRow & { id: number }>(
-        `insert into documents (project_name, file_name, file_path, kind, subfolder, uploaded_by)
-           values ($1, $2, $3, $4, $5, $6)
+        `insert into documents (project_name, file_name, file_path, kind, subfolder, uploaded_by, file_size)
+           values ($1, $2, $3, $4, $5, $6, $7)
          returning id, project_name, file_name, file_path, kind, subfolder, uploaded_by, created_at,
-                   model_path, model_status`,
-        [projectName, file.name.slice(0, 200), publicPath(filename), kind, subfolder, uploadedBy],
+                   model_path, model_status, file_size::float8 as file_size`,
+        [projectName, file.name.slice(0, 200), publicPath(filename), kind, subfolder, uploadedBy, file.size],
       );
     } catch (insertError) {
       await deleteFile(filename);

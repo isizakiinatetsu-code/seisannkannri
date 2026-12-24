@@ -1,6 +1,6 @@
 // 自社サーバー(常駐PC)の PostgreSQL に接続する薄いヘルパ。
 // Supabase(supabase-js) の置き換え。DATABASE_URL で接続する。
-import { Pool, types, type QueryResultRow } from 'pg';
+import { Pool, types, type PoolClient, type QueryResultRow } from 'pg';
 
 // PostgreSQL の DATE 型(OID 1082)は、既定だと pg がローカルタイムゾーンの
 // JS Date に変換してしまい、表示・絞り込みで日付が1日ずれる（例: 12/16 の納入が
@@ -41,6 +41,22 @@ export async function one<T extends QueryResultRow = QueryResultRow>(
 ): Promise<T | null> {
   const rows = await query<T>(sql, params);
   return rows[0] ?? null;
+}
+
+/** まとめて行う書き込み。途中で失敗したら、全部なかったことにする。 */
+export async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await getPool().connect();
+  try {
+    await client.query('begin');
+    const result = await work(client);
+    await client.query('commit');
+    return result;
+  } catch (e) {
+    await client.query('rollback').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 /** INSERT/UPDATE/DELETE の影響行数を返す。 */

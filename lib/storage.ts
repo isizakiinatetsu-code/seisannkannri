@@ -89,6 +89,13 @@ export async function fileVersion(filename: string): Promise<string | null> {
   }
 }
 
+/** ファイルの大きさ（byte）。存在しなければ null。 */
+export async function fileSize(filename: string): Promise<number | null> {
+  const name = safeName(filename);
+  if (!name) return null;
+  try { return (await fs.stat(path.join(IMAGE_DIR, name))).size; } catch { return null; }
+}
+
 /** IMAGE_DIR 配下のファイル名一覧。ディレクトリが無ければ空配列。 */
 export async function listFiles(): Promise<string[]> {
   try {
