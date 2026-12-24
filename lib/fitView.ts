@@ -29,3 +29,12 @@ export function fitDistance(points: THREE.Vector3[], center: THREE.Vector3, fov:
   }
   return dist;
 }
+
+/**
+ * 一覧で隠れる所（左の幅・上の高さ、px）をよけて、見ている所を残りの真ん中に写す。画角はそのまま。
+ * 返すのは、残りの所だけで見た画角と縦横比（fitDistance に渡す）。
+ */
+export function aimBeside(camera: THREE.PerspectiveCamera, w: number, h: number, left: number, top: number): { fov: number; aspect: number } {
+  camera.setViewOffset(w, h, -left / 2, -top / 2, w, h);
+  return { fov: (Math.atan((Math.tan((camera.fov * Math.PI) / 360) * (h - top)) / h) * 360) / Math.PI, aspect: (w - left) / (h - top) };
+}

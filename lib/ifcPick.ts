@@ -19,7 +19,7 @@ function shownTexture(flags: Uint8Array | null): THREE.DataTexture {
   return tex;
 }
 export const createPartState = (): PartState => ({ sel: { value: -1 }, lo: { value: 0 }, hi: { value: -1 }, shown: { value: shownTexture(null) } });
-export function setShown(state: PartState, flags: Uint8Array | null) {
+export function setShown(state: PartState, flags: Uint8Array) {
   state.shown.value.dispose();
   state.shown.value = shownTexture(flags);
 }
@@ -49,34 +49,39 @@ else if (vPart > uLo - 0.5 && vPart < uHi + 0.5) diffuseColor.rgb = ${glsl(PRODU
   return material;
 }
 
-/** 部材ごとに囲む箱（ワールド座標）。形の無い部材は入れない。頂点は数百万あるので、まとめて1回で調べる。 */
-export function boxesOfParts(root: THREE.Object3D, ids: number[]): Map<number, THREE.Box3> {
-  const wanted = new Set(ids), boxes = new Map<number, THREE.Box3>(), v = new THREE.Vector3();
-  if (!wanted.size) return boxes;
+type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+type Numbers = Parameters<typeof THREE.MathUtils.denormalize>[1];
+/** 頂点の数字の並び。数百万あるので、1つずつ換算せずにそのまま読む */
+const numbersOf = (a: Attribute) => (a instanceof THREE.InterleavedBufferAttribute
+  ? { v: a.data.array as Numbers, step: a.data.stride, at: a.offset } : { v: a.array as Numbers, step: a.itemSize, at: 0 });
+
+/** 部材ごとに囲む箱（ワールド座標）。形の無い部材は入らない。 */
+export function boxesOfParts(root: THREE.Object3D): Map<number, THREE.Box3> {
+  const boxes = new Map<number, THREE.Box3>();
   root.updateWorldMatrix(true, true);
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     const part = mesh.isMesh ? mesh.geometry.getAttribute('_part') : null;
     if (!part) return;
-    const pos = mesh.geometry.getAttribute('position');
-    let last = -1, box: THREE.Box3 | undefined; // 同じ部材の頂点は続いているので、変わり目だけ探す
-    for (let i = 0; i < part.count; i++) {
-      const n = part.getX(i);
-      if (n !== last) {
-        last = n;
-        box = boxes.get(n);
-        if (!box && wanted.has(n)) boxes.set(n, (box = new THREE.Box3()));
+    const position = mesh.geometry.getAttribute('position'), id = numbersOf(part), p = numbersOf(position);
+    const point = (x: number[]) => new THREE.Vector3(...(position.normalized ? x.map((n) => THREE.MathUtils.denormalize(n, p.v)) : x));
+    for (let i = 0; i < part.count;) {
+      // 同じ部材の頂点は続いているので、変わり目までをまとめて読む
+      const n = id.v[id.at + i * id.step], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (; i < part.count && id.v[id.at + i * id.step] === n; i++) {
+        for (let k = 0; k < 3; k++) { const q = p.v[p.at + i * p.step + k]; if (q < lo[k]) lo[k] = q; if (q > hi[k]) hi[k] = q; }
       }
-      box?.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
+      const box = new THREE.Box3(point(lo), point(hi)).applyMatrix4(mesh.matrixWorld);
+      boxes.set(n, boxes.get(n)?.union(box) ?? box);
     }
   });
   return boxes;
 }
 
-/** 番号が lo〜hi の部材を囲む箱（ワールド座標）。 */
-export function boxOfParts(root: THREE.Object3D, lo: number, hi: number): THREE.Box3 {
+/** いくつかの部材をまとめて囲む箱。 */
+export function boxOfAll(boxes: ReadonlyMap<number, THREE.Box3>, parts: Iterable<number>): THREE.Box3 {
   const all = new THREE.Box3();
-  for (const b of boxesOfParts(root, Array.from({ length: hi - lo + 1 }, (_, i) => lo + i)).values()) all.union(b);
+  for (const i of parts) { const b = boxes.get(i); if (b) all.union(b); }
   return all;
 }
 
@@ -110,7 +115,8 @@ void main() {
       const background = scene.background;
       const layers = camera.layers.mask;
       const clearColor = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha();
-      camera.setViewOffset(el.clientWidth, el.clientHeight, x - SIZE / 2, y - SIZE / 2, SIZE, SIZE);
+      const view = { offsetX: 0, offsetY: 0, ...camera.view }; // 画面での写す位置（lib/fitView.ts の aimBeside）
+      camera.setViewOffset(el.clientWidth, el.clientHeight, x - SIZE / 2 + view.offsetX, y - SIZE / 2 + view.offsetY, SIZE, SIZE);
       camera.layers.set(0); // 部材だけを描く（通り芯は別のレイヤー）
       scene.background = null;
       scene.overrideMaterial = material;
@@ -126,7 +132,7 @@ void main() {
         scene.overrideMaterial = null;
         scene.background = background;
         camera.layers.mask = layers;
-        camera.clearViewOffset();
+        camera.setViewOffset(el.clientWidth, el.clientHeight, view.offsetX, view.offsetY, el.clientWidth, el.clientHeight);
       }
       const mid = (SIZE - 1) / 2;
       let best: number | null = null, bestD = Infinity;

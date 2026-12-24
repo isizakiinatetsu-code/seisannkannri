@@ -1,3 +1,5 @@
+import type { Floors } from './ifcFloors.ts';
+
 // IFCの部材情報を、画面に出す形へ整える（純関数）。
 // 元の表は変換時に scripts/ifc-to-glb.cjs がGLBへ入れる。ここでは見せ方だけを決めるので、
 // 項目名や並びを変えてもGLBの作り直しは要らない。
@@ -17,6 +19,25 @@ function propsOf(t: PartTable, i: number): Props {
   const m: Props = new Map();
   for (let k = 1; k + 1 < row.length; k += 2) m.set(String(t.s[row[k]]), t.s[row[k + 1]]);
   return m;
+}
+
+/** 部材 i の、ある項目の値を調べる関数。部材は数万件あるので、項目名は番号のまま比べる */
+export function column(t: PartTable, name: string): (i: number) => string | number | undefined {
+  const k = t.s.indexOf(name);
+  return (i) => {
+    const row = t.p[i];
+    if (k >= 0) for (let q = 1; q + 1 < row.length; q += 2) if (row[q] === k) return t.s[row[q + 1]];
+    return undefined;
+  };
+}
+
+/** 製品ごとの部材の範囲 [最初, 最後]。製品の行と、それに続く部材の行がひとまとまり。製品に属さない部材は1つずつ */
+export function* productsIn(t: PartTable): Generator<[number, number]> {
+  for (let lo = 0, hi = 0; lo < t.p.length; lo = ++hi) {
+    const g = t.p[lo][0] < 0 ? lo : t.p[lo][0];
+    while (hi + 1 < t.p.length && t.p[hi + 1][0] === g) hi++;
+    yield [lo, hi];
+  }
 }
 
 /** 同じ製品に属する部材の範囲 [最初, 最後]。製品に属さなければ自分だけ。 */
@@ -42,6 +63,8 @@ const SHOWN = new Set(['Data_ComponentType', 'Data_Length', 'Data_Width', 'Data_
 
 const num = (v: string | number) => (typeof v === 'number' ? Number(v.toFixed(1)).toLocaleString('ja-JP') : v);
 const text = (v: string | number | undefined) => (v === undefined ? '' : String(v).trim());
+/** 書かれている値。「なし」や「-」は、書かれていないのと同じ */
+export const said = (v: string | number | undefined) => { const x = text(v); return x === '-' || x === 'なし' ? '' : x; };
 
 export function describePart(t: PartTable, i: number): PartInfo {
   const own = propsOf(t, i);
@@ -68,6 +91,8 @@ export function describePart(t: PartTable, i: number): PartInfo {
   const place: [string, string][] = [];
   const rest: Props = new Map([...own].filter(([k]) => !k.startsWith('@')));
   for (const k of Object.keys(LABEL)) if (!rest.has(k) && product?.has(k)) rest.set(k, product.get(k)!);
+  const placed = own.get('@floor') ?? product?.get('@floor');
+  if (placed !== undefined && !rest.has('Data_Floor')) rest.set('Data_Floor', placed);
   const order = [...Object.keys(LABEL).filter((k) => rest.has(k)), ...[...rest.keys()].filter((k) => !(k in LABEL))];
   for (const k of order) {
     const v = text(num(rest.get(k)!));
@@ -84,15 +109,18 @@ export function describePart(t: PartTable, i: number): PartInfo {
   };
 }
 
-// ---- 種類（柱・大梁…）と工区ごとの台数 ----
+// ---- 種類（柱・大梁…）・工区・階ごとの台数 ----
 
-/** 製品1台。lo〜hi は部材の番号の範囲。joints は仕口の部材、jointCount は仕口の数。 */
-export interface Product { lo: number; hi: number; kind: string; area: string; joints: number[]; jointCount: number }
+/**
+ * 製品1台。lo〜hi は部材の番号の範囲。floors は主材のある階（柱は通っている階の全部）。
+ * joints は仕口の部材、jointFloors は仕口1つずつの階（長さが仕口の数）。
+ */
+export interface Product { lo: number; hi: number; kind: string; area: string; floors: string[]; joints: number[]; jointFloors: string[] }
 /** 部材を囲む箱（m、yが上）。THREE.Box3 と同じ形。 */
 export interface PartBox { min: Point; max: Point }
 type Point = { x: number; y: number; z: number };
 /** 絞り込み。null = すべて。area の '' は「工区なし」。 */
-export interface Filter { kind: string | null; area: string | null }
+export interface Filter { kind: string | null; area: string | null; floor: string | null }
 
 // REAL4 の部材種別 → 画面での種類。ここにある部材が、その製品の主材になる
 const MAIN: Record<string, string> = {
@@ -102,95 +130,79 @@ const JOINT = '仕口';
 const JOINT_CORE = '仕口単管'; // 仕口の中心の管。梁の高さが違うと、間の板（ダイアフラム）で上下に分かれる
 const JOINT_PARTS = new Set([JOINT_CORE, '通しダイア', '内ダイア', '外ダイア', 'ブラケット', 'スチフナー（仕口）']);
 const KIND_ORDER = ['柱', JOINT, '大梁', '小梁', '間柱', '梁', 'ブレース', '方杖', '母屋', '胴縁'];
-const NO_AREA = new Set(['', '-', 'なし']);
 
 // 1か所の仕口の管は板1枚ぶん（実測16〜36mm）だけ離れ、別の仕口とは柱をはさんで離れる（実測583mm以上）
 const TOUCHING = 0.2;
 const touching = (a: PartBox, b: PartBox) =>
   (['x', 'y', 'z'] as const).every((k) => a.min[k] - b.max[k] < TOUCHING && b.min[k] - a.max[k] < TOUCHING);
 
-/** 仕口の数。つながっている管は、まとめて1か所と数える。 */
-function countJoints(cores: PartBox[]): number {
-  const tops: PartBox[] = []; // 仕口ごとの、いちばん上の管
-  for (const core of [...cores].sort((a, b) => a.min.y - b.min.y)) {
-    const k = tops.findIndex((top) => touching(top, core));
+/** 仕口を1か所ずつにまとめ、それぞれのいちばん上の管を返す。つながっている管は、まとめて1か所。 */
+function topsOfJoints(cores: number[], boxes: ReadonlyMap<number, PartBox>): number[] {
+  const tops: number[] = [], box = (i: number) => boxes.get(i)!;
+  for (const core of cores.filter((i) => boxes.has(i)).sort((a, b) => box(a).min.y - box(b).min.y)) {
+    const k = tops.findIndex((top) => touching(box(top), box(core)));
     tops[k < 0 ? tops.length : k] = core;
   }
-  return tops.length;
+  return tops;
 }
 
-/** 製品の一覧。boxesOf は、部材の番号から3Dでの場所を調べる関数（仕口の管がつながっているかを見る）。 */
-export function listProducts(t: PartTable, boxesOf: (parts: number[]) => ReadonlyMap<number, PartBox>): Product[] {
-  // 部材は数万件あるので、項目名は番号のまま比べる
-  const key = (name: string) => t.s.indexOf(name);
-  const [TYPE, LENGTH, CLASS, AREA, AREA2] = ['Data_ComponentType', 'Data_Length', '@class', 'Data_Area', '建方工区'].map(key);
-  const get = (i: number, k: number) => {
-    const row = t.p[i];
-    if (k >= 0) for (let q = 1; q + 1 < row.length; q += 2) if (row[q] === k) return t.s[row[q + 1]];
-    return undefined;
-  };
-  const out: Product[] = [];
-  const cores: number[][] = []; // 製品ごとの、仕口の管
-  for (let lo = 0; lo < t.p.length;) {
-    // 製品の行と、それに続く部材の行をひとまとまりにする
-    const g = t.p[lo][0] < 0 ? lo : t.p[lo][0];
-    let hi = lo;
-    while (hi + 1 < t.p.length && t.p[hi + 1][0] === g) hi++;
-    const joints: number[] = [], core: number[] = [];
-    const classes = new Set<unknown>();
+/** 製品の一覧。boxes は部材の3Dでの場所（仕口の管がつながっているかを見る）。 */
+export function listProducts(t: PartTable, boxes: ReadonlyMap<number, PartBox>, { names, of }: Floors): Product[] {
+  const [type, length, cls, area1, area2] = ['Data_ComponentType', 'Data_Length', '@class', 'Data_Area', '建方工区'].map((k) => column(t, k));
+  const typed = t.s.includes('Data_ComponentType');
+  const floorsOf = (parts: number[]) => [...new Set(parts.map((i) => of[i]))].filter((n) => n >= 0).map((n) => names[n]);
+  return Array.from(productsIn(t), ([lo, hi]) => {
+    const parts = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k), types = parts.map((i) => text(type(i)));
     let kind = '', longest = -1;
     let area: string | undefined; // 製品の行の値を優先し、無ければ部材の値
-    for (let i = lo; i <= hi; i++) {
-      const type = text(get(i, TYPE));
-      if (JOINT_PARTS.has(type)) joints.push(i);
-      if (type === JOINT_CORE) core.push(i);
-      const main = MAIN[type];
+    parts.forEach((i, k) => {
+      const main = MAIN[types[k]];
       // 柱に間柱が付く、大梁に小梁が付くなどの製品がある。本柱があれば柱、他はいちばん長い主材で決める
-      const length = main === '柱' ? Infinity : Number(get(i, LENGTH) ?? 0);
-      if (main && length > longest) { kind = main; longest = length; }
-      classes.add(get(i, CLASS));
-      if (area === undefined) {
-        const a = [get(i, AREA), get(i, AREA2)].filter((x) => x !== undefined).map(text);
-        if (a.length) area = a.find((x) => !NO_AREA.has(x)) ?? '';
-      }
-    }
+      const long = main === '柱' ? Infinity : Number(length(i) ?? 0);
+      if (main && long > longest) { kind = main; longest = long; }
+      const written = [area1(i), area2(i)].filter((x) => x !== undefined);
+      if (written.length) area ??= written.map(said).find(Boolean) ?? '';
+    });
     // 種別の入っていないIFC（他のソフト）は、柱と梁だけ分かる
-    if (!kind && TYPE < 0) kind = classes.has('IFCCOLUMN') ? '柱' : classes.has('IFCBEAM') ? '梁' : '';
-    out.push({ lo, hi, kind, area: area ?? '', joints: core.length ? joints : [], jointCount: 0 });
-    cores.push(core);
-    lo = hi + 1;
-  }
-  const boxes = boxesOf(cores.flat()); // 3Dの形を読むのは1回で済ませる
-  out.forEach((p, k) => { p.jointCount = countJoints(cores[k].flatMap((i) => boxes.get(i) ?? [])); });
-  return out;
+    if (!kind && !typed) { const all = parts.map(cls); kind = all.includes('IFCCOLUMN') ? '柱' : all.includes('IFCBEAM') ? '梁' : ''; }
+    const cores = parts.filter((_, k) => types[k] === JOINT_CORE), mains = parts.filter((_, k) => MAIN[types[k]] === kind);
+    return {
+      lo, hi, kind, area: area ?? '',
+      floors: floorsOf(mains.length ? mains : parts),
+      joints: cores.length ? parts.filter((_, k) => JOINT_PARTS.has(types[k])) : [],
+      jointFloors: topsOfJoints(cores, boxes).map((i) => names[of[i]] ?? ''),
+    };
+  });
 }
 
 const inArea = (p: Product, area: string | null) => area === null || p.area === area;
 // 種類の分からないもの（ばらのボルト等）は台数に数えない
-const amount = (p: Product, kind: string | null) =>
-  (kind === JOINT ? p.jointCount : p.kind && (kind === null || p.kind === kind) ? 1 : 0);
+const amount = (p: Product, { kind, floor }: Filter) => {
+  if (kind === JOINT) return p.jointFloors.filter((x) => floor === null || x === floor).length;
+  return p.kind && (kind === null || p.kind === kind) && (floor === null || p.floors.includes(floor)) ? 1 : 0;
+};
 /** 絞り込みに合う台数 */
-export const countOf = (ps: Product[], f: Filter): number =>
-  ps.reduce((n, p) => n + (inArea(p, f.area) ? amount(p, f.kind) : 0), 0);
+export const countOf = (ps: Product[], f: Filter): number => ps.reduce((n, p) => n + (inArea(p, f.area) ? amount(p, f) : 0), 0);
 
-/** 種類の一覧（選んだ工区の中での台数）と、工区の一覧（選んだ種類の台数）。工区が無いIFCでは areas は空。 */
-export function countProducts(ps: Product[], f: Filter): { kinds: [string, number][]; areas: [string, number][] } {
-  const kinds = KIND_ORDER.filter((k) => ps.some((p) => amount(p, k) > 0));
+/** 種類・工区・階の一覧と台数。台数は、ほかの2つで選んだものの中での数。工区が無いIFCでは areas は空。 */
+export function countProducts(ps: Product[], f: Filter, floors: string[] = []): Record<'kinds' | 'areas' | 'floors', [string, number][]> {
+  const kinds = KIND_ORDER.filter((kind) => ps.some((p) => amount(p, { kind, area: null, floor: null }) > 0));
   const named = [...new Set(ps.map((p) => p.area).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
   const areas = named.length && ps.some((p) => !p.area && p.kind) ? [...named, ''] : named;
   return {
-    kinds: kinds.map((k) => [k, countOf(ps, { kind: k, area: f.area })]),
-    areas: areas.map((a) => [a, countOf(ps, { kind: f.kind, area: a })]),
+    kinds: kinds.map((kind) => [kind, countOf(ps, { ...f, kind })]),
+    areas: areas.map((area) => [area, countOf(ps, { ...f, area })]),
+    floors: floors.map((floor) => [floor, countOf(ps, { ...f, floor })]),
   };
 }
 
-/** 絞り込みに合う部材（番号順に 1=出す / 0=隠す）。製品はまるごと出し、仕口だけは仕口の部材に限る。 */
-export function visibleParts(t: PartTable, ps: Product[], f: Filter): Uint8Array {
-  const v = new Uint8Array(t.p.length);
+/** 絞り込みに合う部材（番号順に 1=出す / 0=隠す）。製品はまるごと出し、仕口は仕口の部材に、階を選んだらその階の部材に限る。 */
+export function visibleParts(t: PartTable, ps: Product[], { names, of }: Floors, f: Filter): Uint8Array {
+  const v = new Uint8Array(t.p.length), level = f.floor === null ? null : names.indexOf(f.floor);
   for (const p of ps) {
     if (!inArea(p, f.area)) continue;
     if (f.kind === JOINT) for (const i of p.joints) v[i] = 1;
     else if (f.kind === null || p.kind === f.kind) v.fill(1, p.lo, p.hi + 1);
   }
-  return v;
+  return level === null ? v : v.map((on, i) => (of[i] === level ? on : 0));
 }

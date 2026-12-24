@@ -14,6 +14,7 @@
  * - 部材情報: 頂点ごとに「何番目の部材か」(_PART)を持ち、名前・断面・材質などの表を
  *   シーンの extras.parts に入れる。形は lib/ifcParts.ts の PartTable。
  * - 通り芯: 名前と線を extras.grid に入れる。形は lib/ifcGrid.ts の GridData。
+ * - 階: 名前と高さ(m)を extras.floors に [[名前, 高さ], …] で入れる。使うのは lib/ifcFloors.ts。
  * - DBは触らない。成否は終了コードで返し、状態の更新は lib/prepareQueue.ts が行う。
  *
  * CLI: node scripts/ifc-to-glb.cjs <ifcPath> <glbPath>
@@ -119,7 +120,7 @@ function listElements(api, model) {
 
 // 部材の名前・断面・材質・属性の表。同じ文字が大量に出るので、文字列は1か所にまとめて番号で指す。
 function readPartTable(api, model, { ids, parent, typeOf }) {
-  const { IFCRELDEFINESBYPROPERTIES, IFCRELASSOCIATESMATERIAL } = require('web-ifc');
+  const { IFCRELDEFINESBYPROPERTIES, IFCRELASSOCIATESMATERIAL, IFCRELCONTAINEDINSPATIALSTRUCTURE, IFCBUILDINGSTOREY } = require('web-ifc');
   const push = (map, k, v) => { const a = map.get(k); if (a) a.push(v); else map.set(k, [v]); };
   const psets = new Map(); // 部材 → プロパティセットの行番号
   for (const id of linesOf(api, model, IFCRELDEFINESBYPROPERTIES)) {
@@ -133,6 +134,13 @@ function readPartTable(api, model, { ids, parent, typeOf }) {
     const rel = api.GetLine(model, id);
     const name = rel.RelatingMaterial && api.GetLine(model, rel.RelatingMaterial.value)?.Name?.value;
     if (name) for (const o of rel.RelatedObjects ?? []) material.set(o.value, name);
+  }
+  const floor = new Map(); // 部材 → 置かれている階
+  for (const id of linesOf(api, model, IFCRELCONTAINEDINSPATIALSTRUCTURE)) {
+    const rel = api.GetLine(model, id), place = rel.RelatingStructure?.value;
+    if (!place || api.GetLineType(model, place) !== IFCBUILDINGSTOREY) continue;
+    const name = api.GetLine(model, place).Name?.value;
+    if (name) for (const o of rel.RelatedElements ?? []) floor.set(o.value, name);
   }
 
   const s = [];
@@ -161,6 +169,7 @@ function readPartTable(api, model, { ids, parent, typeOf }) {
       ['@mat', material.get(id)],
     ]);
     for (const set of psets.get(id) ?? []) for (const [k, v] of readSet(set)) if (!row.has(k)) row.set(k, v);
+    if (!row.has('Data_Floor')) row.set('@floor', floor.get(id));
     const out = [parent.has(id) ? indexOf.get(parent.get(id)) : -1];
     for (const [k, v] of row) if (v !== undefined && v !== null && String(v).trim() !== '') out.push(intern(k), intern(v));
     return out;
@@ -168,21 +177,18 @@ function readPartTable(api, model, { ids, parent, typeOf }) {
   return { s, p };
 }
 
-// 通り芯。形状と同じ向き・単位（Yが上・m）の座標で返す。無ければ null。
-function readGrid(api, model) {
-  const { IFCGRID, IFCSIUNIT } = require('web-ifc');
+// 配置された点を、建物全体の座標（Zが上・m）へ移す関数。長さの単位が分からなければ null。
+function worldOf(api, model) {
+  const { IFCSIUNIT } = require('web-ifc');
   const PREFIX = { MILLI: 1e-3, CENTI: 1e-2, DECI: 1e-1 };
   const unit = linesOf(api, model, IFCSIUNIT).map((id) => api.GetLine(model, id)).find((u) => u.UnitType?.value === 'LENGTHUNIT');
   if (!unit) return null;
   const scale = unit.Prefix ? PREFIX[unit.Prefix.value] : 1;
   if (!scale) return null;
 
-  // web-ifc は座標を {value}、向き(DirectionRatios)をただの数で返す
-  const nums = (p) => [0, 1, 2].map((k) => (typeof p?.[k] === 'number' ? p[k] : p?.[k]?.value ?? 0));
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const unitVec = (v) => { const l = Math.hypot(...v) || 1; return v.map((q) => q / l); };
-  // 配置を親へたどりながら、点を建物全体の座標へ移す
-  const toWorld = (p, placement) => {
+  return (p, placement) => {
     for (let pl = placement; pl; pl = pl.PlacementRelTo) {
       const a = pl.RelativePlacement;
       const z = a.Axis ? unitVec(nums(a.Axis.DirectionRatios)) : [0, 0, 1];
@@ -193,6 +199,26 @@ function readGrid(api, model) {
     }
     return p.map((q) => q * scale);
   };
+}
+// web-ifc は座標を {value}、向き(DirectionRatios)をただの数で返す
+const nums = (p) => [0, 1, 2].map((k) => (typeof p?.[k] === 'number' ? p[k] : p?.[k]?.value ?? 0));
+
+// 階の名前と高さ。形状と同じ単位(m)で返す。無ければ null。
+function readFloors(api, model) {
+  const { IFCBUILDINGSTOREY } = require('web-ifc');
+  const toWorld = worldOf(api, model);
+  if (!toWorld) return null;
+  // 置き場所の書かれていない階は、書かれている高さ(Elevation)をそのまま使う
+  const floors = linesOf(api, model, IFCBUILDINGSTOREY).map((id) => api.GetLine(model, id, true)).filter((f) => f.Name?.value)
+    .map((f) => [f.Name.value, toWorld([0, 0, f.ObjectPlacement ? 0 : f.Elevation?.value ?? 0], f.ObjectPlacement)[2]]);
+  return floors.length ? floors : null;
+}
+
+// 通り芯。形状と同じ向き・単位（Yが上・m）の座標で返す。無ければ null。
+function readGrid(api, model) {
+  const { IFCGRID } = require('web-ifc');
+  const toWorld = worldOf(api, model);
+  if (!toWorld) return null;
 
   // 階ごとに同じ通りが入っているので、下の階から順に、まだ無い名前だけを採る
   const found = [];
@@ -223,11 +249,12 @@ async function extractPart(ifcPath, part, parts, outPath, onProgress) {
   if (model < 0) throw new Error('IFCとして読み込めませんでした');
   const elements = listElements(api, model);
   const table = part === 0 ? readPartTable(api, model, elements) : null; // 表は1つでよい
-  let grid = null;
-  if (part === 0) {
-    // 通り芯はおまけなので、読めない書き方でもモデルは作る
-    try { grid = readGrid(api, model); } catch (e) { console.error('通り芯を読み取れませんでした:', e.message); }
-  }
+  // 通り芯と階の高さはおまけなので、読めない書き方でもモデルは作る
+  const extra = (read, what) => {
+    if (part !== 0) return null;
+    try { return read(api, model); } catch (e) { console.error(`${what}を読み取れませんでした:`, e.message); return null; }
+  };
+  const grid = extra(readGrid, '通り芯'), floors = extra(readFloors, '階の高さ');
   const numbers = new Map(elements.ids.map((id, i) => [id, i]));
   const ids = elements.ids.filter((_, i) => i % parts === part);
 
@@ -284,6 +311,7 @@ async function extractPart(ifcPath, part, parts, outPath, onProgress) {
     origin: origin || [0, 0, 0],
     table,
     grid,
+    floors,
     groups: list.map((g) => ({ color: g.color, cell: g.cell, pos: g.pos.n, idx: g.idx.n })),
   });
   head = Buffer.from(head + ' '.repeat((4 - (Buffer.byteLength(head) % 4)) % 4));
@@ -366,13 +394,14 @@ async function buildGlb(partFiles) {
 
   const doc = new Document();
   const buffer = doc.createBuffer();
+  const mm = (q) => Math.round(q * 1000) / 1000;
   const grid = files.find((p) => p.grid)?.grid;
   if (grid) {
-    const mm = (q) => Math.round(q * 1000) / 1000;
     grid.y = mm(grid.y - origin[1]);
     grid.axes = grid.axes.map(([tag, line]) => [tag, line.map((q, k) => mm(q - origin[k % 2 ? 2 : 0]))]);
   }
-  const scene = doc.createScene().setExtras({ parts: files.find((p) => p.table).table, ...(grid ? { grid } : {}) });
+  const floors = files.find((p) => p.floors)?.floors.map(([name, y]) => [name, mm(y - origin[1])]);
+  const scene = doc.createScene().setExtras({ parts: files.find((p) => p.table).table, ...(grid && { grid }), ...(floors && { floors }) });
   const materials = new Map();
   let verts = 0, tris = 0;
   for (const [ck, colors] of cells) {

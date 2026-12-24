@@ -75,7 +75,10 @@ export function createGrid(data: GridData) {
 
   return {
     group,
-    ends, // 全体表示で通り名まで画面に入れるための点
+    /** 通り名の場所（全体表示で画面に入れるための点。モデルの中での座標） */
+    ends: () => ends.map((p) => p.clone().add(group.position)),
+    /** 置く高さを変える。null なら元の高さ（いちばん下の階） */
+    moveTo(y: number | null) { group.position.y = y === null ? 0 : y - data.y; },
     /** 通り名を画面上でいつも同じ大きさにする。表示の高さ(px)が変わるたびに呼ぶ。 */
     resize(height: number, fov: number) {
       const h = (LABEL_PX * 2 * Math.tan((fov * Math.PI) / 360)) / height;

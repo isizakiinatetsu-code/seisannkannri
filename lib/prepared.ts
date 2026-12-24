@@ -4,7 +4,7 @@
 // 準備したファイルの名前には、作り方の版を入れる。作り方を変えたら版を上げれば、登録済みのものも
 // 次に一覧が開かれたときに自動で作り直され、端末に残っている古い写しと取り違えることもない。
 const MADE = {
-  ifc: { version: 'v4', ext: 'glb' }, // v3: 部材情報（タップで名前や寸法を出す） / v4: 通り芯
+  ifc: { version: 'v5', ext: 'glb' }, // v3: 部材情報（タップで名前や寸法を出す） / v4: 通り芯 / v5: 階の高さ
   dxf: { version: 'd1', ext: 'cad' },
 } as const;
 export type PreparedKind = keyof typeof MADE;
@@ -22,7 +22,7 @@ export function fileNameOf(publicPath: string): string {
   return publicPath.split('/').pop() ?? '';
 }
 
-/** doc_x.ifc → doc_x.v4.glb、doc_x.dxf → doc_x.d1.cad。準備の要らない種類は null。 */
+/** doc_x.ifc → doc_x.v5.glb、doc_x.dxf → doc_x.d1.cad。準備の要らない種類は null。 */
 export function preparedName(kind: string, fileName: string): string | null {
   if (!isPrepared(kind)) return null;
   const { version, ext } = MADE[kind];

@@ -225,3 +225,38 @@ test('通り芯が読み取れない書き方のIFCでも、モデルは作る',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('階: 名前と高さを形状と同じ座標で持ち、階が書かれていない部材には、置かれている階を付ける', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ifcglb-'));
+  try {
+    const ifc = path.join(dir, 'f.ifc');
+    const glb = path.join(dir, 'f.glb');
+    // 箱の底は z=0。GL は建物の配置（1m）の上、2FL は配置が無く、書かれた高さ（4.5m）だけ
+    fs.writeFileSync(ifc, wideIfc(`
+#401=IFCCARTESIANPOINT((0.,0.,1000.));
+#402=IFCAXIS2PLACEMENT3D(#401,$,$);
+#403=IFCLOCALPLACEMENT($,#402);
+#404=IFCLOCALPLACEMENT(#403,#31);
+#405=IFCBUILDINGSTOREY('0000000000000000000405',$,'GL',$,$,#404,$,$,.ELEMENT.,0.);
+#406=IFCBUILDINGSTOREY('0000000000000000000406',$,'2FL',$,$,$,$,$,.ELEMENT.,4500.);
+#407=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000407',$,$,$,(#107),#405);
+#408=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000408',$,$,$,(#207),#406);
+#409=IFCPROPERTYSINGLEVALUE('Data_Floor',$,IFCLABEL('3FL'),$);
+#410=IFCPROPERTYSET('0000000000000000000410',$,'Pset_X',$,(#409));
+#411=IFCRELDEFINESBYPROPERTIES('0000000000000000000411',$,$,$,(#207),#410);`));
+    await convertFile(ifc, glb, { workers: 2 });
+    const { getBounds } = require('@gltf-transform/core');
+    const scene = (await readGlb(glb)).getRoot().listScenes()[0];
+    const { floors, parts } = scene.getExtras() as { floors: [string, number][]; parts: { s: (string | number)[]; p: number[][] } };
+    const bottom = getBounds(scene).min[1];
+    assert.deepEqual(floors.map((f) => f[0]), ['GL', '2FL']);
+    assert.ok(Math.abs(floors[0][1] - bottom - 1) < 0.002 && Math.abs(floors[1][1] - bottom - 4.5) < 0.002, `${floors} / ${bottom}`);
+    const rows = parts.p.map((row) => row.slice(1).map((n) => parts.s[n]).join(' '));
+    assert.deepEqual(rows.filter((r) => r.includes('PROXY')).sort(), [
+      '@class IFCBUILDINGELEMENTPROXY @name B100 @floor GL',
+      '@class IFCBUILDINGELEMENTPROXY @name B200 Data_Floor 3FL',
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

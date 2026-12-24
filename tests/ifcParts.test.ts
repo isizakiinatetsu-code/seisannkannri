@@ -1,13 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { countOf, countProducts, describePart, listProducts, productRange, visibleParts, type PartTable } from '../lib/ifcParts.ts';
-
-// 読みやすい形から、GLBに入っている形（文字列表＋番号）を作る
-function table(rows: [number, Record<string, string | number>][]): PartTable {
-  const s: (string | number)[] = [];
-  const at = (v: string | number) => { const i = s.indexOf(v); return i < 0 ? s.push(v) - 1 : i; };
-  return { p: rows.map(([g, o]) => [g, ...Object.entries(o).flatMap(([k, v]) => [at(k), at(v)])]), s };
-}
+import { countOf, countProducts, describePart, listProducts, productRange, visibleParts, type Filter } from '../lib/ifcParts.ts';
+import { findFloors } from '../lib/ifcFloors.ts';
+import { table } from './helpers/ifc.ts';
 
 const t = table([
   [-1, { '@class': 'IFCELEMENTASSEMBLY', '@name': 'K-1', Data_Length: 9000.26, Data_Floor: '2FL', Data_Stanza: '1', 製作状況: '加工図あり:12' }],
@@ -66,14 +61,14 @@ const m = table([
   /* 16 間柱 */ [-1, asm('2')], [16, row('間柱', 4000)], [16, row('スチフナー')],
   /* 19 製品に属さないボルト */ [-1, { '@class': 'IFCMECHANICALFASTENER' }],
 ]);
-// 仕口の管が置かれている場所 [下端, 上端, 横の位置]（m）。画面では3Dの形から測る
-const placed = (at: Record<number, [number, number, number?]>) => (ids: number[]) => new Map(ids.filter((i) => at[i]).map((i) => {
-  const [y0, y1, x = 0] = at[i];
-  return [i, { min: { x, y: y0, z: 0 }, max: { x: x + 0.4, y: y1, z: 0.4 } }];
-}));
-const none = placed({});
-const products = listProducts(m, placed({ 2: [3, 3.5], 6: [6, 6.5] }));
-const seen = (f: { kind: string | null; area: string | null }) => [...visibleParts(m, products, f)].flatMap((v, i) => (v ? [i] : []));
+// 部材の場所 [下端, 上端, 横の位置]（m）。画面では3Dの形から測る
+const placed = (at: Record<number, [number, number, number?]>) => new Map(Object.entries(at).map(([i, [y0, y1, x = 0]]) =>
+  [Number(i), { min: { x, y: y0, z: 0 }, max: { x: x + 0.4, y: y1, z: 0.4 } }]));
+const list = (t: ReturnType<typeof table>, at: Parameters<typeof placed>[0]) => { const b = placed(at), floors = findFloors(t, b); return { floors, ps: listProducts(t, b, floors) }; };
+const f = (o: Partial<Filter>): Filter => ({ kind: null, area: null, floor: null, ...o });
+const numbers = (v: Uint8Array) => [...v].flatMap((on, i) => (on ? [i] : []));
+const { floors, ps: products } = list(m, { 2: [3, 3.5], 6: [6, 6.5] });
+const seen = (o: Partial<Filter>) => numbers(visibleParts(m, products, floors, f(o)));
 
 test('製品の種類: 本柱があれば柱、無ければいちばん長い主材で決める', () => {
   assert.deepEqual(products.map((p) => [p.lo, p.hi, p.kind, p.area]), [
@@ -83,13 +78,14 @@ test('製品の種類: 本柱があれば柱、無ければいちばん長い主
 
 test('台数: 種類ごと・工区ごとに数え、選んだ条件でお互いを絞る。仕口は柱の中の仕口の数', () => {
   const ps = products;
-  assert.deepEqual(countProducts(ps, { kind: null, area: null }), {
+  assert.deepEqual(countProducts(ps, f({})), {
     kinds: [['柱', 1], ['仕口', 2], ['大梁', 2], ['小梁', 1], ['間柱', 1]],
     areas: [['1', 2], ['2', 2], ['', 1]],
+    floors: [],
   });
-  assert.deepEqual(countProducts(ps, { kind: '大梁', area: null }).areas, [['1', 1], ['2', 1], ['', 0]]);
-  assert.deepEqual(countProducts(ps, { kind: '仕口', area: null }).areas, [['1', 2], ['2', 0], ['', 0]]);
-  assert.deepEqual(countProducts(ps, { kind: null, area: '2' }).kinds, [['柱', 0], ['仕口', 0], ['大梁', 1], ['小梁', 0], ['間柱', 1]]);
+  assert.deepEqual(countProducts(ps, f({ kind: '大梁' })).areas, [['1', 1], ['2', 1], ['', 0]]);
+  assert.deepEqual(countProducts(ps, f({ kind: '仕口' })).areas, [['1', 2], ['2', 0], ['', 0]]);
+  assert.deepEqual(countProducts(ps, f({ area: '2' })).kinds, [['柱', 0], ['仕口', 0], ['大梁', 1], ['小梁', 0], ['間柱', 1]]);
 });
 
 test('仕口: 梁の高さが違って管が上下に分かれていても、つながっていれば1台', () => {
@@ -98,7 +94,7 @@ test('仕口: 梁の高さが違って管が上下に分かれていても、つ
     [-1, asm('1')], [0, row('本柱', 3000)], [0, row('通しダイア')], [0, row('仕口単管', 400)], [0, row('通しダイア')],
     [0, row('仕口単管', 200)], [0, row('通しダイア')], [0, row('ブラケット', 900)], [0, row('ブラケット', 900)],
   ]);
-  const count = (at: Parameters<typeof placed>[0]) => countOf(listProducts(t4, placed(at)), { kind: '仕口', area: null });
+  const count = (at: Parameters<typeof placed>[0]) => countOf(list(t4, at).ps, f({ kind: '仕口' }));
   assert.equal(count({ 3: [3.225, 3.6], 5: [3, 3.2] }), 1);
   assert.equal(count({ 3: [3, 3.6], 5: [4.2, 4.8] }), 2); // 間に柱がある（同じ階に2か所ある場合も）
   assert.equal(count({ 3: [3, 3.6], 5: [3, 3.6, 8] }), 2); // 同じ高さでも、離れた場所にある
@@ -106,18 +102,53 @@ test('仕口: 梁の高さが違って管が上下に分かれていても、つ
 
 test('工区が1つも入っていないIFCでは、工区の一覧を出さない', () => {
   const t2 = table([[-1, asm('なし')], [0, row('大梁', 5000)]]);
-  assert.deepEqual(countProducts(listProducts(t2, none), { kind: null, area: null }), { kinds: [['大梁', 1]], areas: [] });
+  assert.deepEqual(countProducts(list(t2, {}).ps, f({})), { kinds: [['大梁', 1]], areas: [], floors: [] });
 });
 
 test('表示する部材: 製品まるごと。仕口だけは柱の中の仕口の部材に限る', () => {
-  assert.deepEqual(seen({ kind: '大梁', area: null }), [7, 8, 9, 10, 11, 12]);
+  assert.deepEqual(seen({ kind: '大梁' }), [7, 8, 9, 10, 11, 12]);
   assert.deepEqual(seen({ kind: '大梁', area: '2' }), [11, 12]);
-  assert.deepEqual(seen({ kind: '仕口', area: null }), [2, 3, 4, 6]);
-  assert.deepEqual(seen({ kind: null, area: '2' }), [11, 12, 16, 17, 18]);
-  assert.equal(seen({ kind: null, area: null }).length, m.p.length);
+  assert.deepEqual(seen({ kind: '仕口' }), [2, 3, 4, 6]);
+  assert.deepEqual(seen({ area: '2' }), [11, 12, 16, 17, 18]);
+  assert.equal(seen({}).length, m.p.length);
 });
 
 test('種類の情報が無い他のソフトのIFCは、柱と梁だけ分ける', () => {
   const t3 = table([[-1, { '@class': 'IFCCOLUMN' }], [-1, { '@class': 'IFCBEAM' }], [-1, { '@class': 'IFCSLAB' }]]);
-  assert.deepEqual(countProducts(listProducts(t3, none), { kind: null, area: null }).kinds, [['柱', 1], ['梁', 1]]);
+  assert.deepEqual(countProducts(list(t3, {}).ps, f({})).kinds, [['柱', 1], ['梁', 1]]);
+});
+
+// ---- 階 ----
+const on = (type: string, floor: string) => ({ Data_ComponentType: type, Data_Floor: floor });
+const t5 = table([
+  /* 0 2階と3階を通る柱 */ [-1, { ...asm('1'), Data_Floor: '2FL' }], [0, on('本柱', '2FL')], [0, on('仕口単管', '2FL')], [0, on('ブラケット', '2FL')],
+  /* 4 */ [0, on('本柱', '3FL')], [0, on('仕口単管', '3FL')], [0, on('エレクションピース', '4FL')],
+  /* 7 3階の大梁 */ [-1, { ...asm('2'), Data_Floor: '3FL' }], [7, on('大梁', '3FL')], [7, on('スチフナー', '3FL')],
+]);
+const tall = list(t5, { 1: [0, 3], 2: [3, 3.5], 3: [3, 3.5, 0.4], 4: [3.5, 6], 5: [6, 6.5], 6: [7, 7.2], 8: [6, 6.5, 0.4], 9: [6, 6.5, 2] });
+const at = (o: Partial<Filter>) => numbers(visibleParts(t5, tall.ps, tall.floors, f(o)));
+
+test('階を選ぶと、その階の部材だけを出す（柱もその階の分だけ）', () => {
+  assert.deepEqual(at({ floor: '2FL' }), [0, 1, 2, 3]);
+  assert.deepEqual(at({ floor: '3FL' }), [4, 5, 7, 8, 9]);
+});
+
+test('階は、種類や工区と組み合わせられる', () => {
+  assert.deepEqual(at({ floor: '3FL', kind: '柱' }), [4, 5]);
+  assert.deepEqual(at({ floor: '3FL', kind: '仕口' }), [5]);
+  assert.deepEqual(at({ floor: '3FL', area: '2' }), [7, 8, 9]);
+});
+
+test('階ごとの台数: 柱は通っている階ごとに、仕口はその階にある数を数える。柱の金物だけがある階には数えない', () => {
+  const rows = (o: Partial<Filter>) => countProducts(tall.ps, f(o), tall.floors.names).floors;
+  assert.deepEqual(rows({}), [['4FL', 0], ['3FL', 2], ['2FL', 1]]);
+  assert.deepEqual(rows({ kind: '仕口' }), [['4FL', 0], ['3FL', 1], ['2FL', 1]]);
+  assert.deepEqual(rows({ area: '2' }), [['4FL', 0], ['3FL', 1], ['2FL', 0]]);
+  assert.deepEqual(countProducts(tall.ps, f({ floor: '2FL' })).kinds, [['柱', 1], ['仕口', 1], ['大梁', 0]]);
+  assert.equal(countOf(tall.ps, f({})), 2); // すべての階では、柱も1台
+});
+
+test('部材の情報: 階が書かれていない他のソフトのIFCでは、置かれている階を出す', () => {
+  const t6 = table([[-1, { '@class': 'IFCBEAM', '@name': 'G1', '@floor': '2F' }]]);
+  assert.deepEqual(describePart(t6, 0).sections[1], { title: '場所・製作', rows: [['階', '2F']] });
 });
