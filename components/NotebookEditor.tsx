@@ -33,7 +33,7 @@ function SaveState({ ns }: { ns: NoteState }) {
   return <span className="inline-flex items-center gap-1 text-xs text-gray-400"><Icon name="check" size={14} /> 保存済み</span>;
 }
 
-export default function NotebookEditor({ id, canEdit = true, onClose }: { id: number; canEdit?: boolean; onClose: () => void }) {
+export default function NotebookEditor({ id, visible, canEdit = true, onTitle }: { id: number; visible: boolean; canEdit?: boolean; onTitle?: (title: string) => void }) {
   const [pens, setPens] = useDeviceSetting('pensNote', useMemo(() => pensOr(PENS), []));
   const [finger, setFinger] = useDeviceSetting('inkFinger', fingerOr);
   const [chosen, setUsing] = useState<Using>('pen');
@@ -78,6 +78,7 @@ export default function NotebookEditor({ id, canEdit = true, onClose }: { id: nu
   useEffect(() => { board?.setTool(tool); }, [board, tool]);
   useEffect(() => { board?.setFinger(finger && canEdit); }, [board, finger, canEdit]);
   useEffect(() => { board?.setRuler(ruler); }, [board, ruler]);
+  useEffect(() => { if (ns.title) onTitle?.(ns.title); }, [ns.title, onTitle]);
 
   async function addPhotos(list: File[]) {
     if (!board || busy || !list.length) return;
@@ -162,12 +163,11 @@ export default function NotebookEditor({ id, canEdit = true, onClose }: { id: nu
   const pill = 'pointer-events-none absolute z-10 bg-gray-800/80 text-white rounded-full';
   return (
     <div
-      role="dialog" aria-modal="true" aria-label={ns.title || 'ノート'}
-      className="fixed inset-0 z-[60] flex flex-col bg-[#e5e9ef]"
+      aria-label={ns.title || 'ノート'}
+      className={`absolute inset-0 flex flex-col bg-[#e5e9ef] ${visible ? '' : 'hidden'}`}
       style={{ WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
     >
       <header className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-gray-200 bg-white px-2 py-1.5 sm:px-3">
-        <button type="button" onClick={onClose} className={BUTTON}><Icon name="home" size={16} /> <span className="hidden sm:inline">一覧</span></button>
         <button type="button" onClick={() => setShowPages((v) => !v)} className={BUTTON} aria-label="ページ一覧"><Icon name="pages" size={16} /><span className="hidden sm:inline">ページ</span></button>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <button type="button" onClick={canEdit ? rename : undefined} className="min-w-0 truncate text-sm font-bold text-gray-800" title={ns.title}>{ns.title || '無題'}</button>
