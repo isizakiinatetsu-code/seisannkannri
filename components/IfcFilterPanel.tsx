@@ -39,7 +39,7 @@ export default function IfcFilterPanel({ panel, products, floors, filter, onChan
         </>
       )}
       {panel === 'floor' && products.some((p) => p.floors.length > 1) && (
-        <p className="text-[11px] leading-4 text-gray-500 px-1">何階分も通る柱は、通っている階ごとに数えています。</p>
+        <p className="text-[11px] leading-4 text-gray-500 px-1">柱はエレクションピースで区切られた1本ごとに出し、通っている階ごとに数えています。</p>
       )}
     </div>
   );

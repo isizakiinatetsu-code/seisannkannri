@@ -356,6 +356,8 @@ export default function IfcViewer({ url, name, onClose, docId, progress }: Props
           const mark = info.sections.flatMap((x) => x.rows).find(([k]) => k === '製品符号')?.[1];
           setPicked({ info, product: p && { lo: p.lo, hi: p.hi, name: mark ? `製品 ${mark}` : '選んだ製品' }, floor });
         };
+        // 階を選んだときに画面に収める部材（種類や工区では変えない）
+        const floorParts = (floor: string | null) => { const on = visibleParts(parts!, list, levels, { ...ALL, floor }); return [...boxes.keys()].filter((i) => on[i]); };
         controls3dRef.current = {
           show: (f, s) => {
             if (!parts) return;
@@ -366,7 +368,7 @@ export default function IfcViewer({ url, name, onClose, docId, progress }: Props
             if (s) three.focusOn(boxOfAll(boxes, [...parts.p.keys()].slice(s.lo, s.hi + 1)));
             else if (back) three.focusOn(null);
             // 種類や工区を選んだだけでは、見ている所を変えない
-            if (!s && (back || next !== level)) three.goTo(next < 0 ? null : boxOfAll(boxes, [...boxes.keys()].filter((i) => levels.of[i] === next)), levels.tops[next] ?? null);
+            if (!s && (back || next !== level)) three.goTo(next < 0 ? null : boxOfAll(boxes, floorParts(f.floor)), levels.tops[next] ?? null);
             level = next;
           },
           grid: three.showGrid,

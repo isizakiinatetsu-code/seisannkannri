@@ -128,13 +128,14 @@ const t5 = table([
 const tall = list(t5, { 1: [0, 3], 2: [3, 3.5], 3: [3, 3.5, 0.4], 4: [3.5, 6], 5: [6, 6.5], 6: [7, 7.2], 8: [6, 6.5, 0.4], 9: [6, 6.5, 2] });
 const at = (o: Partial<Filter>) => numbers(visibleParts(t5, tall.ps, tall.floors, f(o)));
 
-test('階を選ぶと、その階の部材だけを出す（柱もその階の分だけ）', () => {
-  assert.deepEqual(at({ floor: '2FL' }), [0, 1, 2, 3]);
-  assert.deepEqual(at({ floor: '3FL' }), [4, 5, 7, 8, 9]);
+test('階を選ぶと、その階の部材だけを出す（柱は継手から継手まで1本で出す）', () => {
+  // 柱はエレクションピースからエレクションピースまでが1本なので、通っている階のどれを選んでも切らずに出す
+  assert.deepEqual(at({ floor: '2FL' }), [0, 1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(at({ floor: '3FL' }), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
 test('階は、種類や工区と組み合わせられる', () => {
-  assert.deepEqual(at({ floor: '3FL', kind: '柱' }), [4, 5]);
+  assert.deepEqual(at({ floor: '3FL', kind: '柱' }), [0, 1, 2, 3, 4, 5, 6]);
   assert.deepEqual(at({ floor: '3FL', kind: '仕口' }), [5]);
   assert.deepEqual(at({ floor: '3FL', area: '2' }), [7, 8, 9]);
 });

@@ -198,13 +198,19 @@ export function countProducts(ps: Product[], f: Filter, floors: string[] = []): 
   };
 }
 
-/** 絞り込みに合う部材（番号順に 1=出す / 0=隠す）。製品はまるごと出し、仕口は仕口の部材に、階を選んだらその階の部材に限る。 */
+/**
+ * 絞り込みに合う部材（番号順に 1=出す / 0=隠す）。製品はまるごと出し、仕口は仕口の部材に、階を選んだらその階の部材に限る。
+ * 柱はエレクションピース（節の継手）で区切られた1本なので、その階を通っていれば切らずにまるごと出す。
+ */
 export function visibleParts(t: PartTable, ps: Product[], { names, of }: Floors, f: Filter): Uint8Array {
   const v = new Uint8Array(t.p.length), level = f.floor === null ? null : names.indexOf(f.floor);
   for (const p of ps) {
     if (!inArea(p, f.area)) continue;
-    if (f.kind === JOINT) for (const i of p.joints) v[i] = 1;
-    else if (f.kind === null || p.kind === f.kind) v.fill(1, p.lo, p.hi + 1);
+    const here = (i: number) => level === null || of[i] === level;
+    if (f.kind === JOINT) { for (const i of p.joints) if (here(i)) v[i] = 1; }
+    else if (f.kind !== null && p.kind !== f.kind) continue;
+    else if (level === null || p.kind === '柱') { if (f.floor === null || p.floors.includes(f.floor)) v.fill(1, p.lo, p.hi + 1); }
+    else for (let i = p.lo; i <= p.hi; i++) if (here(i)) v[i] = 1;
   }
-  return level === null ? v : v.map((on, i) => (of[i] === level ? on : 0));
+  return v;
 }
