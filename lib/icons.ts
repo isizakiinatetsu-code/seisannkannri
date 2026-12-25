@@ -29,6 +29,7 @@ export type IconName =
   | 'user'
   | 'worker'
   | 'inbox'
+  | 'share'
   | 'palette'
   | 'close'
   | 'chevron-left'
@@ -89,6 +90,7 @@ export const ICON_PATHS: Record<IconName, string> = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   worker: '<circle cx="12" cy="10" r="3.5"/><path d="M5 21a7 7 0 0 1 14 0"/><path d="M7 7a5 5 0 0 1 10 0z"/>',
   inbox: '<path d="M3 13l3-9h12l3 9v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/>',
+  share: '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.6M8.2 13.2l7.6 4.6"/>',
   palette:
     '<path d="M12 3a9 9 0 1 0 0 18c1 0 2-1 2-2s-1-2-1-3 1-2 2-2h2a4 4 0 0 0 4-4c0-3.8-4-5-9-5z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16.5" cy="10.5" r="1"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',

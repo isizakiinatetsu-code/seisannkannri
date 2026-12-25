@@ -12,7 +12,7 @@ import type { PaperChoice } from './PaperOptions';
 import { openNote, type NoteHandle, type NoteState } from '@/lib/noteBook';
 import { importFiles } from '@/lib/noteImport';
 import { notePaper } from '@/lib/notePaper';
-import { pageThumb, printPaper, savePdf } from '@/lib/paperOut';
+import { makePdfBlob, pageJpegBlob, pageThumb, printPaper, savePdf } from '@/lib/paperOut';
 import { pensOr, startPens, styled, toolOf, type Using } from '@/lib/pens';
 
 // ノートを開いて書く画面。書き味・道具・拡大・PDFは資料や伝票と同じ（lib/inkBoard.ts, components/PenBar.tsx）。
@@ -34,7 +34,7 @@ function SaveState({ ns }: { ns: NoteState }) {
   return <span className="inline-flex items-center gap-1 text-xs text-gray-400"><Icon name="check" size={14} /> 保存済み</span>;
 }
 
-export default function NotebookEditor({ id, visible, canEdit = true, onTitle }: { id: number; visible: boolean; canEdit?: boolean; onTitle?: (title: string) => void }) {
+export default function NotebookEditor({ id, visible, canEdit = true, onTitle, onBack }: { id: number; visible: boolean; canEdit?: boolean; onTitle?: (title: string) => void; onBack?: () => void }) {
   const [pens, setPens] = useDeviceSetting('pensNote', useMemo(() => pensOr(PENS), []));
   const [finger, setFinger] = useDeviceSetting('inkFinger', fingerOr);
   const [chosen, setUsing] = useState<Using>('pen');
@@ -47,6 +47,8 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
   const [showPages, setShowPages] = useState(false);
   const [hint, setHint] = useState(true);
   const [fresh, setFresh] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [shareMsg, setShareMsg] = useState('');
   const note = useRef<NoteHandle | null>(null);
   const files = useRef<HTMLInputElement>(null);
   const using = canEdit ? chosen : 'hand', tip = fresh && !picked ? TIPS[using] : undefined;
@@ -159,6 +161,43 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
     }
   }
 
+  // ノートを「資料」タブに共有する。PDFは1件、JPGはページごとに1件ずつ送る。
+  async function share(fmt: 'PDF' | 'JPG', projectName: string) {
+    if (!board || busy || !ns.pages.length) return;
+    setShowShare(false);
+    const paper = notePaper(ns.pages);
+    const title = ns.title || 'ノート';
+    const show = (n: number) => setBusy(`資料に共有しています…${paper.pages.length > 1 ? `（${n} / ${paper.pages.length}ページ）` : ''}`);
+    show(1);
+    try {
+      const strokes = board.strokes();
+      const out: { name: string; blob: Blob }[] = [];
+      if (fmt === 'PDF') {
+        out.push({ name: `${title}.pdf`, blob: await makePdfBlob(paper, strokes, 0, show) });
+      } else {
+        for (let i = 0; i < paper.pages.length; i++) {
+          show(i + 1);
+          const suffix = paper.pages.length > 1 ? `_${i + 1}` : '';
+          out.push({ name: `${title}${suffix}.jpg`, blob: await pageJpegBlob(paper, strokes, i) });
+        }
+      }
+      for (const f of out) {
+        const fd = new FormData();
+        fd.append('file', new File([f.blob], f.name, { type: f.blob.type }));
+        if (projectName.trim()) fd.append('project_name', projectName.trim());
+        const res = await fetch('/api/documents', { method: 'POST', body: fd });
+        if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || '共有できませんでした'); }
+      }
+      setShareMsg(`✅ 資料に共有しました（${fmt}・${out.length}件）`);
+      setTimeout(() => setShareMsg(''), 6000);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '共有できませんでした。もう一度お試しください。');
+    } finally {
+      paper.close();
+      setBusy('');
+    }
+  }
+
   const rename = () => {
     const t = window.prompt('ノートの名前', ns.title)?.trim();
     if (t == null || !t || t === ns.title) return;
@@ -194,6 +233,7 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
       style={{ WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
     >
       <header className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-gray-200 bg-white px-2 py-1.5 sm:px-3">
+        {onBack && <button type="button" onClick={onBack} className={BUTTON} aria-label="一覧に戻る" title="ノート一覧に戻る"><Icon name="back" size={16} /><span className="hidden sm:inline">戻る</span></button>}
         <button type="button" onClick={() => setShowPages((v) => !v)} className={BUTTON} aria-label="ページ一覧"><Icon name="pages" size={16} /><span className="hidden sm:inline">ページ</span></button>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <button type="button" onClick={canEdit ? rename : undefined} className="min-w-0 truncate text-sm font-bold text-gray-800" title={ns.title}>{ns.title || '無題'}</button>
@@ -216,6 +256,7 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
         <div className="flex flex-shrink-0 items-center gap-1.5">
           <button type="button" onClick={() => output('PDF')} disabled={!ns.pages.length || !!busy} className={BUTTON} aria-label="PDFにする" title="書き込み入りのPDFにする"><Icon name="document" size={16} /><span className="hidden sm:inline">PDF</span></button>
           <button type="button" onClick={() => output('印刷')} disabled={!ns.pages.length || !!busy} className={BUTTON} aria-label="印刷"><Icon name="printer" size={16} /><span className="hidden sm:inline">印刷</span></button>
+          {canEdit && <button type="button" onClick={() => setShowShare(true)} disabled={!ns.pages.length || !!busy} className={BUTTON} aria-label="資料に共有" title="資料タブに追加する"><Icon name="share" size={16} /><span className="hidden sm:inline">共有</span></button>}
         </div>
       </header>
 
@@ -254,7 +295,51 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
                 {tip || (finger ? '指でもペンでも書けます。動かす・拡大は2本の指で' : 'ペンかマウスで書けます。指1本で動かす、2本で拡大')}
               </div>
             )}
+            {shareMsg && <div className={`${pill} left-1/2 -translate-x-1/2 bottom-16 px-4 py-2 text-sm whitespace-nowrap`}>{shareMsg}</div>}
           </div>
+        </div>
+      </div>
+      {showShare && <ShareDialog title={ns.title || 'ノート'} onClose={() => setShowShare(false)} onShare={share} />}
+    </div>
+  );
+}
+
+// ノートを「資料」タブに共有する小さな窓（形式・物件）。
+function ShareDialog({ title, onClose, onShare }: { title: string; onClose: () => void; onShare: (fmt: 'PDF' | 'JPG', project: string) => void }) {
+  const [fmt, setFmt] = useState<'PDF' | 'JPG'>('PDF');
+  const [project, setProject] = useState('');
+  const [projects, setProjects] = useState<string[]>([]);
+  // 物件の候補を読み込む
+  useEffect(() => {
+    let on = true;
+    fetch('/api/deliveries/projects')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((a) => { if (on && Array.isArray(a)) setProjects(a.filter((x): x is string => typeof x === 'string')); })
+      .catch(() => { /* 候補が無くても手入力できる */ });
+    return () => { on = false; };
+  }, []);
+  const FMT = 'flex-1 rounded-lg border px-3 py-2 text-sm font-medium';
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
+      <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <h3 className="mb-1 font-bold text-gray-800">資料に共有</h3>
+        <p className="mb-4 text-xs text-gray-500">「{title}」を資料タブに追加します。</p>
+
+        <label className="mb-1 block text-xs font-medium text-gray-500">形式</label>
+        <div className="mb-4 flex gap-2">
+          {(['PDF', 'JPG'] as const).map((k) => (
+            <button key={k} type="button" onClick={() => setFmt(k)} className={FMT} style={fmt === k ? { background: '#0d2c66', color: 'white', borderColor: '#0d2c66' } : { borderColor: '#d1d5db', color: '#374151' }}>{k}</button>
+          ))}
+        </div>
+
+        <label className="mb-1 block text-xs font-medium text-gray-500">物件（空欄＝全物件共通）</label>
+        <input list="note-share-projects" value={project} onChange={(e) => setProject(e.target.value)} placeholder="物件名を入力または選択" className="mb-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none" />
+        <datalist id="note-share-projects">{projects.map((p) => <option key={p} value={p} />)}</datalist>
+        <p className="mb-4 mt-1 text-xs text-gray-400">{fmt === 'JPG' ? '複数ページは、ページごとに1枚ずつ追加します。' : '全ページを1つのPDFにして追加します。'}</p>
+
+        <div className="flex items-center justify-end gap-2">
+          <button onClick={onClose} className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100">やめる</button>
+          <button onClick={() => onShare(fmt, project)} className="rounded-lg px-4 py-2 text-sm font-medium text-white" style={{ background: '#0d2c66' }}>共有する</button>
         </div>
       </div>
     </div>

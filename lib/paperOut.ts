@@ -55,8 +55,8 @@ export async function pageThumb(paper: Paper, strokes: readonly Stroke[], i: num
   return url;
 }
 
-/** PDFにして保存する。用紙は元の資料と同じ大きさ。margin(mm) は用紙のまわりの余白 */
-export async function savePdf(paper: Paper, strokes: readonly Stroke[], file: string, margin: number, onPage: (page: number) => void): Promise<void> {
+/** 紙と書き込みを重ねたPDFを組み立てる。保存・共有で中身は同じ。margin(mm) は用紙のまわりの余白 */
+async function buildPdf(paper: Paper, strokes: readonly Stroke[], margin: number, onPage: (page: number) => void) {
   const [{ jsPDF }] = await Promise.all([import('jspdf'), photosReady(strokes)]);
   const sheet = (i: number) => ({ size: [paper.mm[i].w, paper.mm[i].h] as [number, number], way: paper.mm[i].w > paper.mm[i].h ? ('landscape' as const) : ('portrait' as const) });
   const first = sheet(0);
@@ -69,7 +69,25 @@ export async function savePdf(paper: Paper, strokes: readonly Stroke[], file: st
     doc.addImage(new Uint8Array(await (await toBlob(image, 'image/jpeg')).arrayBuffer()), 'JPEG', margin, margin, w, (w * size[1]) / size[0]);
     image.width = 0;
   }
-  doc.save(file);
+  return doc;
+}
+
+/** PDFにして保存する。用紙は元の資料と同じ大きさ。margin(mm) は用紙のまわりの余白 */
+export async function savePdf(paper: Paper, strokes: readonly Stroke[], file: string, margin: number, onPage: (page: number) => void): Promise<void> {
+  (await buildPdf(paper, strokes, margin, onPage)).save(file);
+}
+
+/** PDFをBlobで作る（資料への共有など、ダウンロードせずに中身がほしいとき） */
+export async function makePdfBlob(paper: Paper, strokes: readonly Stroke[], margin: number, onPage: (page: number) => void): Promise<Blob> {
+  return (await buildPdf(paper, strokes, margin, onPage)).output('blob');
+}
+
+/** 1ページを、紙と書き込みを重ねたJPEGのBlobにする（資料への共有など） */
+export async function pageJpegBlob(paper: Paper, strokes: readonly Stroke[], i: number): Promise<Blob> {
+  await photosReady(strokes);
+  const image = await pageImage(paper, strokes, i);
+  try { return await toBlob(image, 'image/jpeg'); }
+  finally { image.width = 0; }
 }
 
 /** 印刷する。画面を移らないよう、見えない枠の中で印刷する（iPadで編集画面に戻れなくなるため） */
