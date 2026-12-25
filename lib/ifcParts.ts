@@ -139,19 +139,43 @@ const JOINT_CORE = '仕口単管'; // 仕口の中心の管。梁の高さが違
 const JOINT_PARTS = new Set([JOINT_CORE, '通しダイア', '内ダイア', '外ダイア', 'ブラケット', 'スチフナー（仕口）']);
 const KIND_ORDER = ['柱', JOINT, '大梁', '小梁', '間柱', '梁', 'ブレース', '方杖', '母屋', '胴縁'];
 
-// 1か所の仕口の管は板1枚ぶん（実測16〜36mm）だけ離れ、別の仕口とは柱をはさんで離れる（実測583mm以上）
-const TOUCHING = 0.2;
-const touching = (a: PartBox, b: PartBox) =>
-  (['x', 'y', 'z'] as const).every((k) => a.min[k] - b.max[k] < TOUCHING && b.min[k] - a.max[k] < TOUCHING);
+export const DIAPHRAGMS = new Set(['通しダイア', '内ダイア', '外ダイア']);
+const BRACKET = 'ブラケット';
 
-/** 仕口を1か所ずつにまとめ、それぞれのいちばん上の管を返す。つながっている管は、まとめて1か所。 */
-function topsOfJoints(cores: number[], boxes: ReadonlyMap<number, PartBox>): number[] {
-  const tops: number[] = [], box = (i: number) => boxes.get(i)!;
-  for (const core of cores.filter((i) => boxes.has(i)).sort((a, b) => box(a).min.y - box(b).min.y)) {
-    const k = tops.findIndex((top) => touching(box(top), box(core)));
-    tops[k < 0 ? tops.length : k] = core;
+// 1か所の仕口の部材は板1枚ぶん（実測16〜36mm）までしか離れず、別の仕口とは柱をはさんで離れる（実測583mm以上）
+const TOUCHING = 0.2;
+// 管もブラケットも無い仕口は上下のダイアフラムだけになる。その2枚の間（＝梁せい）の上限（m）
+const BEAM_DEPTH = 1;
+const touching = (a: PartBox, b: PartBox, y = TOUCHING) =>
+  (['x', 'y', 'z'] as const).every((k) => { const room = k === 'y' ? y : TOUCHING; return a.min[k] - b.max[k] < room && b.min[k] - a.max[k] < room; });
+
+/** 触れ合っているものどうしを1まとまりにする（間に入ったものを通してつながる場合も） */
+function clusters(parts: number[], boxes: ReadonlyMap<number, PartBox>, y?: number): number[][] {
+  const out: number[][] = [];
+  for (const i of parts) {
+    const mine = [i];
+    for (let k = out.length - 1; k >= 0; k--) if (out[k].some((j) => touching(boxes.get(i)!, boxes.get(j)!, y))) mine.push(...out.splice(k, 1)[0]);
+    out.push(mine);
   }
-  return tops;
+  return out;
+}
+
+/**
+ * 仕口を1か所ずつにまとめ、それぞれを代表する部材（いちばん上の管。無ければダイアフラム）を返す。
+ * 柱が切れずに通っている仕口には管が無いので、管だけでなくダイアフラムとブラケットも見る。
+ */
+function topsOfJoints(parts: number[], typeOf: (i: number) => string, boxes: ReadonlyMap<number, PartBox>): number[] {
+  const used = parts.filter((i) => boxes.has(i) && (typeOf(i) === JOINT_CORE || typeOf(i) === BRACKET || DIAPHRAGMS.has(typeOf(i))));
+  const joints: number[][] = [], plates: number[] = [];
+  for (const c of clusters(used, boxes)) {
+    if (c.some((i) => typeOf(i) === JOINT_CORE)) joints.push(c);
+    else if (c.some((i) => DIAPHRAGMS.has(typeOf(i)))) { if (c.some((i) => typeOf(i) === BRACKET)) joints.push(c); else plates.push(...c); }
+  }
+  joints.push(...clusters(plates, boxes, BEAM_DEPTH).filter((c) => c.length > 1)); // 1枚だけの板は、柱の頭の蓋など
+  return joints.map((c) => {
+    const cores = c.filter((i) => typeOf(i) === JOINT_CORE);
+    return (cores.length ? cores : c.filter((i) => DIAPHRAGMS.has(typeOf(i)))).reduce((a, b) => (boxes.get(b)!.max.y > boxes.get(a)!.max.y ? b : a));
+  }).sort((a, b) => boxes.get(a)!.min.y - boxes.get(b)!.min.y);
 }
 
 /** 製品の一覧。boxes は部材の3Dでの場所（仕口の管がつながっているかを見る）。 */
@@ -173,12 +197,14 @@ export function listProducts(t: PartTable, boxes: ReadonlyMap<number, PartBox>, 
     });
     // 種別の入っていないIFC（他のソフト）は、柱と梁だけ分かる
     if (!kind && !typed) { const all = parts.map(cls); kind = all.includes('IFCCOLUMN') ? '柱' : all.includes('IFCBEAM') ? '梁' : ''; }
-    const cores = parts.filter((_, k) => types[k] === JOINT_CORE), mains = parts.filter((_, k) => MAIN[types[k]] === kind);
+    // 仕口を数えるのは柱。大梁などにもダイアフラムの付くものがあるので、柱でなければ管のあるものだけ
+    const tops = kind === '柱' || types.includes(JOINT_CORE) ? topsOfJoints(parts, (i) => types[i - lo], boxes) : [];
+    const mains = parts.filter((_, k) => MAIN[types[k]] === kind);
     return {
       lo, hi, kind, area: area ?? '',
       floors: floorsOf(mains.length ? mains : parts),
-      joints: cores.length ? parts.filter((_, k) => JOINT_PARTS.has(types[k])) : [],
-      jointFloors: topsOfJoints(cores, boxes).map((i) => names[of[i]] ?? ''),
+      joints: tops.length ? parts.filter((_, k) => JOINT_PARTS.has(types[k])) : [],
+      jointFloors: tops.map((i) => names[of[i]] ?? ''),
     };
   });
 }

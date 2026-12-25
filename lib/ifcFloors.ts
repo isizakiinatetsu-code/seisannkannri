@@ -1,4 +1,4 @@
-import { column, productsIn, said, type PartBox, type PartTable } from './ifcParts.ts';
+import { column, DIAPHRAGMS, productsIn, said, type PartBox, type PartTable } from './ifcParts.ts';
 
 // 部材ごとの階を決める（画面には依存しない）。
 // 柱は1本で何階分も通るので、製品ではなく部材ごとに分ける。ボルトなど階の書かれていない部材は、
@@ -39,8 +39,13 @@ function splitAtJoints(t: PartTable, boxes: ReadonlyMap<number, PartBox>, of: In
   }
   const above = (a: PartBox, b: PartBox) => a.min.x < b.max.x && b.min.x < a.max.x && a.min.z < b.max.z && b.min.z < a.max.z;
   for (const c of columns) {
-    let core = -1;
-    for (let i = c.lo; i <= c.hi; i++) if (of[i] >= 0 && boxes.has(i) && said(type(i)) === '仕口単管' && (core < 0 || boxes.get(i)!.max.y > boxes.get(core)!.max.y)) core = i;
+    const highest = (is: (kind: string) => boolean) => {
+      let best = -1;
+      for (let i = c.lo; i <= c.hi; i++) if (of[i] >= 0 && boxes.has(i) && is(said(type(i))) && (best < 0 || boxes.get(i)!.max.y > boxes.get(best)!.max.y)) best = i;
+      return best;
+    };
+    let core = highest((kind) => kind === '仕口単管');
+    if (core < 0) core = highest((kind) => DIAPHRAGMS.has(kind)); // 柱が切れずに通っていて、管の無い仕口
     if (core < 0) continue;
     const from = boxes.get(core)!.max.y, top = c.shafts.reduce((a, b) => (b.max.y > a.max.y ? b : a));
     if (top.max.y <= from || top.max.y - from > STUB) continue;
