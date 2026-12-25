@@ -13,6 +13,10 @@ import SlipGallery from '@/components/SlipGallery';
 import ReceiptGallery from '@/components/ReceiptGallery';
 import ResourcePanel from '@/components/ResourcePanel';
 import NotebookPanel from '@/components/NotebookPanel';
+import PlatingCalendar from '@/components/PlatingCalendar';
+import PlatingModal from '@/components/PlatingModal';
+import PlatingForm from '@/components/PlatingForm';
+import type { Plating, PlatingInput } from '@/lib/plating';
 import SideMenu, { MenuDrawer, type NavGroup } from '@/components/SideMenu';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
 import { normalizeName } from '@/lib/textNormalize';
@@ -88,6 +92,15 @@ export default function HomePage() {
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
   const canEdit = role === 'edit' || role === 'admin';
   const isAdmin = role === 'admin';
+  // 予定表の表示切替（納入予定 / めっき予定）と、めっきのデータ・モーダル
+  const [calKind, setCalKind] = useState<'納入' | 'めっき'>('納入');
+  const [platings, setPlatings] = useState<Plating[]>([]);
+  const [platingsLoaded, setPlatingsLoaded] = useState(false);
+  const [selectedPlating, setSelectedPlating] = useState<Plating | null>(null);
+  const [showPlatingForm, setShowPlatingForm] = useState(false);
+  const [editPlating, setEditPlating] = useState<Plating | null>(null);
+  const [platingImporting, setPlatingImporting] = useState(false);
+  const platingMode = tab === 'calendar' && calKind === 'めっき';
 
   useEffect(() => {
     fetch('/api/auth/me').then(r => r.json()).then(d => setRole(d.user?.role ?? null)).catch(() => {});
@@ -587,6 +600,67 @@ export default function HomePage() {
     return out;
   }, [allProjects, deliveries]);
 
+  // ---- めっき予定 ----
+  const loadPlatings = useCallback(async () => {
+    try {
+      const res = await fetch('/api/platings', { cache: 'no-store' });
+      const data = await res.json();
+      if (Array.isArray(data)) { setPlatings(data); setPlatingsLoaded(true); }
+    } catch { /* noop */ }
+  }, []);
+  const platingGalvanizers = useMemo(() => [...new Set(platings.map(p => p.galvanizer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja')), [platings]);
+  const platingPickupTos = useMemo(() => [...new Set(platings.map(p => p.pickup_to).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja')), [platings]);
+  const platingProjects = useMemo(() => {
+    const s = new Set<string>(platings.map(p => p.project_name));
+    for (const p of projectOptions) s.add(p);
+    return [...s];
+  }, [platings, projectOptions]);
+
+  async function savePlating(input: PlatingInput, id: number | null): Promise<string | null> {
+    const res = await saveFetch(id ? `/api/platings/${id}` : '/api/platings', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      let msg = '保存できませんでした。もう一度お試しください';
+      try { msg = (await res.json())?.error || msg; } catch { /* noop */ }
+      return msg;
+    }
+    await loadPlatings();
+    setShowPlatingForm(false);
+    setEditPlating(null);
+    return null;
+  }
+
+  async function deletePlating(id: number) {
+    const res = await saveFetch(`/api/platings/${id}`, { method: 'DELETE' });
+    if (!res.ok) { alert('削除できませんでした。もう一度お試しください'); return; }
+    setSelectedPlating(null);
+    await loadPlatings();
+  }
+
+  async function importPlating(file: File) {
+    setPlatingImporting(true);
+    setImportMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await saveFetch('/api/platings/import', { method: 'POST', body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) setImportMsg(`❌ ${data.error || '取り込みに失敗しました'}`);
+      else {
+        setImportMsg(`✅ めっき予定を取り込みました：追加${data.added}件 / 更新${data.updated}件${data.skipped ? `（スキップ${data.skipped}件）` : ''}`);
+        await loadPlatings();
+      }
+    } catch {
+      setImportMsg('❌ 取り込みに失敗しました');
+    } finally {
+      setPlatingImporting(false);
+      setTimeout(() => setImportMsg(''), 12000);
+    }
+  }
+
   const hasFilters = Object.values(filters).some(v => v !== '');
 
   const tabItems: { id: Tab; icon: IconName; label: string }[] = [
@@ -808,6 +882,21 @@ export default function HomePage() {
               {newItems.length > 0 && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-white" style={{ background: 'var(--accent-blue)' }} />}
             </button>
           )}
+          {tab === 'calendar' && (
+            <div className="flex gap-1 mr-1">
+              {(['納入', 'めっき'] as const).map(k => (
+                <button key={k} onClick={() => { setCalKind(k); if (k === 'めっき' && !platingsLoaded) loadPlatings(); }} className="px-2.5 py-1 rounded-lg text-sm font-bold transition-colors" style={calKind === k ? { background: '#0d2c66', color: 'white' } : { background: '#f3f4f6', color: '#374151' }}>{k}</button>
+              ))}
+            </div>
+          )}
+          {platingMode ? (
+            <>
+              <Icon name="calendar" size={16} className="text-gray-500" />
+              <span className="text-sm font-bold text-gray-800">めっき予定</span>
+              <span className="hidden sm:inline text-xs text-gray-400">Excel取込・手入力で管理</span>
+            </>
+          ) : (
+          <>
           <Icon name={wide ? page.icon : 'calendar'} size={16} className="text-gray-500" />
           <span className="text-sm font-bold text-gray-800">{wide ? page.label : '今日の納入'}</span>
           {wide ? null : todaySummary.total === 0 ? (
@@ -850,8 +939,10 @@ export default function HomePage() {
               <Icon name="calendar-repeat" size={13} /><span>日程変更 {reschedules.length}</span>
             </button>
           )}
+          </>
+          )}
           {/* 本日の荷下ろし連絡先（タップで変更） */}
-          {!wide && <button
+          {!wide && !platingMode && <button
             onClick={() => setShowContact(true)}
             className="ml-auto flex items-center gap-1 text-sm px-2 py-0.5 rounded-lg hover:bg-gray-100"
             title="荷下ろし連絡先"
@@ -878,7 +969,17 @@ export default function HomePage() {
               </div>
             ) : (
               <>
-                {tab === 'calendar' && (
+                {tab === 'calendar' && calKind === 'めっき' && (
+                  <PlatingCalendar
+                    platings={platings}
+                    onSelect={setSelectedPlating}
+                    canEdit={canEdit}
+                    onAdd={() => { setEditPlating(null); setShowPlatingForm(true); }}
+                    onImportFile={importPlating}
+                    importing={platingImporting}
+                  />
+                )}
+                {tab === 'calendar' && calKind === '納入' && (
                   <CalendarView
                     deliveries={deliveries}
                     onSelectDelivery={setSelectedDelivery}
@@ -1031,6 +1132,25 @@ export default function HomePage() {
           vendors={vendorOptions}
           projects={projectOptions}
           unloadLocations={unloadLocationOptions}
+        />
+      )}
+      {selectedPlating && (
+        <PlatingModal
+          plating={selectedPlating}
+          onClose={() => setSelectedPlating(null)}
+          onEdit={(p) => { setEditPlating(p); setSelectedPlating(null); setShowPlatingForm(true); }}
+          onDelete={deletePlating}
+          canEdit={canEdit}
+        />
+      )}
+      {canEdit && showPlatingForm && (
+        <PlatingForm
+          initial={editPlating}
+          projects={platingProjects}
+          galvanizers={platingGalvanizers}
+          pickupTos={platingPickupTos}
+          onSave={savePlating}
+          onCancel={() => { setShowPlatingForm(false); setEditPlating(null); }}
         />
       )}
       {canEdit && showDuplicates && (
