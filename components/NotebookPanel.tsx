@@ -4,8 +4,12 @@ import Icon from './Icon';
 import NotebookEditor from './NotebookEditor';
 import { useDeviceSetting } from '@/lib/deviceSetting';
 import { paperSize, type NotebookRow } from '@/lib/note';
+import { dxfToPage } from '@/lib/noteFromDxf';
 import { importFiles } from '@/lib/noteImport';
 import PaperOptions, { defaultPaper, type PaperChoice } from './PaperOptions';
+
+// 資料のDXF（ノートの下絵にできるもの）
+interface DxfDoc { id: number; project_name: string | null; file_name: string; file_path: string }
 
 // 「ノート」タブ。GoodNotesのように、白紙から書き始められる単体のノート。
 // 見えるのは本人だけ（サーバー側が持ち主のIDで絞る）。閲覧だけの人も自分のノートは作れる。
@@ -73,6 +77,7 @@ export default function NotebookPanel({ onBack }: { onBack: () => void }) { // o
   };
   const create = (title: string, choice: PaperChoice) => { const { w, h } = paperSize(choice.size, choice.wide); return post(title, [{ kind: choice.ruling, w, h, color: choice.color }]); };
   const createFrom = async (title: string, list: File[]) => { const { pages, files } = await importFiles(list); await post(title, pages, files); };
+  const createFromDxf = async (title: string, doc: DxfDoc) => { const { pages, files } = await dxfToPage(doc.id, doc.file_path); await post(title, pages, files); };
 
   const rename = async (row: NotebookRow) => {
     const title = window.prompt('ノートの名前', row.title || '')?.trim();
@@ -165,22 +170,28 @@ export default function NotebookPanel({ onBack }: { onBack: () => void }) { // o
           </div>
         </div>
       )}
-      {making && <CreateForm onClose={() => setMaking(false)} onCreate={create} onCreateFiles={createFrom} />}
+      {making && <CreateForm onClose={() => setMaking(false)} onCreate={create} onCreateFiles={createFrom} onCreateDxf={createFromDxf} />}
     </>
   );
 }
 
-// 新しいノートを作る小さな窓（名前・用紙・向き）。または、PDF・写真を選んで、その中身から作る。
-function CreateForm({ onClose, onCreate, onCreateFiles }: { onClose: () => void; onCreate: (title: string, choice: PaperChoice) => Promise<void>; onCreateFiles: (title: string, files: File[]) => Promise<void> }) {
+// 新しいノートを作る小さな窓（名前・用紙・向き）。または、PDF・写真や、資料のDXFを選んで、その中身から作る。
+function CreateForm({ onClose, onCreate, onCreateFiles, onCreateDxf }: { onClose: () => void; onCreate: (title: string, choice: PaperChoice) => Promise<void>; onCreateFiles: (title: string, files: File[]) => Promise<void>; onCreateDxf: (title: string, doc: DxfDoc) => Promise<void> }) {
   const [title, setTitle] = useState('ノート');
   const [paper, setPaper] = useState<PaperChoice>(defaultPaper);
   const [busy, setBusy] = useState('');
+  const [pickDxf, setPickDxf] = useState(false);
   const files = useRef<HTMLInputElement>(null);
   const go = async () => { setBusy('作成中…'); try { await onCreate(title, paper); } finally { setBusy(''); } };
   const fromFiles = async (list: File[]) => {
     if (!list.length) return;
     setBusy('取り込んでいます…');
     try { await onCreateFiles(title, list); } catch (e) { alert(e instanceof Error ? e.message : '取り込めませんでした'); } finally { setBusy(''); }
+  };
+  const fromDxf = async (doc: DxfDoc) => {
+    setPickDxf(false);
+    setBusy('図面を取り込んでいます…');
+    try { await onCreateDxf(title, doc); } catch (e) { alert(e instanceof Error ? e.message : '取り込めませんでした'); } finally { setBusy(''); }
   };
 
   return (
@@ -198,12 +209,16 @@ function CreateForm({ onClose, onCreate, onCreateFiles }: { onClose: () => void;
 
         <button
           onClick={() => files.current?.click()} disabled={!!busy}
-          className="mb-3 flex w-full items-center justify-center gap-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-60"
+          className="mb-2 flex w-full items-center justify-center gap-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-60"
         ><Icon name="document" size={16} /> PDF・写真から作る</button>
         <input
           ref={files} type="file" accept="application/pdf,image/*" multiple hidden
           onChange={(e) => { const list = Array.from(e.target.files ?? []); e.target.value = ''; void fromFiles(list); }}
         />
+        <button
+          onClick={() => setPickDxf(true)} disabled={!!busy}
+          className="mb-3 flex w-full items-center justify-center gap-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-60"
+        ><Icon name="shapes" size={16} /> 資料のDXF図面から作る</button>
 
         <div className="flex items-center justify-end gap-2">
           {busy && <span className="mr-auto inline-flex items-center gap-1 text-xs text-gray-500"><Icon name="spinner" size={14} className="animate-spin" /> {busy}</span>}
@@ -211,6 +226,59 @@ function CreateForm({ onClose, onCreate, onCreateFiles }: { onClose: () => void;
           <button onClick={go} disabled={!!busy} className="rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-60" style={{ background: '#0d2c66' }}>
             {busy === '作成中…' ? '作成中…' : '白紙で作る'}
           </button>
+        </div>
+      </div>
+      {pickDxf && <DxfPicker onClose={() => setPickDxf(false)} onPick={(d) => void fromDxf(d)} />}
+    </div>
+  );
+}
+
+// 資料の中からDXF図面を選ぶ窓。選ぶと、その図面を下絵にしたノートを作る。
+function DxfPicker({ onClose, onPick }: { onClose: () => void; onPick: (doc: DxfDoc) => void }) {
+  const [docs, setDocs] = useState<DxfDoc[] | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/documents', { cache: 'no-store' });
+        if (!res.ok) throw new Error();
+        const all = (await res.json()) as { id: number; project_name: string | null; file_name: string; file_path: string; kind: string }[];
+        if (live) setDocs(all.filter((d) => d.kind === 'dxf').map(({ id, project_name, file_name, file_path }) => ({ id, project_name, file_name, file_path })));
+      } catch { if (live) { setErr('資料を読み込めませんでした'); setDocs([]); } }
+    })();
+    return () => { live = false; };
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
+      <div className="flex max-h-[80vh] w-full max-w-sm flex-col rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <h3 className="mb-1 font-bold text-gray-800">資料のDXF図面を選ぶ</h3>
+        <p className="mb-3 text-xs text-gray-500">選んだ図面を下絵にして、上に手書きできます。</p>
+        {err && <div className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{err}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {docs == null ? (
+            <div className="flex items-center justify-center py-8 text-gray-400"><Icon name="spinner" size={28} className="animate-spin" /></div>
+          ) : docs.length === 0 ? (
+            <div className="py-8 text-center text-sm text-gray-400">{err ? '' : '資料にDXF図面がありません'}</div>
+          ) : (
+            <ul className="space-y-1">
+              {docs.map((d) => (
+                <li key={d.id}>
+                  <button onClick={() => onPick(d)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-gray-50">
+                    <Icon name="shapes" size={18} className="flex-shrink-0 text-gray-400" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-gray-800">{d.file_name}</span>
+                      <span className="block truncate text-xs text-gray-400">{d.project_name || '全物件共通'}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="mt-3 flex justify-end">
+          <button onClick={onClose} className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100">やめる</button>
         </div>
       </div>
     </div>

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { LineStroke, Stroke } from '../lib/ink.ts';
-import { align, linesOf, pagesOr, paperSize, photoSize, splitInk, stackPages, titleOr, unsaved, type Held, type PageRow } from '../lib/note.ts';
+import { align, dxfPageSize, linesOf, pagesOr, paperSize, photoSize, splitInk, stackPages, titleOr, unsaved, type Held, type PageRow } from '../lib/note.ts';
 
 const page = (id: number, rev = 0, wide = false): PageRow => ({ id, kind: 'grid', file: null, file_page: null, w: wide ? 297 : 210, h: wide ? 210 : 297, color: 'white', rev });
 const line = (x: number, y: number): LineStroke => ({ t: 'p', c: '#111111', w: 2, k: 'ball', pts: [[x, y], [x + 10.25, y + 4.5]] });
@@ -53,6 +53,15 @@ test('足すページの色は、白かうすい黄色だけ。無ければ白�
 test('写真のページは、縦長ならA4の幅、横長ならA4よこの幅にする', () => {
   assert.deepEqual(photoSize(3000, 4000), { w: 210, h: 280 });
   assert.deepEqual(photoSize(4000, 3000), { w: 297, h: 222.8 });
+});
+
+test('DXFのページは図面の縦横比を保ち、長辺を420mmに。細長い図面も範囲(10〜5000mm)に収める', () => {
+  assert.deepEqual(dxfPageSize(1000, 500), { w: 420, h: 210 });  // よこ長：長辺420、短辺はその半分
+  assert.deepEqual(dxfPageSize(500, 1000), { w: 210, h: 420 });  // たて長
+  assert.deepEqual(dxfPageSize(1000, 1000), { w: 420, h: 420 });  // 正方形
+  const thin = dxfPageSize(100000, 500);  // 200:1 の極端に細長い図面
+  assert.ok(thin.w >= 10 && thin.w <= 5000 && thin.h >= 10 && thin.h <= 5000, '両辺とも範囲に収める');
+  assert.deepEqual(dxfPageSize(0, 0), { w: 420, h: 420 });  // 大きさが取れないときも落ちない
 });
 
 // ---- 積み方 ----
@@ -182,6 +191,17 @@ test('足すページは、種類・大きさ・ファイルの番号が正し�
   no([{ kind: 'pdf', w: 210, h: 297, file: 0 }]);                    // 何ページ目か無い
   no([{ kind: 'photo', w: 210, h: 297, file: 2 }]);                  // そんなファイルは無い
   no(Array.from({ length: 2001 }, () => ok[0]));
+});
+
+test('資料のDXFから作ったページは、下絵の画像(jpg)＋取り込み元の資料IDが要る', () => {
+  const ok = [{ kind: 'dxf', w: 297, h: 210, file: 0, source: 42 }];
+  assert.deepEqual(pagesOr(ok, ['jpg']), ok, 'jpgの下絵＋資料IDなら受け取る');
+  const no = (p: unknown, files: ('pdf' | 'jpg')[] = ['jpg']) => assert.equal(pagesOr(p, files), null, JSON.stringify(p));
+  no([{ kind: 'dxf', w: 297, h: 210, file: 0 }]);                    // 取り込み元の資料IDが無い
+  no([{ kind: 'dxf', w: 297, h: 210, source: 42 }]);                // 下絵のファイルが無い
+  no([{ kind: 'dxf', w: 297, h: 210, file: 0, source: 42 }], ['pdf']); // 下絵がjpgでない
+  no([{ kind: 'dxf', w: 297, h: 210, file: 0, source: 0 }]);        // 資料IDが0
+  no([{ kind: 'dxf', w: 297, h: 210, file: 0, source: 1.5 }]);      // 資料IDが整数でない
 });
 
 test('ノートの名前は、前後の空白を除いて80文字まで。空なら受け取らない', () => {

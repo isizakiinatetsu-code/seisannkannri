@@ -7,7 +7,8 @@ import { layPages, type PageBox, type Sheet } from './paperView.ts';
 // 書き込みは、サーバーにはページごとに「そのページの左上を原点」にして持ち、画面ではページを縦に積んだ1枚の紙として扱う。
 
 export type Ruling = 'plain' | 'dot' | 'grid' | 'ruled' | 'ruledW';
-export type PageKind = Ruling | 'pdf' | 'photo';
+// 'dxf' は資料のDXFから取り込んだページ。背景は下絵の画像(jpg)、取り込み元の資料は source_document_id で覚える（DXF書き出しに使う）。
+export type PageKind = Ruling | 'pdf' | 'photo' | 'dxf';
 // グッドノートと同じ並び：無地 / ドット方眼 / 方眼 / 罫線(幅小) / 罫線(幅大)
 export const RULINGS: { k: Ruling; name: string }[] = [
   { k: 'plain', name: '無地' }, { k: 'dot', name: 'ドット方眼' }, { k: 'grid', name: '方眼' },
@@ -21,10 +22,10 @@ export const PAPER_COLORS: { k: PaperColor; name: string; bg: string }[] = [
 ];
 export const bgOf = (c: PaperColor): string => PAPER_COLORS.find((x) => x.k === c)?.bg ?? '#ffffff';
 
-/** サーバーにあるページ。大きさは mm、rev は書き込みの版（保存するたびに1つ進む） */
-export interface PageRow { id: number; kind: PageKind; file: string | null; file_page: number | null; w: number; h: number; color: PaperColor; rev: number }
-/** これから足すページ。file は、いっしょに送るファイルの何番目か、page はPDFの何ページ目か。color は省くと白 */
-export interface NewPage { kind: PageKind; w: number; h: number; color?: PaperColor; file?: number; page?: number }
+/** サーバーにあるページ。大きさは mm、rev は書き込みの版（保存するたびに1つ進む）。source_document_id は、DXFの取り込み元の資料 */
+export interface PageRow { id: number; kind: PageKind; file: string | null; file_page: number | null; w: number; h: number; color: PaperColor; rev: number; source_document_id?: number | null }
+/** これから足すページ。file は、いっしょに送るファイルの何番目か、page はPDFの何ページ目か、source はDXFの取り込み元の資料ID。color は省くと白 */
+export interface NewPage { kind: PageKind; w: number; h: number; color?: PaperColor; file?: number; page?: number; source?: number }
 export interface NotebookRow { id: number; title: string; cover: string | null; pages: number; created_at: string; updated_at: string }
 
 const W = 1000; // 紙の論理幅。保存した書き込みの座標の基準なので、変えないこと
@@ -60,6 +61,15 @@ export const sizeKeyOf = (w: number, h: number): SizeKey => {
 export function photoSize(w: number, h: number): { w: number; h: number } {
   const wide = w > h ? 297 : 210;
   return { w: wide, h: Math.round((wide * h * 10) / w) / 10 };
+}
+
+/** DXFをページにするときの大きさ(mm)。図面の縦横比を保ち、長いほうの辺を420mm(A3の長辺)にそろえる。極端な比は範囲(10〜5000mm)に収める */
+export function dxfPageSize(bw: number, bh: number): { w: number; h: number } {
+  const a = bw > 0 && bh > 0 ? bw / bh : 1; // 縦横比。大きさが取れないときは正方形
+  const long = 420;
+  const [w, h] = a >= 1 ? [long, long / a] : [long * a, long];
+  const fit = (n: number) => Math.min(5000, Math.max(10, Math.round(n * 10) / 10));
+  return { w: fit(w), h: fit(h) };
 }
 
 // ---- 積み方 ----
@@ -166,6 +176,7 @@ export function pagesOr(raw: unknown, files: readonly ('pdf' | 'jpg')[]): NewPag
     if (!p || !isSize(p.w) || !isSize(p.h)) return false;
     if (p.color !== undefined && !PAPER_COLORS.some((c) => c.k === p.color)) return false;
     if (p.kind === 'pdf') return files[p.file ?? -1] === 'pdf' && Number.isInteger(p.page) && p.page! > 0;
+    if (p.kind === 'dxf') return files[p.file ?? -1] === 'jpg' && Number.isInteger(p.source) && p.source! > 0;
     return p.kind === 'photo' ? files[p.file ?? -1] === 'jpg' : RULINGS.some((r) => r.k === p.kind);
   });
   return good ? raw as NewPage[] : null;

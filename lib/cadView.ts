@@ -259,3 +259,37 @@ export function openView(host: HTMLElement, d: CadDrawing): CadView {
     },
   };
 }
+
+/**
+ * 図面の全体を、白い紙に濃い線で描いた画像にする（ノートの下絵・サムネ用）。
+ * 画面と同じ描き方（濃い背景・明るい線）で一度に描いてから、色を反転して白い紙にする。
+ * 長いほうの辺を maxPx 画素にし、縦横比は図面の範囲に合わせる。bounds は図面の範囲（書き出しの座標合わせに使える）。
+ */
+export function renderDrawing(d: CadDrawing, maxPx: number): { canvas: HTMLCanvasElement; bounds: Bounds } {
+  const shapes = shapesOf(d), all = shapes.bounds ?? { x0: 0, y0: 0, x1: 1, y1: 1 };
+  const bw = Math.max(1e-9, all.x1 - all.x0), bh = Math.max(1e-9, all.y1 - all.y0);
+  const [w, h] = bw >= bh ? [maxPx, Math.max(1, Math.round((maxPx * bh) / bw))] : [Math.max(1, Math.round((maxPx * bw) / bh)), maxPx];
+  const src = document.createElement('canvas');
+  src.width = w; src.height = h;
+  const gl = src.getContext('webgl2', { alpha: false, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+  if (!gl) throw new Error('この端末のブラウザでは図面を画像にできません（WebGL2が使えません）');
+  const gpu = openGpu(gl, d, shapes);
+  try {
+    gpu.put(meshOf(d, shapes, WHOLE));
+    const f = fitTo(all, { w, h });
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(...PAPER, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gpu.draw(f, w, h, 1, f.k);
+    // 濃い背景・明るい線 → 反転して白い紙・濃い線にする
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const ctx = out.getContext('2d');
+    if (!ctx) throw new Error('この端末では図面を画像にできません');
+    ctx.filter = 'invert(1)';
+    ctx.drawImage(src, 0, 0);
+    ctx.filter = 'none';
+    return { canvas: out, bounds: all };
+  } finally {
+    gl.getExtension('WEBGL_lose_context')?.loseContext(); // GPUの場所をすぐ空ける
+  }
+}

@@ -54,8 +54,8 @@ export function notePaper(rows: PageRow[]): Paper {
     real: true,
     draw(page, area, scale, hold): Drawing {
       const row = rows[page], hi = stacked.pages[page].h;
-      if ((row.kind === 'pdf' || row.kind === 'photo') && row.file) {
-        // 取り込んだPDF・写真。開けるまで白紙を出し、開けたらそのページを描く
+      if ((row.kind === 'pdf' || row.kind === 'photo' || row.kind === 'dxf') && row.file) {
+        // 取り込んだPDF・写真・DXF（下絵の画像）。開けるまで白紙を出し、開けたらそのページを描く
         const { canvas } = blank(area, scale);
         let stop: (() => void) | null = null, dead = false;
         const image = (async () => {
