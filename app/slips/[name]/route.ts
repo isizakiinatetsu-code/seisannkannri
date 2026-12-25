@@ -3,7 +3,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { fileVersion, mayOpen, readFile } from '@/lib/storage';
 
 // 伝票の写真・資料の配信（/slips/<filename>）。ログインしている人にだけ返す。
-// ノートに取り込んだPDF・写真は、持ち主にだけ返す（ほかの人には、無いファイルと同じ答えにする）。
+// ノートに取り込んだPDF・写真と個人ファイルは、持ち主にだけ返す（ほかの人には、無いファイルと同じ答えにする）。
 // proxy は Cookie の署名しか見ないので、ログアウト済み・無効にした人はここ（DB参照）で断る。
 export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
   const user = await getCurrentUser(req);

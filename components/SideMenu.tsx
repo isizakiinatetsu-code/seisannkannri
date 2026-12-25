@@ -10,7 +10,7 @@ import type { IconName } from '@/lib/icons';
 export type NavItem =
   | { kind: 'tab'; id: string; icon: IconName; label: string }
   | { kind: 'action'; id: string; icon: IconName; label: string; badge: number; badgeColor: string; onClick: () => void };
-export interface NavGroup { label: string; items: NavItem[] }
+export interface NavGroup { label?: string; /* 無ければ見出しを出さず、細い線で区切る */ items: NavItem[] }
 
 interface Props {
   groups: NavGroup[];
@@ -56,9 +56,9 @@ export default function SideMenu(p: Props) {
       </div>
 
       <nav className="flex-1 p-2 space-y-2">
-        {p.groups.map((g) => (
-          <div key={g.label} className="space-y-1">
-            <div className="px-3 pt-1 pb-0.5 text-[11px] tracking-wide text-white/40">{g.label}</div>
+        {p.groups.map((g, i) => (
+          <div key={i} className={`space-y-1 ${i > 0 && !g.label ? 'border-t border-white/10 pt-2' : ''}`}>
+            {g.label && <div className="px-3 pt-1 pb-0.5 text-[11px] tracking-wide text-white/40">{g.label}</div>}
             {g.items.map((it) => {
               const active = it.kind === 'tab' && p.current === it.id;
               return (

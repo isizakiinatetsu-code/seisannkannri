@@ -8,11 +8,12 @@ import { formatDateTimeJst } from '@/lib/format';
 import type { Stroke } from '@/lib/ink';
 import { createInkBoard, type BoardState, type InkBoard, type Picked } from '@/lib/inkBoard';
 import { sendPhoto, type Photo } from '@/lib/inkPhoto';
+import { SHEET_LABEL, type Sheet } from '@/lib/inkStore';
 import type { Paper } from '@/lib/paper';
 import { printPaper, savePdf } from '@/lib/paperOut';
 import { pensOr, styled, toolOf, type Pens, type Using } from '@/lib/pens';
 
-// 書き込み画面の共通の枠（資料・伝票・チェックシート）。
+// 書き込み画面の共通の枠（ファイル・伝票・チェックシート）。
 // 描く・消す・動かす・拡大するのは lib/inkBoard.ts、ここは道具の選択・保存・PDF・印刷を受け持つ。
 
 export interface Opened {
@@ -22,6 +23,20 @@ export interface Opened {
   /** まだ保存していない内容か（様式を切り替えた直後など） */
   changed?: boolean;
 }
+
+/** 「共有」と「個人」の2枚を使い分けるとき */
+interface SheetTabs {
+  at: Sheet;
+  /** 共有保存できる人か */
+  mayShare: boolean;
+  /** それぞれに、保存した書き込みがあるか */
+  has: Record<Sheet, boolean>;
+  /** 最後に保存した人 */
+  by?: string;
+  /** もう片方に切り替えて、その中身を返す */
+  go: (to: Sheet) => { strokes: Stroke[]; at: string | null };
+}
+const SHEET_HINT: Record<Sheet, string> = { shared: '全員に見えます', own: '自分だけに見えます' };
 
 interface Props {
   title: string;
@@ -39,8 +54,9 @@ interface Props {
   extra?: (empty: boolean) => ReactNode;
   /** 紙と書き込みを開く。関数が変わったら開き直す */
   open: () => Promise<Opened>;
-  /** 保存して、保存した日時を返す */
-  save: (strokes: Stroke[]) => Promise<string>;
+  /** 保存して、保存した日時を返す。ほかの書き込みと合わさったときは、合わせた後の書き込みも返す */
+  save: (strokes: Stroke[], to?: Sheet) => Promise<string | { at: string; strokes: Stroke[] }>;
+  sheets?: SheetTabs;
   file: string;
   /** PDFの余白(mm)と、印刷の用紙の指定 */
   margin?: number;
@@ -56,7 +72,7 @@ const fingerOr = (saved: unknown): boolean =>
 const BUTTON = 'inline-flex items-center justify-center gap-1 h-9 min-w-9 px-2 sm:px-3 rounded-lg border border-gray-300 text-sm bg-white text-gray-700 hover:bg-gray-50 whitespace-nowrap flex-shrink-0 disabled:opacity-40';
 
 export default function InkEditor({
-  title, badge, note, layer, canEdit, setting, base, stamp = false, clearAsk, extra, open, save, file, margin = 0, printCss, onClose,
+  title, badge, note, layer, canEdit, setting, base, stamp = false, clearAsk, extra, open, save, sheets, file, margin = 0, printCss, onClose,
 }: Props) {
   const [pens, setPens] = useDeviceSetting(setting, useMemo(() => pensOr(base), [base]));
   const [finger, setFinger] = useDeviceSetting('inkFinger', fingerOr);
@@ -69,6 +85,8 @@ export default function InkEditor({
   const [error, setError] = useState('');
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [asking, setAsking] = useState(false); // 保存先を選んでいるところ
+  const [done, setDone] = useState('');        // 保存できたことを、少しの間だけ出す
   const [busy, setBusy] = useState('');
   const [hint, setHint] = useState(true);
   const [fresh, setFresh] = useState(false); // 道具を選んだところ（使い始めるまで、使い方を出しておく）
@@ -150,13 +168,34 @@ export default function InkEditor({
     return () => window.removeEventListener('beforeunload', stop);
   }, [state.dirty]);
 
-  async function keep() {
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(''), 3000);
+    return () => clearTimeout(timer);
+  }, [done]);
+
+  /** 書き込みを入れ替える（見ているページはそのまま） */
+  const show = (strokes: Stroke[]) => { if (board && paper) board.load(paper, strokes, false, state.page - 1); };
+
+  function go(to: Sheet) {
+    if (!sheets || to === sheets.at || saving) return;
+    if (board?.dirty() && !confirm('保存していない書き込みがあります。保存せずに切り替えますか？')) return;
+    const next = sheets.go(to);
+    show(next.strokes);
+    setSavedAt(next.at);
+  }
+
+  async function keep(to?: Sheet) {
+    setAsking(false);
     if (!board || saving) return;
-    const sent = board.strokes();
+    const sent = board.strokes(), moved = to !== sheets?.at;
     setSaving(true);
     try {
-      setSavedAt(await save(sent));
+      const got = await save(sent, to);
+      setSavedAt(typeof got === 'string' ? got : got.at);
       board.saved(sent);
+      if (typeof got !== 'string' && got.strokes !== sent) show(got.strokes);
+      if (to) setDone(`${SHEET_LABEL[to]}保存しました（${SHEET_HINT[to]}）${moved ? `。いま「${SHEET_LABEL[to]}」を表示しています` : ''}`);
     } catch (e) {
       alert(e instanceof Error && !(e instanceof TypeError) ? e.message : '保存に失敗しました。通信環境を確認してください。');
     } finally {
@@ -199,6 +238,18 @@ export default function InkEditor({
           <span className={`font-bold text-sm text-gray-800 truncate ${extra ? 'hidden sm:block 2xl:hidden' : ''}`} title={title}>{title}</span>
           {badge && <span className="text-[11px] text-white px-2 py-0.5 rounded-full whitespace-nowrap flex-shrink-0" style={{ background: 'var(--accent-blue)' }}>{badge}</span>}
           {extra?.(state.empty)}
+          {sheets && (
+            <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden flex-shrink-0" role="group" aria-label="見る書き込み">
+              {(['shared', 'own'] as const).map((s) => (
+                <button key={s} type="button" aria-pressed={sheets.at === s} disabled={!paper} onClick={() => go(s)}
+                  title={`${SHEET_LABEL[s]}の書き込み（${SHEET_HINT[s]}）${sheets.has[s] ? '' : '：まだありません'}`}
+                  className={`h-9 px-2.5 text-sm whitespace-nowrap inline-flex items-center gap-1 ${sheets.at === s ? 'text-white font-bold' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+                  style={sheets.at === s ? { background: 'var(--accent-blue)' } : undefined}>
+                  {SHEET_LABEL[s]}{sheets.has[s] && <span className="w-1.5 h-1.5 rounded-full bg-current" aria-label="書き込みあり" />}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         {canEdit && (
           <div className="order-last basis-full 2xl:order-none 2xl:basis-0 2xl:flex-1 min-w-0">
@@ -219,17 +270,37 @@ export default function InkEditor({
         )}
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {canEdit && (
+            <div className="relative">
             <button
               type="button"
-              onClick={keep}
-              disabled={saving || !state.dirty}
-              title={savedAt ? `最後に保存：${formatDateTimeJst(savedAt)}` : undefined}
-              className={`inline-flex items-center justify-center gap-1 h-9 min-w-[72px] sm:min-w-[104px] px-2 sm:px-3 rounded-lg text-sm font-bold whitespace-nowrap ${state.dirty ? 'text-white' : 'text-gray-500 bg-gray-100'}`}
+              onClick={() => (sheets ? setAsking(!asking) : keep())}
+              disabled={saving || !(state.dirty || (sheets && !state.empty))}
+              aria-expanded={sheets ? asking : undefined}
+              title={savedAt ? `最後に保存：${formatDateTimeJst(savedAt)}${sheets?.by ? `　${sheets.by}` : ''}` : undefined}
+              className={`inline-flex items-center justify-center gap-1 h-9 min-w-[72px] sm:min-w-[104px] px-2 sm:px-3 rounded-lg text-sm font-bold whitespace-nowrap ${state.dirty ? 'text-white' : sheets && !state.empty ? 'text-gray-700 bg-white border border-gray-300 hover:bg-gray-50' : 'text-gray-500 bg-gray-100'}`}
               style={state.dirty ? { background: 'var(--success)' } : undefined}
             >
               <Icon name={saving ? 'spinner' : 'check'} size={16} className={`hidden sm:block ${saving ? 'animate-spin' : ''}`} />
-              {saving ? '保存中' : state.dirty || !savedAt ? '保存' : '保存済み'}
+              {saving ? '保存中' : state.dirty || !savedAt || sheets ? '保存' : '保存済み'}
             </button>
+            {sheets && asking && (
+              <>
+                <button type="button" aria-label="保存先を選ぶのをやめる" className="fixed inset-0 z-40 cursor-default" onClick={() => setAsking(false)} />
+                <div role="menu" aria-label="保存先" className="absolute right-0 top-full mt-1 z-50 w-64 rounded-xl border border-gray-200 bg-white shadow-xl p-1.5">
+                  {(['shared', 'own'] as const).map((s) => {
+                    const off = s === 'shared' && !sheets.mayShare;
+                    return (
+                      <button key={s} type="button" role="menuitem" disabled={off} onClick={() => keep(s)} className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-gray-100 disabled:opacity-45 disabled:hover:bg-white">
+                        <span className="block text-sm font-bold text-gray-800">{SHEET_LABEL[s]}保存</span>
+                        <span className="block text-xs text-gray-500">{off ? '編集できる人だけが使えます' : SHEET_HINT[s]}</span>
+                      </button>
+                    );
+                  })}
+                  <div className="px-3 pt-1 pb-1.5 text-[11px] text-gray-400">いま見えている書き込みを、選んだほうに入れます</div>
+                </div>
+              </>
+            )}
+            </div>
           )}
           <button type="button" onClick={() => output('PDF')} disabled={!paper || !!busy} className={BUTTON} aria-label="PDFにする" title="書き込み入りのPDFにする"><Icon name="document" size={16} /><span className="hidden sm:inline">PDF</span></button>
           <button type="button" onClick={() => output('印刷')} disabled={!paper || !!busy} className={BUTTON} aria-label="印刷"><Icon name="printer" size={16} /><span className="hidden sm:inline">印刷</span></button>
@@ -251,6 +322,7 @@ export default function InkEditor({
         )}
         <div className="relative flex-1 min-h-0">
           <div ref={attach} data-ink className="absolute inset-0 overflow-hidden" />
+          {saving && sheets && <div className="absolute inset-0 z-20" />}
           {canEdit && <input ref={files} type="file" accept="image/*" multiple hidden onChange={(e) => { addPhotos(Array.from(e.target.files ?? [])); e.target.value = ''; }} />}
           {board && picked && !picked.busy && !picked.typing && <InkMenu picked={picked} board={board} />}
           {!paper && (
@@ -261,6 +333,8 @@ export default function InkEditor({
           {state.pages > 1 && <div className={`${pill} left-2 bottom-2 px-3 py-1 text-xs tabular-nums`}>{state.page} / {state.pages}ページ</div>}
           {busy ? (
             <div className={`${pill} left-1/2 -translate-x-1/2 bottom-4 px-4 py-2 text-sm whitespace-nowrap inline-flex items-center gap-2`}><Icon name="spinner" size={16} className="animate-spin" /> {busy}</div>
+          ) : done ? (
+            <div role="status" className={`${pill} left-1/2 -translate-x-1/2 bottom-4 px-4 py-2 text-sm w-max max-w-[92%] text-center !rounded-2xl`}>{done}</div>
           ) : paper && canEdit && (tip || (hint && state.empty && !picked)) && (
             <div className={`${pill} left-1/2 -translate-x-1/2 bottom-12 px-4 py-2 text-xs text-center w-max max-w-[92%] !rounded-2xl leading-5 ${tip && plainTool(using) ? 'max-lg:hidden' : ''}`}>
               {tip || (

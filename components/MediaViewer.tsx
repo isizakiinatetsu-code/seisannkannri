@@ -14,7 +14,7 @@ interface Props {
   name: string;
   isPdf: boolean;
   onClose: () => void;
-  onAnnotate?: () => void; // 指定時、ツールバーに「書き込み」ボタンを出す（資料への自分用書き込み）
+  onAnnotate?: () => void; // 指定時、ツールバーに「書き込み」ボタンを出す
 }
 
 const BASE_W = 1600; // PDF各ページを描画する基準幅（論理px）。拡大しても粗くなりにくいよう少し大きめ。

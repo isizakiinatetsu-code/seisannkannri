@@ -25,7 +25,7 @@ const okNotes = (saved: unknown): { open: number[]; active: number | null } => {
   return { open, active };
 };
 
-export default function NotebookPanel() {
+export default function NotebookPanel({ onBack }: { onBack: () => void }) { // onBack: 【戻る】で前に見ていたタブへ
   const [rows, setRows] = useState<NotebookRow[] | null>(null);
   const [err, setErr] = useState('');
   const [making, setMaking] = useState(false);
@@ -88,10 +88,14 @@ export default function NotebookPanel() {
     if (res.ok) { setNotes({ open: open.filter((x) => x !== row.id), active: active === row.id ? null : active }); await load(); } else setErr('消せませんでした');
   };
 
+  const back = <button onClick={onBack} className="inline-flex flex-shrink-0 items-center gap-1 rounded-lg border border-gray-300 bg-white py-1.5 pl-2 pr-3 text-sm text-gray-700 hover:bg-gray-50"><Icon name="chevron-left" size={16} /> 戻る</button>;
   const list = (
     <>
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
-        <h2 className="font-bold text-gray-800">ノート</h2>
+        <div className="flex items-center gap-2">
+          {open.length === 0 && back}
+          <h2 className="font-bold text-gray-800">ノート</h2>
+        </div>
         <button onClick={() => setMaking(true)} className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-white" style={{ background: '#0d2c66' }}>
           <Icon name="plus" size={16} /> 新しいノート
         </button>
@@ -144,6 +148,7 @@ export default function NotebookPanel() {
       ) : (
         <div className="fixed inset-0 z-[60] flex flex-col bg-[#e5e9ef]">
           <div className="flex flex-shrink-0 items-center gap-1 overflow-x-auto border-b border-gray-200 bg-white px-2 py-1.5">
+            {back}
             <button onClick={home} className={`flex flex-shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm ${active == null ? 'text-white' : 'text-gray-600 hover:bg-gray-100'}`} style={active == null ? { background: '#0d2c66' } : undefined}>
               <Icon name="home" size={16} /> 一覧
             </button>

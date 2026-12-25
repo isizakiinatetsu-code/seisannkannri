@@ -7,12 +7,13 @@ import DxfCadViewer from '@/components/DxfCadViewer';
 import IfcViewer from '@/components/IfcViewer';
 import DocumentAnnotator from '@/components/DocumentAnnotator';
 import { useDeviceSetting } from '@/lib/deviceSetting';
-import { COMMON, COMMON_LABEL, extOf } from '@/lib/fileNames';
+import { COMMON, COMMON_LABEL, PERSONAL, PERSONAL_LABEL, extOf } from '@/lib/fileNames';
 import { SORTS, latest, sortItems, sortKeyOr, type SortKey } from '@/lib/docSort';
 
-// 「資料」タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
-// 「フォルダ」が並び、フォルダを開くとその物件の関連資料が出てくる。
+// 【ファイル】【IFC】タブ。パソコンのファイル表示のように、まず物件（＋全物件共通）の
+// 「フォルダ」が並び、フォルダを開くとその物件の関連ファイルが出てくる。
 // さらにフォルダの中に「小分類フォルダ（入れ子）」を作って整理できる。
+// - 一番上の「個人ファイル」は自分だけに見える。どの人にも最初からあり、閲覧だけの人も使える（【IFC】には無い）。
 // - JPG/PNG/PDF/DXF はシステム内で開いて拡大(ズーム)して見られる。
 // - 一覧の見た目と操作（選ぶ・名前の変更・右クリックなど）は components/FileList.tsx。
 // - 並び順と表示（詳細・大きいアイコン）は端末ごとに覚える。
@@ -27,31 +28,36 @@ interface Doc {
   file_size: number | null;
   uploaded_by: string | null;
   created_at: string;
+  mine: boolean; // 自分の個人ファイルか
 }
 interface Folder {
   id: number;
   project_name: string | null;
   path: string;
   created_at: string;
+  mine: boolean;
 }
 
-const labelOf = (key: string) => (key === COMMON ? COMMON_LABEL : key);
+const labelOf = (key: string) => (key === COMMON ? COMMON_LABEL : key === PERSONAL ? PERSONAL_LABEL : key);
+/** どの大分類フォルダの中の物か */
+const keyOf = (x: { project_name: string | null; mine: boolean }) => (x.mine ? PERSONAL : x.project_name || COMMON);
 const newestOf = (docs: Doc[]) => docs.reduce<Doc | null>((a, d) => (!a || d.created_at > a.created_at ? d : a), null);
-const sameProj = (a: string | null, b: string | null) => (a ?? '') === (b ?? '');
 // 物件の一覧は名前で探すので名前順、フォルダの中は新しい物が分かるよう新しい順を最初の並びにする
 const rootSortOf = sortKeyOr('name');
 const fileSortOf = sortKeyOr('new');
 const viewOf = (saved: unknown): FileView => (saved === 'icon' ? 'icon' : 'detail');
 
-// このパネルは「資料(docs)」と「IFC(ifc)」の両方で使う。scope で扱うファイル種別を切り替える。
+// このパネルは「ファイル(docs)」と「IFC(ifc)」の両方で使う。scope で扱うファイル種別を切り替える。
 const SCOPE = {
   docs: {
-    rootLabel: '資料',
-    rootHint: '物件ごと・全物件共通のPDF / DXF / 画像',
+    rootLabel: 'ファイル',
+    rootHint: '物件ごと・全物件共通・個人のPDF / DXF / 画像',
     accept: '.pdf,.dxf,.jpg,.jpeg,.png,.webp',
     uploadHint: 'PDF / DXF / JPG / PNG（最大30MB）',
     rootIcon: 'inbox' as const,
     multi: true,
+    fixed: [PERSONAL, COMMON],
+    addLabel: 'ファイルを追加',
     match: (kind: string) => kind !== 'ifc',
   },
   ifc: {
@@ -61,12 +67,14 @@ const SCOPE = {
     uploadHint: 'IFC（最大300MB）',
     rootIcon: 'building' as const,
     multi: false,
+    fixed: [COMMON],
+    addLabel: 'IFCを追加',
     match: (kind: string) => kind === 'ifc',
   },
 };
 
 export default function ResourcePanel({
-  canEdit,
+  canEdit: editor,
   projectSuggestions,
   scope = 'docs',
   onBack,
@@ -83,12 +91,13 @@ export default function ResourcePanel({
   const [error, setError] = useState(false);
 
   const [openFolder, setOpenFolder] = useState<string | null>(null); // null=物件フォルダ一覧
+  const canEdit = editor || openFolder === PERSONAL; // 自分の個人ファイルの中は、閲覧だけの人も追加・変更できる
   const [subPath, setSubPath] = useState(''); // フォルダ内のパス（'' = 直下）
   const [rootSort, setRootSort] = useDeviceSetting('docRootSort', rootSortOf);
   const [fileSort, setFileSort] = useDeviceSetting('docSort', fileSortOf);
   const [viewDoc, setViewDoc] = useState<Doc | null>(null);
   const [progressDoc, setProgressDoc] = useState<Doc | null>(null); // 【出来高】で開いているIFC
-  const [annotateDoc, setAnnotateDoc] = useState<Doc | null>(null); // 資料への「自分用の書き込み」中の資料
+  const [annotateDoc, setAnnotateDoc] = useState<Doc | null>(null); // 書き込みを開いているファイル
 
   // 選択
   const [selectMode, setSelectMode] = useState(false);
@@ -113,7 +122,7 @@ export default function ResourcePanel({
   // ドラッグ＆ドロップ
   const [dragOver, setDragOver] = useState(false);
 
-  // 資料タブを開いている間は、ファイルを画面外へドロップしても
+  // ファイルタブを開いている間は、ファイルを画面外へドロップしても
   // ブラウザがそのファイルを開いて画面が飛ばないようにする（既定動作を抑止）。
   useEffect(() => {
     const prevent = (e: DragEvent) => { e.preventDefault(); };
@@ -144,11 +153,11 @@ export default function ResourcePanel({
     finally { setLoading(false); }
     return null;
   }
-  // このパネルは scope（資料/IFC）ごとに別インスタンスで、scope は固定。初回マウント時に読み込む。
+  // このパネルは scope（ファイル/IFC）ごとに別インスタンスで、scope は固定。初回マウント時に読み込む。
   // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps
   useEffect(() => { load(); }, []);
 
-  // このパネルの対象（資料 or IFC）のファイルだけに絞る
+  // このパネルの対象（ファイル or IFC）のファイルだけに絞る
   const scopedDocs = useMemo(() => (docs ?? []).filter(d => cfg.match(d.kind)), [docs, cfg]);
 
   const projects = useMemo(() => {
@@ -166,25 +175,24 @@ export default function ResourcePanel({
   // 物件フォルダ一覧（COMMON + 各物件）
   const projectFolders = useMemo(() => {
     const summary = (key: string) => {
-      const name = key === COMMON ? null : key;
-      const inside = scopedDocs.filter(d => sameProj(d.project_name, name));
-      const made = folders.filter(f => sameProj(f.project_name, name));
+      const inside = scopedDocs.filter(d => keyOf(d) === key);
+      const made = folders.filter(f => keyOf(f) === key);
       return { key, count: inside.length, at: latest(inside.map(d => d.created_at)) ?? latest(made.map(f => f.created_at)) };
     };
-    return [summary(COMMON), ...sortItems(projects.map(summary), rootSort, f => ({ name: f.key, at: f.at, size: f.count }))];
-  }, [scopedDocs, folders, projects, rootSort]);
+    return [...cfg.fixed.map(summary), ...sortItems(projects.map(summary), rootSort, f => ({ name: f.key, at: f.at, size: f.count }))];
+  }, [scopedDocs, folders, projects, rootSort, cfg]);
 
-  const proj = openFolder === COMMON ? null : openFolder; // 現在の物件（null=共通）
+  const proj = openFolder === COMMON ? null : openFolder; // 現在の物件（null=共通、PERSONAL=個人ファイル）
 
   const docsInScope = useMemo(
-    () => openFolder == null ? [] : scopedDocs.filter(d => sameProj(d.project_name, proj)),
-    [scopedDocs, openFolder, proj],
+    () => openFolder == null ? [] : scopedDocs.filter(d => keyOf(d) === openFolder),
+    [scopedDocs, openFolder],
   );
 
-  // 現在パスの小分類フォルダ（直下の子）と、その中の資料
+  // 現在パスの小分類フォルダ（直下の子）と、その中のファイル
   const { childFolders, currentFiles } = useMemo(() => {
     if (openFolder == null) return { childFolders: [] as { name: string; full: string; count: number; at: string | null }[], currentFiles: [] as Doc[] };
-    const foldersInScope = folders.filter(f => sameProj(f.project_name, proj));
+    const foldersInScope = folders.filter(f => keyOf(f) === openFolder);
     const allPaths = new Set<string>();
     const addWithAncestors = (p: string) => {
       const segs = p.split('/');
@@ -214,14 +222,14 @@ export default function ResourcePanel({
       childFolders: sortItems(childFolders, fileSort, f => ({ name: f.name, at: f.at, size: f.count })),
       currentFiles: sortItems(currentFiles, fileSort, d => ({ name: d.file_name, at: d.created_at, kind: d.kind, size: d.file_size })),
     };
-  }, [folders, docsInScope, openFolder, proj, subPath, fileSort]);
+  }, [folders, docsInScope, openFolder, subPath, fileSort]);
 
   // 【出来高】: 物件フォルダにIFCがあれば自動で1つ出る。いつも、いちばん新しく追加されたIFCを使う
   const newest = scope === 'ifc' && subPath === '' ? newestOf(docsInScope) : null;
   async function openProgress() {
     // ほかの人が追加した分も含めるため、開くときに一覧を取り直す
     const fresh = await load();
-    setProgressDoc(newestOf((fresh ?? []).filter(d => cfg.match(d.kind) && sameProj(d.project_name, proj))) ?? newest);
+    setProgressDoc(newestOf((fresh ?? []).filter(d => cfg.match(d.kind) && keyOf(d) === openFolder)) ?? newest);
   }
 
   const crumbs = subPath ? subPath.split('/') : [];
@@ -330,15 +338,15 @@ export default function ResourcePanel({
     }
   }
 
-  // 画面に並べるもの。フォルダが先（パソコンと同じ）。id は p:物件 / f:フォルダのパス / d:資料の番号
+  // 画面に並べるもの。フォルダが先（パソコンと同じ）。id は p:物件 / f:フォルダのパス / d:ファイルの番号
   const entries = useMemo<Entry[]>(() => {
-    if (openFolder == null) return projectFolders.map(f => ({ id: `p:${f.key}`, type: 'folder', name: labelOf(f.key), at: f.at, count: f.count, fixed: f.key === COMMON }));
+    if (openFolder == null) return projectFolders.map(f => ({ id: `p:${f.key}`, type: 'folder', name: labelOf(f.key), at: f.at, count: f.count, fixed: cfg.fixed.includes(f.key), hint: f.key === PERSONAL ? '自分だけに見えます' : undefined }));
     return [
       ...(newest ? [{ id: 'x:progress', type: 'progress' as const, name: '【出来高】', at: newest.created_at, hint: `製作済みの製品に色を付けて表示（最新のIFC：${newest.file_name}）`, fixed: true }] : []),
       ...childFolders.map(c => ({ id: `f:${c.full}`, type: 'folder' as const, name: c.name, at: c.at, count: c.count })),
       ...currentFiles.map(d => ({ id: `d:${d.id}`, type: 'file' as const, name: d.file_name, at: d.created_at, size: d.file_size, by: d.uploaded_by, image: d.kind === 'jpg' || d.kind === 'png' ? d.file_path : undefined })),
     ];
-  }, [openFolder, projectFolders, newest, childFolders, currentFiles]);
+  }, [openFolder, projectFolders, newest, childFolders, currentFiles, cfg]);
   const chosen = entries.filter(e => selected.has(e.id));
   const docOf = (e: Entry) => currentFiles.find(d => `d:${d.id}` === e.id);
 
@@ -379,7 +387,7 @@ export default function ResourcePanel({
     const list = all.filter(e => !e.fixed);
     if (!list.length) return;
     const what = list.length === 1 ? `「${list[0].name}」` : `選択した ${list.length} 個`;
-    const inside = list.some(e => e.type === 'folder') ? '（フォルダは中の資料ごと削除します）' : '';
+    const inside = list.some(e => e.type === 'folder') ? '（フォルダは中のファイルごと削除します）' : '';
     if (!confirm(`${what}を削除しますか？${inside}\n元に戻せません。`)) return;
     setDeleting(true);
     try {
@@ -397,7 +405,7 @@ export default function ResourcePanel({
   const covered = !!(viewDoc || progressDoc || annotateDoc);
 
   // ドラッグ＆ドロップでアップロード
-  // 【出来高】を開いている間のドロップは製作台帳なので、ここでは受け取らない（資料として登録しない）
+  // 【出来高】を開いている間のドロップは製作台帳なので、ここでは受け取らない（ファイルとして登録しない）
   function onDragOverRoot(e: React.DragEvent) {
     if (!canEdit || covered) return;
     if (Array.from(e.dataTransfer.types).includes('Files')) {
@@ -469,7 +477,7 @@ export default function ResourcePanel({
               <FolderGlyph size={15} /> 新しいフォルダ
             </button>
             <button onClick={openAdd} className="inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg text-white font-bold" style={{ background: 'var(--accent-blue, #2563eb)' }}>
-              <Icon name="plus" size={15} /> 資料を追加
+              <Icon name="plus" size={15} /> {cfg.addLabel}
             </button>
           </div>
         )}
@@ -553,7 +561,7 @@ export default function ResourcePanel({
           <div className="text-gray-500 text-center py-10">
             <FolderGlyph size={48} className="mx-auto mb-2 opacity-60" />
             <div className="text-sm">このフォルダは空です</div>
-            {canEdit && <div className="text-xs mt-1">右上の「新しいフォルダ」や「資料を追加」から登録できます</div>}
+            {canEdit && <div className="text-xs mt-1">右上の「新しいフォルダ」や「{cfg.addLabel}」から登録できます</div>}
           </div>
         ) : (
           <FileList
@@ -594,12 +602,14 @@ export default function ResourcePanel({
         )
       )}
 
-      {/* 資料への「自分用の書き込み」（共有資料の原本には反映しない） */}
+      {/* 書き込み（元のファイルには反映しない） */}
       {annotateDoc && (
         <DocumentAnnotator
           docId={annotateDoc.id}
           url={annotateDoc.file_path}
           name={annotateDoc.file_name}
+          mine={annotateDoc.mine}
+          canEdit={editor}
           onClose={() => setAnnotateDoc(null)}
         />
       )}

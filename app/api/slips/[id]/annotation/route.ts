@@ -1,80 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { one } from '@/lib/db';
-import { requireUser, requireEditRole, getCurrentUser } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
+import { mayChange, needLogin } from '@/lib/documentAccess';
+import { SLIP_INK, readSheets, writeSheet } from '@/lib/inkSheets';
 import { ensureSlipAnnotationSchema } from '@/lib/slipAnnotationSchema';
 import { fail, jsonOf } from '@/lib/apiError';
 
-// 納入伝票（原本）への手書き書き込みを取得・保存する。伝票1枚につき1レコード。
-// GET: ログイン必須。伝票の情報（画像パス等）＋保存済みの手書きを返す。
-// PUT: 編集権限必須。ストローク(JSON)を upsert する。
+// 納入伝票（原本）への手書き書き込み。
+// 共有：伝票1枚に1つで、みんなに見える。保存できるのは編集権限のある人だけ。 / 個人：本人だけに見える。閲覧だけの人も保存できる。
 
-const MAX_JSON = 8 * 1024 * 1024; // ストロークJSONの上限（約8MB）
+type Ctx = { params: Promise<{ id: string }> };
+const noSlip = () => NextResponse.json({ error: '伝票が見つかりません' }, { status: 404 });
+const findSlip = (id: string) => one<{ id: number; slip_image_path: string }>('select id, slip_image_path from delivery_slips where id = $1', [id]);
 
-interface SlipRow {
-  id: number;
-  delivery_id: number;
-  slip_image_path: string;
-  project_name: string;
-  delivery_date: string;
-}
-
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await requireUser(req);
-  if (denied) return denied;
-  const { id } = await params;
-  if (!/^\d+$/.test(id)) return NextResponse.json({ error: '伝票が見つかりません' }, { status: 404 });
+export async function GET(req: NextRequest, { params }: Ctx) {
   try {
+    const user = await getCurrentUser(req);
+    if (!user) return needLogin();
+    const { id } = await params;
+    if (!/^\d{1,18}$/.test(id)) return noSlip();
     await ensureSlipAnnotationSchema();
-    const slip = await one<SlipRow>(
-      `select s.id, s.delivery_id, s.slip_image_path, d.project_name, d.delivery_date
-         from delivery_slips s join deliveries d on d.id = s.delivery_id
-        where s.id = $1`,
-      [id],
-    );
-    if (!slip) return NextResponse.json({ error: '伝票が見つかりません' }, { status: 404 });
-    const annotation = await one(
-      'select id, slip_id, strokes, updated_by, updated_at from slip_annotations where slip_id = $1',
-      [id],
-    );
-    return NextResponse.json({ slip, annotation });
+    const slip = await findSlip(id);
+    if (!slip) return noSlip();
+    return NextResponse.json({ slip, ...await readSheets(SLIP_INK, id, user) });
   } catch (e) {
     return fail(e);
   }
 }
 
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await requireEditRole(req);
-  if (denied) return denied;
-  const { id } = await params;
-  if (!/^\d+$/.test(id)) return NextResponse.json({ error: '伝票が見つかりません' }, { status: 404 });
+export async function PUT(req: NextRequest, { params }: Ctx) {
   try {
-    const body = (await jsonOf(req)) as { strokes?: unknown };
-    if (!Array.isArray(body.strokes)) {
-      return NextResponse.json({ error: '手書きデータが不正です' }, { status: 400 });
-    }
-    const strokesJson = JSON.stringify(body.strokes);
-    if (strokesJson.length > MAX_JSON) {
-      return NextResponse.json({ error: '手書きデータが大きすぎます' }, { status: 400 });
-    }
-
-    await ensureSlipAnnotationSchema();
-    const exists = await one('select id from delivery_slips where id = $1', [id]);
-    if (!exists) return NextResponse.json({ error: '伝票が見つかりません' }, { status: 404 });
-
     const user = await getCurrentUser(req);
-    const updatedBy = user?.displayName || user?.loginId || null;
-
-    const saved = await one(
-      `insert into slip_annotations (slip_id, strokes, updated_by, updated_at)
-         values ($1, $2::jsonb, $3, now())
-       on conflict (slip_id) do update
-         set strokes = excluded.strokes,
-             updated_by = excluded.updated_by,
-             updated_at = now()
-       returning id, slip_id, strokes, updated_by, updated_at`,
-      [Number(id), strokesJson, updatedBy],
-    );
-    return NextResponse.json({ annotation: saved });
+    if (!user) return needLogin();
+    const { id } = await params;
+    if (!/^\d{1,18}$/.test(id)) return noSlip();
+    const body = await jsonOf(req);
+    const denied = body.to === 'shared' ? mayChange(user, false) : null;
+    if (denied) return denied;
+    await ensureSlipAnnotationSchema();
+    if (!await findSlip(id)) return noSlip();
+    return await writeSheet(SLIP_INK, id, user, body);
   } catch (e) {
     return fail(e);
   }

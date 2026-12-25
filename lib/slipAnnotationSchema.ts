@@ -14,6 +14,17 @@ create table if not exists slip_annotations (
   unique (slip_id)
 );
 create index if not exists idx_slip_annotations_slip on slip_annotations (slip_id);
+
+-- 「個人保存」した書き込み。1人に1枚で、本人だけに見える（上の slip_annotations は、みんなに見える「共有保存」）
+create table if not exists slip_own_annotations (
+  id         bigint generated always as identity primary key,
+  slip_id    bigint not null references delivery_slips (id) on delete cascade,
+  user_id    bigint not null,             -- 書き込んだ本人（app_users.id）
+  strokes    jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (slip_id, user_id)
+);
 `;
 
 let ensured: Promise<void> | null = null;

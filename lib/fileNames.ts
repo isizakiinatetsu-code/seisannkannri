@@ -15,6 +15,8 @@ export function cutName(name: string, max = 200): string {
 
 /** 物件の付いていない資料を入れる「全物件共通」の、画面での名前と目印。物件名には使えない */
 export const COMMON = '__common__', COMMON_LABEL = '全物件共通';
+/** 自分だけに見える「個人ファイル」の、画面での名前と目印。どの人の【ファイル】にも最初からある。物件名には使えない */
+export const PERSONAL = '__personal__', PERSONAL_LABEL = '個人ファイル';
 
 /**
  * 入力された名前を確かめて整える。だめなら理由を返す。
@@ -24,7 +26,7 @@ export function checkName(input: string, kind: 'file' | 'folder' | 'project', be
   let name = input.trim();
   if (!name) return { error: '名前を入力してください' };
   if (kind !== 'project' && BAD.test(name)) return { error: '次の文字は使えません： \\ / : * ? " < > |' };
-  if (name === '.' || name === '..' || (kind === 'project' && (name === COMMON || name === COMMON_LABEL))) return { error: 'この名前は使えません' };
+  if (name === '.' || name === '..' || (kind === 'project' && [COMMON, COMMON_LABEL, PERSONAL, PERSONAL_LABEL].includes(name))) return { error: 'この名前は使えません' };
   if (kind === 'file') {
     const ext = extOf(before);
     if (extOf(name).toLowerCase() !== ext.toLowerCase()) name += ext; // 種類が変わると開けなくなる

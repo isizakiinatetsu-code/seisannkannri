@@ -667,7 +667,7 @@ export default function HomePage() {
     { id: 'calendar', icon: 'calendar', label: '予定表' },
     { id: 'list',     icon: 'search',   label: '検索' },
     { id: 'slips',    icon: 'receipt',  label: '伝票' },
-    { id: 'resources', icon: 'inbox',   label: '資料' },
+    { id: 'resources', icon: 'inbox',   label: 'ファイル' },
     { id: 'ifc',      icon: 'building', label: 'IFC' },
     { id: 'note',     icon: 'notebook', label: 'ノート' },
     { id: 'receipts', icon: 'camera',   label: '荷下ろし写真' },
@@ -677,7 +677,8 @@ export default function HomePage() {
   const openAdd = () => { setShowAddForm(true); setAddDefaultDate(undefined); };
   const openOverdue = () => { setShowOverdue(true); loadOverdue(); };
   const openReschedule = () => { setShowReschedule(true); loadReschedules(); };
-  // タブの並び：大分類「カレンダー」に 予定表・伝票・荷下ろし写真・納入遅れ・日程変更、その他に 検索・資料・IFC・ノート。
+  // タブの並び：大分類「カレンダー」に 予定表・伝票・荷下ろし写真・納入遅れ・日程変更、その下に ファイル・IFC・ノート。
+  // 検索は予定表の中のボタン（納入・めっき・検索）から開く。開いている間も、メニューでは予定表を選んだ見た目にする。
   // 納入遅れ・日程変更は押すと一覧が開く操作（タブではない）。PC左・iPad上・スマホ下の3か所でこの並びを使う。
   const find = (id: Tab) => tabItems.find((t) => t.id === id)!;
   const navTab = (id: Tab): NavGroup['items'][number] => ({ kind: 'tab', id, icon: find(id).icon, label: find(id).label });
@@ -687,11 +688,12 @@ export default function HomePage() {
       { kind: 'action', id: 'overdue', icon: 'clock', label: '納入遅れ', badge: overdue?.length ?? 0, badgeColor: '#dc2626', onClick: openOverdue },
       { kind: 'action', id: 'reschedule', icon: 'calendar-repeat', label: '日程変更', badge: reschedules?.length ?? 0, badgeColor: '#2563eb', onClick: openReschedule },
     ] },
-    { label: 'その他', items: [navTab('list'), navTab('resources'), navTab('ifc'), navTab('note')] },
+    { items: [navTab('resources'), navTab('ifc'), navTab('note')] },
   ];
+  const navTabNow: Tab = tab === 'list' ? 'calendar' : tab;
   const menu = (onClose?: () => void) => (
     <SideMenu
-      groups={navGroups} current={tab} onTab={(id) => goTab(id as Tab)}
+      groups={navGroups} current={navTabNow} onTab={(id) => goTab(id as Tab)}
       contact={formatContactParts(todayContact)} onContact={() => setShowContact(true)}
       news={newItems.length} onNews={openNotifications}
       canEdit={canEdit} isAdmin={isAdmin}
@@ -771,11 +773,11 @@ export default function HomePage() {
           {/* タブ（大分類ごと。納入遅れ・日程変更は押すと一覧が開く操作） */}
           <div className="order-last w-full flex items-center overflow-x-auto">
             {navGroups.map((g, gi) => (
-              <div key={g.label} className="flex items-center">
+              <div key={gi} className="flex items-center">
                 {gi > 0 && <span className="mx-2 h-6 w-px bg-white/20 flex-shrink-0" />}
-                <span className="px-2 text-[11px] text-white/40 whitespace-nowrap">{g.label}</span>
+                {g.label && <span className="px-2 text-[11px] text-white/40 whitespace-nowrap">{g.label}</span>}
                 {g.items.map((it) => {
-                  const active = it.kind === 'tab' && tab === it.id;
+                  const active = it.kind === 'tab' && navTabNow === it.id;
                   return (
                     <button
                       key={it.id}
@@ -827,22 +829,6 @@ export default function HomePage() {
           </div>
         </header>}
 
-        {/* ---- PC用ページタイトルバー (lg以上) ----
-             カレンダータブでは「カレンダー」の見出しは冗長なので出さない。
-             検索タブでは件数・条件クリアを表示するため残す。 */}
-        {tab === 'list' && (
-          <div className="hidden lg:flex items-center justify-between px-6 py-3 bg-white border-b flex-shrink-0">
-            <div className="flex items-center gap-2">
-              <Icon name={tabItems.find(t => t.id === tab)?.icon ?? 'search'} size={18} className="text-gray-700" />
-              <h2 className="font-bold text-gray-800">{tabItems.find(t => t.id === tab)?.label}</h2>
-              <span className="text-sm text-gray-400">{deliveries.length}件</span>
-            </div>
-            {hasFilters && (
-              <button onClick={() => setFilters(emptyFilters)} className="text-xs text-blue-600 hover:underline">条件をクリア</button>
-            )}
-          </div>
-        )}
-
         {/* スマホ用 検索タブは検索パネルを常時上部に表示するため個別バー不要。
             PC/iPadは検索パネルを右側に常時表示するため、ここに切替バーは不要。 */}
 
@@ -882,11 +868,12 @@ export default function HomePage() {
               {newItems.length > 0 && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-white" style={{ background: 'var(--accent-blue)' }} />}
             </button>
           )}
-          {tab === 'calendar' && (
+          {navTabNow === 'calendar' && (
             <div className="flex gap-1 mr-1">
               {(['納入', 'めっき'] as const).map(k => (
-                <button key={k} onClick={() => { setCalKind(k); if (k === 'めっき' && !platingsLoaded) loadPlatings(); }} className="px-2.5 py-1 rounded-lg text-sm font-bold transition-colors" style={calKind === k ? { background: '#0d2c66', color: 'white' } : { background: '#f3f4f6', color: '#374151' }}>{k}</button>
+                <button key={k} onClick={() => { setTab('calendar'); setCalKind(k); if (k === 'めっき' && !platingsLoaded) loadPlatings(); }} className="px-2.5 py-1 rounded-lg text-sm font-bold transition-colors" style={tab === 'calendar' && calKind === k ? { background: '#0d2c66', color: 'white' } : { background: '#f3f4f6', color: '#374151' }}>{k}</button>
               ))}
+              <button onClick={() => setTab('list')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-sm font-bold transition-colors" style={tab === 'list' ? { background: '#0d2c66', color: 'white' } : { background: '#f3f4f6', color: '#374151' }}><Icon name="search" size={14} />検索</button>
             </div>
           )}
           {platingMode ? (
@@ -993,7 +980,7 @@ export default function HomePage() {
                 {tab === 'slips' && (
                   <SlipGallery onOpenDelivery={openDeliveryById} canEdit={canEdit} />
                 )}
-                {/* 資料（物件ごと＋全物件共通のPDF/DXF/画像） */}
+                {/* ファイル（個人・物件ごと＋全物件共通のPDF/DXF/画像） */}
                 {tab === 'resources' && (
                   <ResourcePanel canEdit={canEdit} projectSuggestions={projectOptions} scope="docs" onBack={goBack} />
                 )}
@@ -1003,7 +990,7 @@ export default function HomePage() {
                 )}
                 {/* ノート（GoodNotes風・本人だけに見える単体のノート） */}
                 {tab === 'note' && (
-                  <NotebookPanel />
+                  <NotebookPanel onBack={goBack} />
                 )}
                 {/* 荷下ろし写真ギャラリー（降し場所＝工場ごと） */}
                 {tab === 'receipts' && (
@@ -1079,7 +1066,7 @@ export default function HomePage() {
           {navGroups.flatMap((g, gi) => [
             gi > 0 ? <span key={`sep-${gi}`} className="self-center h-7 w-px bg-gray-200 flex-shrink-0" /> : null,
             ...g.items.map((it) => {
-              const active = it.kind === 'tab' && tab === it.id;
+              const active = it.kind === 'tab' && navTabNow === it.id;
               return (
                 <button
                   key={it.id}

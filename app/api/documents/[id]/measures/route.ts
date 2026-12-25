@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { one, query, run } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import { findDoc, needLogin, noFile } from '@/lib/documentAccess';
 import { ensureDocumentsSchema } from '@/lib/documentsSchema';
 import { parseMeasure } from '@/lib/cadMeasure';
 import { fail, jsonOf } from '@/lib/apiError';
@@ -18,12 +19,11 @@ type Ctx = { params: Promise<{ id: string }> };
 async function handle(req: NextRequest, { params }: Ctx, fn: (docId: string, userId: number) => Promise<NextResponse>) {
   try {
     const user = await getCurrentUser(req);
-    if (!user) return NextResponse.json({ error: 'ログインが必要です' }, { status: 401 });
+    if (!user) return needLogin();
     const { id } = await params;
-    if (!/^\d{1,18}$/.test(id)) return NextResponse.json({ error: '資料が見つかりません' }, { status: 404 });
+    if (!/^\d{1,18}$/.test(id)) return noFile();
     await ensureDocumentsSchema();
-    const doc = await one('select id from documents where id = $1', [id]);
-    if (!doc) return NextResponse.json({ error: '資料が見つかりません' }, { status: 404 });
+    if (!await findDoc(id, user)) return noFile();
     return await fn(id, user.id);
   } catch (e) {
     return fail(e);
