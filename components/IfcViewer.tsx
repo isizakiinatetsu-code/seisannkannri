@@ -354,6 +354,11 @@ export default function IfcViewer({ url, name, onClose, docId, progress }: Props
           light(i, p && !alone ? [p.lo, p.hi] : [0, -1]);
           const floor = levels.names[levels.of[i]], info = describePart(parts, i, floor);
           const mark = info.sections.flatMap((x) => x.rows).find(([k]) => k === '製品符号')?.[1];
+          // 台数の数え方を、柱1本ごとに確かめられるように
+          if (p?.kind === '柱') {
+            const row: [string, string] = ['仕口の数', `${p.jointFloors.length}台`], made = info.sections.find((x) => x.title === '製品');
+            if (made) made.rows.push(row); else info.sections.push({ title: '製品', rows: [row] });
+          }
           setPicked({ info, product: p && { lo: p.lo, hi: p.hi, name: mark ? `製品 ${mark}` : '選んだ製品' }, floor });
         };
         // 階を選んだときに画面に収める部材（種類や工区では変えない）
