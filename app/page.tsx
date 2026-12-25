@@ -8,13 +8,22 @@ import DuplicateCheck from '@/components/DuplicateCheck';
 import DeliveryForm from '@/components/DeliveryForm';
 import SearchPanel from '@/components/SearchPanel';
 import NotificationPanel from '@/components/NotificationPanel';
-import ContactPanel, { formatContact } from '@/components/ContactPanel';
+import ContactPanel, { formatContact, formatContactParts } from '@/components/ContactPanel';
 import SlipGallery from '@/components/SlipGallery';
 import ReceiptGallery from '@/components/ReceiptGallery';
+import ResourcePanel from '@/components/ResourcePanel';
+import NotebookPanel from '@/components/NotebookPanel';
+import PlatingCalendar from '@/components/PlatingCalendar';
+import PlatingModal from '@/components/PlatingModal';
+import PlatingForm from '@/components/PlatingForm';
+import type { Plating, PlatingInput } from '@/lib/plating';
+import SideMenu, { MenuDrawer, type NavGroup } from '@/components/SideMenu';
 import { UNLOAD_LOCATIONS } from '@/lib/constants';
 import { normalizeName } from '@/lib/textNormalize';
+import Icon from '@/components/Icon';
+import type { IconName } from '@/lib/icons';
 
-type Tab = 'calendar' | 'list' | 'slips' | 'receipts';
+type Tab = 'calendar' | 'list' | 'slips' | 'receipts' | 'resources' | 'ifc' | 'note';
 
 interface SearchFilters {
   q: string;
@@ -25,7 +34,9 @@ interface SearchFilters {
   date_from: string;
   date_to: string;
   status: string;
+  has_slip: string; // '' | 'yes' | 'no'（納入伝票の有無）
 }
+
 
 const emptyFilters: SearchFilters = {
   q: '',
@@ -36,10 +47,14 @@ const emptyFilters: SearchFilters = {
   date_from: '',
   date_to: '',
   status: '',
+  has_slip: '',
 };
 
 export default function HomePage() {
   const [tab, setTab] = useState<Tab>('calendar');
+  const [trail, setTrail] = useState<Tab[]>([]); // 【戻る】で戻る先（通ってきたタブ）
+  const stowed: boolean = false; // 以前の「タブをしまう」機能は廃止。タブは常に表示する
+  const [menuOpen, setMenuOpen] = useState(false);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedDelivery, setSelectedDelivery] = useState<Delivery | null>(null);
@@ -53,8 +68,12 @@ export default function HomePage() {
   // 納入日が過ぎたのに未納入/一部納入のままの予定（表示月に関わらず全件）
   const [overdue, setOverdue] = useState<Delivery[] | null>(null);
   const [overdueLoading, setOverdueLoading] = useState(false);
+  const [overdueFailed, setOverdueFailed] = useState(false); // 直近の読み込みに失敗した（「遅れなし」と区別する）
   const [overdueAt, setOverdueAt] = useState(0); // 一覧を取得した時刻（超過日数の計算に使う）
   const [showReschedule, setShowReschedule] = useState(false);
+  const [rescheduleFailed, setRescheduleFailed] = useState(false);
+  const [allVendors, setAllVendors] = useState<string[]>([]); // 全期間の業者名（入力・検索の選択肢）
+  const [allProjects, setAllProjects] = useState<string[]>([]); // 全期間の物件名（納入日の新しい順）
   const [reschedules, setReschedules] = useState<Delivery[] | null>(null); // 当初予定日から日程が動いた予定
   const [rescheduleLoading, setRescheduleLoading] = useState(false);
   const [todayContact, setTodayContact] = useState<string | null>(null);
@@ -73,10 +92,29 @@ export default function HomePage() {
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
   const canEdit = role === 'edit' || role === 'admin';
   const isAdmin = role === 'admin';
+  // 予定表の表示切替（納入予定 / めっき予定）と、めっきのデータ・モーダル
+  const [calKind, setCalKind] = useState<'納入' | 'めっき'>('納入');
+  const [platings, setPlatings] = useState<Plating[]>([]);
+  const [platingsLoaded, setPlatingsLoaded] = useState(false);
+  const [selectedPlating, setSelectedPlating] = useState<Plating | null>(null);
+  const [showPlatingForm, setShowPlatingForm] = useState(false);
+  const [editPlating, setEditPlating] = useState<Plating | null>(null);
+  const [platingImporting, setPlatingImporting] = useState(false);
+  const platingMode = tab === 'calendar' && calKind === 'めっき';
 
   useEffect(() => {
     fetch('/api/auth/me').then(r => r.json()).then(d => setRole(d.user?.role ?? null)).catch(() => {});
   }, []);
+
+  function goTab(next: Tab) {
+    if (next === tab) return;
+    setTrail((t) => [...t.slice(-9), tab]);
+    setTab(next);
+  }
+  function goBack() {
+    setTab(trail.at(-1) ?? 'calendar');
+    setTrail((t) => t.slice(0, -1));
+  }
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -130,6 +168,7 @@ export default function HomePage() {
     if (f.date_from) params.set('date_from', f.date_from);
     if (f.date_to) params.set('date_to', f.date_to);
     if (f.status) params.set('status', f.status);
+    if (f.has_slip) params.set('has_slip', f.has_slip);
     return params.toString();
   }, []);
 
@@ -153,8 +192,9 @@ export default function HomePage() {
         .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.project_name.localeCompare(b.project_name, 'ja'));
       setOverdue(list);
       setOverdueAt(Date.now());
+      setOverdueFailed(false);
     } catch {
-      setOverdue([]);
+      setOverdueFailed(true); // 前に読めた一覧は残す
     } finally {
       setOverdueLoading(false);
     }
@@ -176,8 +216,9 @@ export default function HomePage() {
         // 現在の予定日の新しい順
         .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || a.project_name.localeCompare(b.project_name, 'ja'));
       setReschedules(list);
+      setRescheduleFailed(false);
     } catch {
-      setReschedules([]);
+      setRescheduleFailed(true);
     } finally {
       setRescheduleLoading(false);
     }
@@ -185,6 +226,17 @@ export default function HomePage() {
   // 起動時に一度読み込んでバッジ件数を出す。
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { loadReschedules(); }, [loadReschedules]);
+
+  // 業者名・物件名の選択肢。取れなくても、表示中の予定から作った分で続けられる。
+  const loadNames = useCallback(() => {
+    const load = (url: string, set: (names: string[]) => void) => fetch(url, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(v => { if (Array.isArray(v)) set(v); })
+      .catch(() => {});
+    load('/api/deliveries/vendors', setAllVendors);
+    load('/api/deliveries/projects', setAllProjects);
+  }, []);
+  useEffect(() => { loadNames(); }, [loadNames]);
 
   // 実際に取得するクエリ。検索中は条件そのまま、そうでなければ
   // 表示中の月の前後（前月・当月・翌月）だけに絞って軽くする。
@@ -223,13 +275,16 @@ export default function HomePage() {
 
   // 今日の予定サマリー（表示中の月に関係なく、常に「今日」の件数を出すため専用取得）
   const [todayItems, setTodayItems] = useState<Delivery[]>([]);
+  const [todayFailed, setTodayFailed] = useState(false);
   const fetchToday = useCallback(async () => {
     const t = ymd(new Date());
     try {
       const res = await fetch(`/api/deliveries?date_from=${t}&date_to=${t}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('取得に失敗');
       const data = await res.json();
       setTodayItems(Array.isArray(data) ? data : []);
-    } catch { /* サマリーは失敗しても本体表示に影響させない */ }
+      setTodayFailed(false);
+    } catch { setTodayFailed(true); /* 前に読めた件数は残す */ }
   }, []);
 
   useEffect(() => {
@@ -355,7 +410,7 @@ export default function HomePage() {
   async function finalizeMutation(res: Response, failMsg: string) {
     if (res.status === 409) {
       // 楽観ロックの競合：他の人が先に更新していた
-      alert('⚠️ 他の人が先にこの予定を更新していました。\n画面を最新の内容に更新します。あなたの操作は反映されていません。もう一度ご確認ください。');
+      alert('他の人が先にこの予定を更新していました。\n画面を最新の内容に更新します。あなたの操作は反映されていません。もう一度ご確認ください。');
     } else if (!res.ok) {
       let detail = '';
       try { detail = (await res.json())?.error ?? ''; } catch { /* noop */ }
@@ -366,7 +421,7 @@ export default function HomePage() {
       // 誤って「他の人が更新」と競合扱いになることがある。
       try {
         const saved = await res.json();
-        if (saved && typeof saved.id === 'number' && saved.updated_at) {
+        if (saved?.id && saved.updated_at) {
           setDeliveries(prev => prev.map(d => d.id === saved.id ? { ...d, ...saved } as Delivery : d));
           setSelectedDelivery(prev => (prev && prev.id === saved.id ? { ...prev, ...saved } as Delivery : prev));
         }
@@ -375,6 +430,8 @@ export default function HomePage() {
     fetchDeliveries(effectiveQuery);
     fetchToday();
     loadOverdue();
+    loadReschedules();
+    loadNames();
   }
 
   async function handleMarkDelivered(id: number) {
@@ -422,7 +479,7 @@ export default function HomePage() {
     // 二重登録の警告：同じ内容が既にある場合は確認してから登録する
     let finalRes = res;
     if (res.status === 409) {
-      const ok = confirm('⚠️ 同じ内容の予定が既に登録されています。\n（日付・物件名・品目・業者・内容規格が同じ）\n\n他の人が既に入力しているかもしれません。それでも追加しますか？');
+      const ok = confirm('同じ内容の予定が既に登録されています。\n（日付・物件名・品目・業者・内容規格が同じ）\n\n他の人が既に入力しているかもしれません。それでも追加しますか？');
       if (!ok) return; // フォームは開いたまま
       finalRes = await saveFetch('/api/deliveries', {
         method: 'POST',
@@ -431,9 +488,10 @@ export default function HomePage() {
       });
     }
     // 失敗したときはフォームを開いたままにして、入力内容を失わないようにする
-    if (finalRes.ok) setShowAddForm(false);
-    // 自分が登録した分は「新着お知らせ」に出さないよう、既読時刻を進める
-    markNotificationsSeen();
+    if (finalRes.ok) {
+      setShowAddForm(false);
+      markNotificationsSeen(); // 自分が登録した分は「新着お知らせ」に出さないよう、既読時刻を進める
+    }
     // 発注書PDFが選ばれていれば、できた予定に添付する（本文は finalizeMutation が読むので複製して読む）
     if (finalRes.ok && orderFiles.length) {
       const created = await finalRes.clone().json().catch(() => null) as { id?: number } | null;
@@ -463,7 +521,8 @@ export default function HomePage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, expected_updated_at: expectedUpdatedAt }),
     });
-    setEditDelivery(null);
+    // 通信の失敗などで保存できなかったときは、フォームを開いたままにして入力内容を失わないようにする
+    if (res.ok || res.status === 409 || res.status === 404) setEditDelivery(null);
     await finalizeMutation(res, '編集内容を保存できませんでした。');
   }
 
@@ -487,7 +546,7 @@ export default function HomePage() {
         const s = data.sheetSetup;
         let extra = '';
         if (s && s.ok === false) {
-          extra = `\n⚠️ シートへの書き込み失敗：${s.reason ?? ''}（サービスアカウントに編集者権限があるか確認してください）`;
+          extra = `\n※ シートへの書き込み失敗：${s.reason ?? ''}（サービスアカウントに編集者権限があるか確認してください）`;
         } else if (s && (s.migrated || s.numbered || (s.tabs?.length))) {
           const parts: string[] = [];
           if (s.tabs?.length) parts.push(`年タブ：${s.tabs.join('・')}`);
@@ -495,7 +554,7 @@ export default function HomePage() {
           if (s.moved) parts.push(`${s.moved}行を正しい年タブへ移動`);
           if (s.migrated) parts.push(`${s.migrated}行を年タブへ振り分け`);
           if (s.numbered) parts.push(`${s.numbered}行に番号を採番`);
-          extra = `\n🧾 シート整備：${parts.join('、')}`;
+          extra = `\nシート整備：${parts.join('、')}`;
         }
         const coloredMsg = data.colored ? ` / ${data.colored}件着色` : '';
         setImportMsg(`✅ Sheets同期完了: ${data.imported}件追加${data.updated ? ` / ${data.updated}件更新` : ''}${coloredMsg} (スキップ: ${data.skipped}件)${extra}`);
@@ -520,189 +579,150 @@ export default function HomePage() {
   const vendorOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const d of deliveries) {
-      const name = normalizeName(d.vendor);
+    for (const v of [...allVendors, ...deliveries.map(d => d.vendor)]) {
+      const name = normalizeName(v);
       if (!name || seen.has(name)) continue;
       seen.add(name); out.push(name);
     }
     return out.sort((a, b) => a.localeCompare(b, 'ja'));
-  }, [deliveries]);
+  }, [allVendors, deliveries]);
   const unloadLocationOptions = UNLOAD_LOCATIONS as unknown as string[];
   const projectOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const d of deliveries.slice().sort((a, b) => b.delivery_date.localeCompare(a.delivery_date))) {
-      const name = normalizeName(d.project_name);
+    // 表示中の予定だけから作ると、検索した後や別の月を見ているときに、ほかの物件を選べなくなる
+    const shown = deliveries.slice().sort((a, b) => b.delivery_date.localeCompare(a.delivery_date)).map(d => d.project_name);
+    for (const p of [...allProjects, ...shown]) {
+      const name = normalizeName(p);
       if (!name || seen.has(name)) continue;
       seen.add(name); out.push(name);
     }
     return out;
-  }, [deliveries]);
+  }, [allProjects, deliveries]);
+
+  // ---- めっき予定 ----
+  const loadPlatings = useCallback(async () => {
+    try {
+      const res = await fetch('/api/platings', { cache: 'no-store' });
+      const data = await res.json();
+      if (Array.isArray(data)) { setPlatings(data); setPlatingsLoaded(true); }
+    } catch { /* noop */ }
+  }, []);
+  const platingGalvanizers = useMemo(() => [...new Set(platings.map(p => p.galvanizer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja')), [platings]);
+  const platingPickupTos = useMemo(() => [...new Set(platings.map(p => p.pickup_to).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja')), [platings]);
+  const platingProjects = useMemo(() => {
+    const s = new Set<string>(platings.map(p => p.project_name));
+    for (const p of projectOptions) s.add(p);
+    return [...s];
+  }, [platings, projectOptions]);
+
+  async function savePlating(input: PlatingInput, id: number | null): Promise<string | null> {
+    const res = await saveFetch(id ? `/api/platings/${id}` : '/api/platings', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      let msg = '保存できませんでした。もう一度お試しください';
+      try { msg = (await res.json())?.error || msg; } catch { /* noop */ }
+      return msg;
+    }
+    await loadPlatings();
+    setShowPlatingForm(false);
+    setEditPlating(null);
+    return null;
+  }
+
+  async function deletePlating(id: number) {
+    const res = await saveFetch(`/api/platings/${id}`, { method: 'DELETE' });
+    if (!res.ok) { alert('削除できませんでした。もう一度お試しください'); return; }
+    setSelectedPlating(null);
+    await loadPlatings();
+  }
+
+  async function importPlating(file: File) {
+    setPlatingImporting(true);
+    setImportMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await saveFetch('/api/platings/import', { method: 'POST', body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) setImportMsg(`❌ ${data.error || '取り込みに失敗しました'}`);
+      else {
+        setImportMsg(`✅ めっき予定を取り込みました：追加${data.added}件 / 更新${data.updated}件${data.skipped ? `（スキップ${data.skipped}件）` : ''}`);
+        await loadPlatings();
+      }
+    } catch {
+      setImportMsg('❌ 取り込みに失敗しました');
+    } finally {
+      setPlatingImporting(false);
+      setTimeout(() => setImportMsg(''), 12000);
+    }
+  }
 
   const hasFilters = Object.values(filters).some(v => v !== '');
 
-  const tabItems: { id: Tab; icon: string; label: string }[] = [
-    { id: 'calendar', icon: '📅', label: 'カレンダー' },
-    { id: 'list',     icon: '🔍', label: '検索' },
-    { id: 'slips',    icon: '🧾', label: '伝票' },
-    { id: 'receipts', icon: '📷', label: '荷下ろし写真' },
+  const tabItems: { id: Tab; icon: IconName; label: string }[] = [
+    { id: 'calendar', icon: 'calendar', label: '予定表' },
+    { id: 'list',     icon: 'search',   label: '検索' },
+    { id: 'slips',    icon: 'receipt',  label: '伝票' },
+    { id: 'resources', icon: 'inbox',   label: 'ファイル' },
+    { id: 'ifc',      icon: 'building', label: 'IFC' },
+    { id: 'note',     icon: 'notebook', label: 'ノート' },
+    { id: 'receipts', icon: 'camera',   label: '荷下ろし写真' },
   ];
 
-  return (
-    <div className="flex h-dvh bg-gray-100 overflow-hidden">
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const openAdd = () => { setShowAddForm(true); setAddDefaultDate(undefined); };
+  const openOverdue = () => { setShowOverdue(true); loadOverdue(); };
+  const openReschedule = () => { setShowReschedule(true); loadReschedules(); };
+  // タブの並び：大分類「カレンダー」に 予定表・伝票・荷下ろし写真・納入遅れ・日程変更、その下に ファイル・IFC・ノート。
+  // 検索は予定表の中のボタン（納入・めっき・検索）から開く。開いている間も、メニューでは予定表を選んだ見た目にする。
+  // 納入遅れ・日程変更は押すと一覧が開く操作（タブではない）。PC左・iPad上・スマホ下の3か所でこの並びを使う。
+  const find = (id: Tab) => tabItems.find((t) => t.id === id)!;
+  const navTab = (id: Tab): NavGroup['items'][number] => ({ kind: 'tab', id, icon: find(id).icon, label: find(id).label });
+  const navGroups: NavGroup[] = [
+    { label: 'カレンダー', items: [
+      navTab('calendar'), navTab('slips'), navTab('receipts'),
+      { kind: 'action', id: 'overdue', icon: 'clock', label: '納入遅れ', badge: overdue?.length ?? 0, badgeColor: '#dc2626', onClick: openOverdue },
+      { kind: 'action', id: 'reschedule', icon: 'calendar-repeat', label: '日程変更', badge: reschedules?.length ?? 0, badgeColor: '#2563eb', onClick: openReschedule },
+    ] },
+    { items: [navTab('resources'), navTab('ifc'), navTab('note')] },
+  ];
+  const navTabNow: Tab = tab === 'list' ? 'calendar' : tab;
+  const menu = (onClose?: () => void) => (
+    <SideMenu
+      groups={navGroups} current={navTabNow} onTab={(id) => goTab(id as Tab)}
+      contact={formatContactParts(todayContact)} onContact={() => setShowContact(true)}
+      news={newItems.length} onNews={openNotifications}
+      canEdit={canEdit} isAdmin={isAdmin}
+      syncing={gsSyncing} onSync={handleGsSync}
+      onDuplicates={() => setShowDuplicates(true)} onAdd={openAdd} onLogout={handleLogout}
+      footer={`${role === 'view' ? '閲覧のみ' : '編集可'}　|　${deliveries.length}件のデータ`}
+      onClose={onClose}
+    />
+  );
+  const page = tabItems.find((t) => t.id === tab)!;
+  const wide = stowed && tab !== 'calendar'; // しまっているとき、カレンダー以外は上の帯もページ名だけにする
 
-      {/* ============ PC: 左サイドバー (lg以上) ============ */}
-      <aside className="hidden lg:flex flex-col w-52 xl:w-56 flex-shrink-0 text-white" style={{ background: '#0d2c66' }}>
-        <div className="flex items-center gap-2 px-3 py-4 border-b border-white/10">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-8 h-8 object-contain rounded bg-white p-0.5 flex-shrink-0" />
-          <div className="min-w-0">
-            <div className="font-bold text-xs leading-tight">INATETSU納入管理カレンダー</div>
-            <div className="text-xs text-white/50">Delivery Management</div>
-          </div>
-        </div>
-        <nav className="flex-1 p-2 space-y-1">
-          {tabItems.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
-              style={tab === t.id
-                ? { background: 'rgba(255,255,255,0.15)', color: 'white' }
-                : { color: 'rgba(255,255,255,0.6)' }
-              }
-            >
-              <span className="text-lg">{t.icon}</span>
-              <span>{t.label}</span>
-              {tab === t.id && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-white" />}
-            </button>
-          ))}
-          {/* 納入日が過ぎたのに未納入/一部納入のままの予定を一覧表示 */}
-          <button
-            onClick={() => { setShowOverdue(true); loadOverdue(); }}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
-            style={{ color: 'rgba(255,255,255,0.6)' }}
-          >
-            <span className="text-lg">⏰</span>
-            <span className="flex-1 text-left">納入遅れ</span>
-            {overdue && overdue.length > 0 && (
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#dc2626', color: 'white' }}>
-                {overdue.length}
-              </span>
-            )}
-          </button>
-          {/* 当初の予定日から早まった/遅くなった予定を一覧表示 */}
-          <button
-            onClick={() => { setShowReschedule(true); loadReschedules(); }}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
-            style={{ color: 'rgba(255,255,255,0.6)' }}
-          >
-            <span className="text-lg">📆</span>
-            <span className="flex-1 text-left">日程変更</span>
-            {reschedules && reschedules.length > 0 && (
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#2563eb', color: 'white' }}>
-                {reschedules.length}
-              </span>
-            )}
-          </button>
-          {/* 荷下ろし連絡先（その日の連絡担当）。メニューの一番下に配置。 */}
-          <button
-            onClick={() => setShowContact(true)}
-            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
-            style={{ color: 'rgba(255,255,255,0.6)' }}
-          >
-            <span className="text-lg">📞</span>
-            <span className="flex-1 text-left">荷下ろし者</span>
-            {formatContact(todayContact) && (
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{ background: '#f5c000', color: '#0d2c66' }}>
-                {formatContact(todayContact)}
-              </span>
-            )}
-          </button>
-        </nav>
-        <div className="p-2 space-y-2 border-t border-white/10">
-          <button
-            onClick={openNotifications}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
-          >
-            <span>🔔</span>
-            <span>お知らせ</span>
-            {newItems.length > 0 && (
-              <span className="ml-auto text-xs font-bold text-white px-2 py-0.5 rounded-full" style={{ background: '#d97706' }}>
-                {newItems.length}
-              </span>
-            )}
-          </button>
-          {canEdit && (
-            <button
-              onClick={handleGsSync}
-              disabled={gsSyncing}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
-            >
-              <span>{gsSyncing ? '⏳' : '🔄'}</span>
-              <span>{gsSyncing ? '同期中...' : 'Sheets 同期'}</span>
-            </button>
-          )}
-          {canEdit && (
-            <button
-              onClick={() => setShowDuplicates(true)}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
-            >
-              <span>🔁</span>
-              <span>重複チェック</span>
-            </button>
-          )}
-          <button
-            onClick={() => setShowExport(true)}
-            className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium w-full border border-white/30 hover:bg-white/10 transition-colors"
-          >
-            <span>📥</span>
-            <span>Excel/CSVで書き出し</span>
-          </button>
-          {canEdit && (
-            <button
-              onClick={() => { setShowAddForm(true); setAddDefaultDate(undefined); }}
-              className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-bold w-full transition-colors"
-              style={{ background: '#f5c000', color: '#0d2c66' }}
-            >
-              ＋ 予定を追加
-            </button>
-          )}
-          {isAdmin && (
-            <a
-              href="/admin/users"
-              className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-medium w-full text-white/60 hover:text-white/90 transition-colors"
-            >
-              ユーザー管理
-            </a>
-          )}
-          <a
-            href="/account/password"
-            className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-medium w-full text-white/50 hover:text-white/80 transition-colors"
-          >
-            パスワード変更
-          </a>
-          <button
-            onClick={handleLogout}
-            className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-medium w-full text-white/50 hover:text-white/80 transition-colors"
-          >
-            ログアウト
-          </button>
-        </div>
-        <div className="px-4 py-1 text-xs text-white/40 text-center">
-          {role === 'view' ? '閲覧のみ' : '編集可'}　|　{deliveries.length}件のデータ
-        </div>
-      </aside>
+  return (
+    <div className="flex h-full bg-gray-100 overflow-hidden">
+
+      {/* ============ PC: 左サイドバー (lg以上)。しまっているときは ☰ から開く ============ */}
+      {!stowed && <aside className="hidden lg:block w-52 xl:w-56 flex-shrink-0">{menu()}</aside>}
+      {menuOpen && <MenuDrawer onClose={closeMenu}>{menu(closeMenu)}</MenuDrawer>}
 
       {/* ============ メインエリア ============ */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
         {/* ---- スマホ用ヘッダー (md未満) ---- */}
-        <header className="md:hidden flex items-center justify-between gap-2 px-3 py-3 text-white flex-shrink-0" style={{ background: '#0d2c66' }}>
+        {!stowed && <header className="md:hidden flex items-center justify-between gap-2 px-3 py-3 text-white flex-shrink-0" style={{ background: '#0d2c66' }}>
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-7 h-7 object-contain rounded bg-white p-0.5 flex-shrink-0" />
-            <h1 className="font-bold text-sm truncate">INATETSU納入カレンダー</h1>
+            <button onClick={() => setMenuOpen(true)} aria-label="メニュー" className="flex items-center justify-center w-9 h-9 -ml-1 rounded-lg hover:bg-white/10 flex-shrink-0">
+              <Icon name="menu" size={22} />
+            </button>
+            <h1 className="font-bold text-sm truncate">INATETSU管理システム</h1>
           </div>
           <div className="flex items-center gap-1.5 flex-shrink-0">
             <button
@@ -710,19 +730,12 @@ export default function HomePage() {
               aria-label="お知らせ"
               className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
             >
-              🔔
+              <Icon name="bell" size={18} />
               {newItems.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: '#d97706' }}>
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: 'var(--accent-blue)' }}>
                   {newItems.length}
                 </span>
               )}
-            </button>
-            <button
-              onClick={() => setShowExport(true)}
-              aria-label="Excel/CSVで書き出し"
-              className="flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
-            >
-              📥
             </button>
             {canEdit && (
               <button
@@ -730,92 +743,91 @@ export default function HomePage() {
                 aria-label="重複チェック"
                 className="flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
               >
-                🔁
+                <Icon name="repeat" size={18} />
               </button>
             )}
             {canEdit && (
               <button
-                onClick={() => { setShowAddForm(true); setAddDefaultDate(undefined); }}
+                onClick={openAdd}
                 aria-label="予定を追加"
                 className="flex items-center justify-center w-9 h-9 rounded-lg text-xl font-bold border border-white/40"
-                style={{ background: '#f5c000', color: '#0d2c66' }}
+                style={{ background: 'var(--accent-blue)', color: '#fff' }}
               >
-                ＋
+                <Icon name="plus" size={20} />
               </button>
             )}
           </div>
-        </header>
+        </header>}
 
         {/* ---- iPad用 上部タブバー (md以上 lg未満) ---- */}
-        <header className="hidden md:flex lg:hidden items-center text-white flex-shrink-0 px-4 gap-2" style={{ background: '#0d2c66' }}>
-          <div className="flex items-center gap-2 py-3 mr-4">
+        {/* 1段だと縦持ち(768〜1023px)でボタンが画面の外に出るため、上=操作・下=タブの2段にする */}
+        {!stowed && <header className="hidden md:flex lg:hidden flex-wrap items-center text-white flex-shrink-0 px-4 gap-x-2" style={{ background: '#0d2c66' }}>
+          <div className="flex items-center gap-2 py-2 mr-auto">
+            <button onClick={() => setMenuOpen(true)} aria-label="メニュー" title="メニュー" className="flex items-center justify-center w-9 h-9 -ml-1 rounded-lg hover:bg-white/10">
+              <Icon name="menu" size={22} />
+            </button>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/inatetsu-logo.jpg" alt="INATETSU" className="w-7 h-7 object-contain rounded bg-white p-0.5" />
-            <span className="font-bold text-sm whitespace-nowrap">INATETSU納入管理カレンダー</span>
+            <span className="font-bold text-sm whitespace-nowrap">INATETSU管理システム</span>
           </div>
-          {/* タブ */}
-          <div className="flex flex-1 gap-1">
-            {tabItems.map(t => (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className="flex items-center gap-1.5 px-4 py-3 text-sm font-medium transition-colors border-b-2 whitespace-nowrap"
-                style={tab === t.id
-                  ? { borderColor: 'white', color: 'white' }
-                  : { borderColor: 'transparent', color: 'rgba(255,255,255,0.6)' }
-                }
-              >
-                <span>{t.icon}</span>
-                <span>{t.label}</span>
-              </button>
+          {/* タブ（大分類ごと。納入遅れ・日程変更は押すと一覧が開く操作） */}
+          <div className="order-last w-full flex items-center overflow-x-auto">
+            {navGroups.map((g, gi) => (
+              <div key={gi} className="flex items-center">
+                {gi > 0 && <span className="mx-2 h-6 w-px bg-white/20 flex-shrink-0" />}
+                {g.label && <span className="px-2 text-[11px] text-white/40 whitespace-nowrap">{g.label}</span>}
+                {g.items.map((it) => {
+                  const active = it.kind === 'tab' && navTabNow === it.id;
+                  return (
+                    <button
+                      key={it.id}
+                      onClick={() => (it.kind === 'tab' ? goTab(it.id as Tab) : it.onClick())}
+                      className="flex items-center gap-1.5 px-3 py-3 text-sm font-medium transition-colors border-b-2 whitespace-nowrap"
+                      style={active
+                        ? { borderColor: 'white', color: 'white' }
+                        : { borderColor: 'transparent', color: 'rgba(255,255,255,0.6)' }
+                      }
+                    >
+                      <Icon name={it.icon} size={16} />
+                      <span>{it.label}</span>
+                      {it.kind === 'action' && it.badge > 0 && (
+                        <span className="text-[10px] font-bold rounded-full px-1.5 text-white" style={{ background: it.badgeColor }}>{it.badge}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
           </div>
           {/* アクションボタン（iPad縦向き：PCのサイドバーにある操作をここに集める） */}
           <div className="flex items-center gap-2 py-2">
             <button onClick={openNotifications} aria-label="お知らせ" title="お知らせ" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">
-              🔔
+              <Icon name="bell" size={18} />
               {newItems.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: '#d97706' }}>
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: 'var(--accent-blue)' }}>
                   {newItems.length}
                 </span>
               )}
             </button>
-            <button onClick={() => setShowExport(true)} aria-label="Excel/CSVで書き出し" title="Excel/CSVで書き出し" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">📥</button>
             {canEdit && (
-              <button onClick={() => setShowDuplicates(true)} aria-label="重複チェック" title="重複チェック" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">🔁</button>
+              <button onClick={() => setShowDuplicates(true)} aria-label="重複チェック" title="重複チェック" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60"><Icon name="repeat" size={18} /></button>
             )}
             {canEdit && (
               <button onClick={handleGsSync} disabled={gsSyncing} aria-label="Sheets 同期" title="Sheets 同期" className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30 disabled:opacity-60">
-                {gsSyncing ? '⏳' : '🔄'}
+                <Icon name={gsSyncing ? 'spinner' : 'refresh'} size={18} className={gsSyncing ? 'animate-spin' : undefined} />
               </button>
             )}
             <button onClick={handleLogout} className="px-2 py-1.5 rounded-lg text-xs text-white/70 hover:text-white whitespace-nowrap">ログアウト</button>
             {canEdit && (
               <button
-                onClick={() => { setShowAddForm(true); setAddDefaultDate(undefined); }}
+                onClick={openAdd}
                 className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-bold bg-white/20 hover:bg-white/30 border border-white/30 whitespace-nowrap"
               >
-                ＋ 追加
+                <Icon name="plus" size={16} /> 追加
               </button>
             )}
           </div>
-        </header>
-
-        {/* ---- PC用ページタイトルバー (lg以上) ----
-             カレンダータブでは「カレンダー」の見出しは冗長なので出さない。
-             検索タブでは件数・条件クリアを表示するため残す。 */}
-        {tab === 'list' && (
-          <div className="hidden lg:flex items-center justify-between px-6 py-3 bg-white border-b flex-shrink-0">
-            <div className="flex items-center gap-2">
-              <span className="text-lg">{tabItems.find(t => t.id === tab)?.icon}</span>
-              <h2 className="font-bold text-gray-800">{tabItems.find(t => t.id === tab)?.label}</h2>
-              <span className="text-sm text-gray-400">{deliveries.length}件</span>
-            </div>
-            {hasFilters && (
-              <button onClick={() => setFilters(emptyFilters)} className="text-xs text-blue-600 hover:underline">条件をクリア</button>
-            )}
-          </div>
-        )}
+        </header>}
 
         {/* スマホ用 検索タブは検索パネルを常時上部に表示するため個別バー不要。
             PC/iPadは検索パネルを右側に常時表示するため、ここに切替バーは不要。 */}
@@ -829,11 +841,11 @@ export default function HomePage() {
 
         {/* 新着お知らせ（他の人が追加した予定） */}
         {newItems.length > 0 && (
-          <div className="flex-shrink-0 px-4 py-2 bg-amber-50 border-b border-amber-200 flex items-start gap-2">
-            <span className="text-base leading-5">🔔</span>
+          <div className="flex-shrink-0 px-4 py-2 bg-blue-50 border-b border-blue-200 flex items-start gap-2">
+            <Icon name="bell" size={16} className="text-blue-600 mt-0.5 flex-shrink-0" />
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-bold text-amber-800">新しく追加された予定が {newItems.length}件 あります</div>
-              <div className="text-xs text-amber-700 mt-0.5 truncate">
+              <div className="text-sm font-bold text-blue-900">新しく追加された予定が {newItems.length}件 あります</div>
+              <div className="text-xs text-blue-700 mt-0.5 truncate">
                 {newItems.slice(0, 3).map(n => `${n.delivery_date.slice(5)} ${n.project_name}`).join(' / ')}
                 {newItems.length > 3 ? ' ほか' : ''}
               </div>
@@ -841,58 +853,91 @@ export default function HomePage() {
             <button
               onClick={markNotificationsSeen}
               className="flex-shrink-0 text-xs font-bold text-white px-3 py-1.5 rounded-lg"
-              style={{ background: '#d97706' }}
+              style={{ background: 'var(--accent-blue)' }}
             >
               確認
             </button>
           </div>
         )}
 
-        {/* 今日の予定サマリー */}
-        <div className="flex-shrink-0 px-4 py-1.5 bg-white border-b flex items-center gap-2 flex-wrap">
-          <span className="text-sm">📅</span>
-          <span className="text-sm font-bold text-gray-800">今日の納入</span>
-          {todaySummary.total === 0 ? (
-            <span className="text-sm text-gray-400">予定はありません</span>
+        {/* 今日の予定サマリー（タブをしまっているときは、左端の ☰ がメニューの入口になる） */}
+        <div className={`flex-shrink-0 px-4 py-1.5 bg-white border-b flex items-center gap-2 flex-wrap ${stowed ? 'pt-[calc(0.375rem_+_env(safe-area-inset-top))]' : ''}`}>
+          {stowed && (
+            <button onClick={() => setMenuOpen(true)} className="relative inline-flex items-center gap-1.5 -ml-1.5 mr-1 px-2.5 py-1.5 rounded-lg text-white text-sm font-bold" style={{ background: '#0d2c66' }}>
+              <Icon name="menu" size={18} /> メニュー
+              {newItems.length > 0 && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-white" style={{ background: 'var(--accent-blue)' }} />}
+            </button>
+          )}
+          {navTabNow === 'calendar' && (
+            <div className="flex gap-1 mr-1">
+              {(['納入', 'めっき'] as const).map(k => (
+                <button key={k} onClick={() => { setTab('calendar'); setCalKind(k); if (k === 'めっき' && !platingsLoaded) loadPlatings(); }} className="px-2.5 py-1 rounded-lg text-sm font-bold transition-colors" style={tab === 'calendar' && calKind === k ? { background: '#0d2c66', color: 'white' } : { background: '#f3f4f6', color: '#374151' }}>{k}</button>
+              ))}
+              <button onClick={() => setTab('list')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-sm font-bold transition-colors" style={tab === 'list' ? { background: '#0d2c66', color: 'white' } : { background: '#f3f4f6', color: '#374151' }}><Icon name="search" size={14} />検索</button>
+            </div>
+          )}
+          {platingMode ? (
+            <>
+              <Icon name="calendar" size={16} className="text-gray-500" />
+              <span className="text-sm font-bold text-gray-800">めっき予定</span>
+              <span className="hidden sm:inline text-xs text-gray-400">Excel取込・手入力で管理</span>
+            </>
+          ) : (
+          <>
+          <Icon name={wide ? page.icon : 'calendar'} size={16} className="text-gray-500" />
+          <span className="text-sm font-bold text-gray-800">{wide ? page.label : '今日の納入'}</span>
+          {wide ? null : todaySummary.total === 0 ? (
+            <span className="text-sm text-gray-400">{todayFailed ? '読み込めませんでした' : '予定はありません'}</span>
           ) : (
             <span className="flex items-center gap-1.5 text-sm">
               <span className="font-bold text-gray-800">{todaySummary.total}件</span>
-              <span className="px-2 py-0.5 rounded-full text-white text-xs font-medium" style={{ background: '#d97706' }}>未納入 {todaySummary.pending}</span>
-              <span className="px-2 py-0.5 rounded-full text-white text-xs font-medium" style={{ background: '#16a34a' }}>納入済み {todaySummary.done}</span>
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium" style={{ background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}>未納入 {todaySummary.pending}</span>
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium" style={{ background: 'var(--ok-bg)', color: 'var(--ok-tx)' }}>納入済み {todaySummary.done}</span>
             </span>
           )}
           {/* 納入遅れ（過ぎたのに未納入）が有ればチップ表示。タップで一覧。 */}
           {overdue && overdue.length > 0 && (
             <button
-              onClick={() => { setShowOverdue(true); loadOverdue(); }}
+              onClick={openOverdue}
               className="flex items-center gap-1 px-2 py-0.5 rounded-full text-white text-xs font-bold hover:opacity-90"
               style={{ background: '#dc2626' }}
               title="納入日が過ぎた未納入・一部納入の一覧"
             >
-              <span>⏰</span><span>納入遅れ {overdue.length}</span>
+              <Icon name="clock" size={13} /><span>納入遅れ {overdue.length}</span>
+            </button>
+          )}
+          {overdueFailed && !overdue?.length && (
+            <button
+              onClick={openOverdue}
+              className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold"
+              style={{ background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
+            >
+              <Icon name="warning" size={13} /><span>納入遅れ 確認できません</span>
             </button>
           )}
           {/* 日程変更（当初予定日から早まった/遅くなった）が有ればチップ表示。タップで一覧。 */}
           {reschedules && reschedules.length > 0 && (
             <button
-              onClick={() => { setShowReschedule(true); loadReschedules(); }}
+              onClick={openReschedule}
               className="flex items-center gap-1 px-2 py-0.5 rounded-full text-white text-xs font-bold hover:opacity-90"
               style={{ background: '#2563eb' }}
               title="当初の予定日から早まった/遅くなった予定の一覧"
             >
-              <span>📆</span><span>日程変更 {reschedules.length}</span>
+              <Icon name="calendar-repeat" size={13} /><span>日程変更 {reschedules.length}</span>
             </button>
           )}
+          </>
+          )}
           {/* 本日の荷下ろし連絡先（タップで変更） */}
-          <button
+          {!wide && !platingMode && <button
             onClick={() => setShowContact(true)}
             className="ml-auto flex items-center gap-1 text-sm px-2 py-0.5 rounded-lg hover:bg-gray-100"
             title="荷下ろし連絡先"
           >
-            <span>📞</span>
+            <Icon name="phone" size={14} className="text-gray-500" />
             <span className="text-xs text-gray-500">連絡先</span>
             <span className="font-bold text-gray-800">{formatContact(todayContact) || '未設定'}</span>
-          </button>
+          </button>}
         </div>
 
         {/* ---- コンテンツ本体 ---- */}
@@ -900,33 +945,56 @@ export default function HomePage() {
             加わり、固定フッターナビの実際の高さがpb-16(64px)より高くなる。その差分を
             考慮しないとフッターがカレンダー最終行に重なって見える（Safariタブでは
             safe-area-inset-bottomが0のため発生しない）ため、ここでも同じ分だけ確保する。 */}
-        <main className="flex-1 overflow-hidden flex min-h-0 pb-[calc(4rem_+_env(safe-area-inset-bottom))] md:pb-0">
+        <main className={`flex-1 overflow-hidden flex min-h-0 ${stowed ? 'pb-[env(safe-area-inset-bottom)]' : 'pb-[calc(4rem_+_env(safe-area-inset-bottom))]'} md:pb-0`}>
           <div className="flex-1 overflow-hidden flex flex-col relative min-w-0">
             {loading ? (
               <div className="flex items-center justify-center flex-1">
                 <div className="text-gray-400 text-center">
-                  <div className="text-4xl mb-3 animate-pulse">📦</div>
+                  <div className="mb-3 flex justify-center text-gray-300"><Icon name="spinner" size={36} className="animate-spin" /></div>
                   <div className="text-sm">読み込み中...</div>
                 </div>
               </div>
             ) : (
               <>
-                {tab === 'calendar' && (
+                {tab === 'calendar' && calKind === 'めっき' && (
+                  <PlatingCalendar
+                    platings={platings}
+                    onSelect={setSelectedPlating}
+                    canEdit={canEdit}
+                    onAdd={() => { setEditPlating(null); setShowPlatingForm(true); }}
+                    onImportFile={importPlating}
+                    importing={platingImporting}
+                  />
+                )}
+                {tab === 'calendar' && calKind === '納入' && (
                   <CalendarView
                     deliveries={deliveries}
                     onSelectDelivery={setSelectedDelivery}
                     onDateClick={(date) => setAddDefaultDate(date)}
                     onVisibleMonthChange={setCalendarMonth}
+                    onExport={() => setShowExport(true)}
                     canEdit={canEdit}
                   />
                 )}
                 {/* 納入伝票ギャラリー（納入日の新しい順・伝票だけ） */}
                 {tab === 'slips' && (
-                  <SlipGallery onOpenDelivery={openDeliveryById} />
+                  <SlipGallery onOpenDelivery={openDeliveryById} canEdit={canEdit} />
+                )}
+                {/* ファイル（個人・物件ごと＋全物件共通のPDF/DXF/画像） */}
+                {tab === 'resources' && (
+                  <ResourcePanel canEdit={canEdit} projectSuggestions={projectOptions} scope="docs" onBack={goBack} />
+                )}
+                {/* IFC（物件ごと＋全物件共通のBIM 3Dモデル） */}
+                {tab === 'ifc' && (
+                  <ResourcePanel canEdit={canEdit} projectSuggestions={projectOptions} scope="ifc" onBack={goBack} />
+                )}
+                {/* ノート（GoodNotes風・本人だけに見える単体のノート） */}
+                {tab === 'note' && (
+                  <NotebookPanel onBack={goBack} />
                 )}
                 {/* 荷下ろし写真ギャラリー（降し場所＝工場ごと） */}
                 {tab === 'receipts' && (
-                  <ReceiptGallery onOpenDelivery={openDeliveryById} />
+                  <ReceiptGallery onOpenDelivery={openDeliveryById} canEdit={canEdit} />
                 )}
                 {/* PC/iPad: 検索結果（検索パネルは右側に常時表示） */}
                 {tab === 'list' && (
@@ -936,7 +1004,7 @@ export default function HomePage() {
                       : hasFilters
                       ? <ListView deliveries={deliveries} onSelectDelivery={setSelectedDelivery} />
                       : <div className="flex flex-1 flex-col items-center justify-center text-gray-400 gap-2">
-                          <div className="text-5xl">🔍</div>
+                          <div className="text-gray-300"><Icon name="search" size={48} /></div>
                           <div className="font-medium text-base">右の条件で絞り込んでください</div>
                         </div>
                     }
@@ -969,15 +1037,15 @@ export default function HomePage() {
                 <div className="px-3 pt-3 pb-2 flex-shrink-0">
                   <button
                     onClick={() => setMobileSearchOpen(true)}
-                    className="w-full py-2 text-sm font-medium rounded-xl border border-gray-300 text-gray-600 bg-white"
+                    className="w-full py-2 text-sm font-medium rounded-lg border border-gray-300 text-gray-600 bg-white flex items-center justify-center gap-1.5"
                   >
-                    🔍 検索条件を変更
+                    <Icon name="search" size={16} /> 検索条件を変更
                   </button>
                 </div>
                 {hasFilters
                   ? <ListView deliveries={deliveries} onSelectDelivery={setSelectedDelivery} />
                   : <div className="flex flex-1 flex-col items-center justify-center text-gray-400 gap-3">
-                      <div className="text-5xl">🔍</div>
+                      <div className="text-gray-300"><Icon name="search" size={48} /></div>
                       <div className="font-medium text-base">検索条件を選択してください</div>
                     </div>
                 }
@@ -993,21 +1061,30 @@ export default function HomePage() {
           )}
         </main>
 
-        {/* ---- スマホ用 ボトムナビ (md未満) ---- */}
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 flex z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
-          {tabItems.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className="flex-1 flex flex-col items-center py-2 gap-0.5 transition-colors"
-              style={tab === t.id ? {color: '#0d2c66'} : {color: '#9ca3af'}}
-            >
-              <span className="text-xl">{t.icon}</span>
-              <span className="text-xs font-medium">{t.label}</span>
-              {tab === t.id && <div className="w-4 h-0.5 rounded-full" style={{background:'#0d2c66'}} />}
-            </button>
-          ))}
-        </nav>
+        {/* ---- スマホ用 ボトムナビ (md未満)。項目が多いので横スクロール。大分類の間は細い仕切り ---- */}
+        {!stowed && <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 flex overflow-x-auto z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
+          {navGroups.flatMap((g, gi) => [
+            gi > 0 ? <span key={`sep-${gi}`} className="self-center h-7 w-px bg-gray-200 flex-shrink-0" /> : null,
+            ...g.items.map((it) => {
+              const active = it.kind === 'tab' && navTabNow === it.id;
+              return (
+                <button
+                  key={it.id}
+                  onClick={() => (it.kind === 'tab' ? goTab(it.id as Tab) : it.onClick())}
+                  className="relative flex-shrink-0 min-w-[68px] flex flex-col items-center py-2 gap-0.5 transition-colors"
+                  style={active ? {color: '#0d2c66'} : {color: '#9ca3af'}}
+                >
+                  <Icon name={it.icon} size={22} />
+                  <span className="text-[11px] font-medium whitespace-nowrap">{it.label}</span>
+                  {active && <div className="w-4 h-0.5 rounded-full" style={{background:'#0d2c66'}} />}
+                  {it.kind === 'action' && it.badge > 0 && (
+                    <span className="absolute top-1 right-2 text-[9px] font-bold rounded-full px-1 text-white" style={{ background: it.badgeColor }}>{it.badge}</span>
+                  )}
+                </button>
+              );
+            }),
+          ])}
+        </nav>}
       </div>
 
       {/* ============ モーダル ============ */}
@@ -1044,6 +1121,25 @@ export default function HomePage() {
           unloadLocations={unloadLocationOptions}
         />
       )}
+      {selectedPlating && (
+        <PlatingModal
+          plating={selectedPlating}
+          onClose={() => setSelectedPlating(null)}
+          onEdit={(p) => { setEditPlating(p); setSelectedPlating(null); setShowPlatingForm(true); }}
+          onDelete={deletePlating}
+          canEdit={canEdit}
+        />
+      )}
+      {canEdit && showPlatingForm && (
+        <PlatingForm
+          initial={editPlating}
+          projects={platingProjects}
+          galvanizers={platingGalvanizers}
+          pickupTos={platingPickupTos}
+          onSave={savePlating}
+          onCancel={() => { setShowPlatingForm(false); setEditPlating(null); }}
+        />
+      )}
       {canEdit && showDuplicates && (
         <DuplicateCheck
           onClose={() => setShowDuplicates(false)}
@@ -1076,7 +1172,7 @@ export default function HomePage() {
           <div className="bg-white w-full md:max-w-2xl md:rounded-2xl rounded-t-2xl max-h-[85vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-3 text-white flex-shrink-0" style={{ background: '#0d2c66' }}>
               <div className="flex items-center gap-2">
-                <span className="text-lg">⏰</span>
+                <Icon name="clock" size={18} />
                 <div>
                   <div className="font-bold text-sm">納入遅れ 一覧</div>
                   <div className="text-xs text-white/60">納入日が過ぎた 未納入・一部納入</div>
@@ -1085,11 +1181,12 @@ export default function HomePage() {
               <button onClick={() => setShowOverdue(false)} className="text-white/70 hover:text-white text-2xl leading-none">×</button>
             </div>
             <div className="flex-1 overflow-y-auto">
+              {overdueFailed && !overdueLoading && <LoadFailed stale={!!overdue?.length} />}
               {overdueLoading && (!overdue || overdue.length === 0) ? (
                 <div className="text-center text-gray-400 py-12 text-sm">読み込み中…</div>
-              ) : !overdue || overdue.length === 0 ? (
+              ) : !overdue || overdue.length === 0 ? (overdueFailed ? null :
                 <div className="text-center text-gray-500 py-12">
-                  <div className="text-3xl mb-2">🎉</div>
+                  <div className="mb-2 flex justify-center text-green-500"><Icon name="check" size={28} /></div>
                   <div className="text-sm">納入遅れはありません</div>
                 </div>
               ) : (
@@ -1111,7 +1208,7 @@ export default function HomePage() {
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-xs font-bold px-2 py-0.5 rounded-full text-white" style={{ background: partial ? '#d97706' : '#dc2626' }}>
+                              <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={partial ? { background: 'var(--warn-bg)', color: 'var(--warn-tx)' } : { background: 'var(--late-bg)', color: 'var(--late-tx)' }}>
                                 {partial ? '一部納入' : '未納入'}
                               </span>
                               <span className="font-bold text-sm text-gray-800 truncate">{d.project_name}</span>
@@ -1131,8 +1228,8 @@ export default function HomePage() {
               )}
             </div>
             <div className="flex-shrink-0 px-4 py-2.5 border-t bg-gray-50 flex items-center justify-between">
-              <span className="text-xs text-gray-500">{overdue ? `${overdue.length} 件` : ''}</span>
-              <button onClick={loadOverdue} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100">🔄 更新</button>
+              <span className="text-xs text-gray-500">{overdue && !(overdueFailed && !overdue.length) ? `${overdue.length} 件` : ''}</span>
+              <button onClick={loadOverdue} className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Icon name="refresh" size={14} /> 更新</button>
             </div>
           </div>
         </div>
@@ -1142,7 +1239,7 @@ export default function HomePage() {
           <div className="bg-white w-full md:max-w-2xl md:rounded-2xl rounded-t-2xl max-h-[85vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-3 text-white flex-shrink-0" style={{ background: '#0d2c66' }}>
               <div className="flex items-center gap-2">
-                <span className="text-lg">📆</span>
+                <Icon name="calendar-repeat" size={18} />
                 <div>
                   <div className="font-bold text-sm">日程変更 一覧</div>
                   <div className="text-xs text-white/60">当初の予定日から早まった／遅くなった予定</div>
@@ -1151,18 +1248,19 @@ export default function HomePage() {
               <button onClick={() => setShowReschedule(false)} className="text-white/70 hover:text-white text-2xl leading-none">×</button>
             </div>
             <div className="flex-1 overflow-y-auto">
+              {rescheduleFailed && !rescheduleLoading && <LoadFailed stale={!!reschedules?.length} />}
               {rescheduleLoading && (!reschedules || reschedules.length === 0) ? (
                 <div className="text-center text-gray-400 py-12 text-sm">読み込み中…</div>
-              ) : !reschedules || reschedules.length === 0 ? (
+              ) : !reschedules || reschedules.length === 0 ? (rescheduleFailed ? null :
                 <div className="text-center text-gray-500 py-12">
-                  <div className="text-3xl mb-2">📆</div>
+                  <div className="mb-2 flex justify-center text-gray-300"><Icon name="calendar-repeat" size={28} /></div>
                   <div className="text-sm">日程が変わった予定はありません</div>
                   <div className="text-xs text-gray-400 mt-1">（当初予定日の記録後に日付を変えた予定が出ます）</div>
                 </div>
               ) : (
                 [
-                  { key: 'earlier', title: '⏪ 早まった', color: '#2563eb', list: reschedules.filter(d => d.delivery_date < (d.original_delivery_date ?? '')) },
-                  { key: 'later', title: '⏩ 遅くなった', color: '#d97706', list: reschedules.filter(d => d.delivery_date > (d.original_delivery_date ?? '')) },
+                  { key: 'earlier', title: '早まった', color: '#2563eb', list: reschedules.filter(d => d.delivery_date < (d.original_delivery_date ?? '')) },
+                  { key: 'later', title: '遅くなった', color: '#9a3412', list: reschedules.filter(d => d.delivery_date > (d.original_delivery_date ?? '')) },
                 ].map(sec => sec.list.length === 0 ? null : (
                   <div key={sec.key}>
                     <div className="sticky top-0 px-4 py-1.5 text-xs font-bold text-white z-10" style={{ background: sec.color }}>
@@ -1207,8 +1305,8 @@ export default function HomePage() {
               )}
             </div>
             <div className="flex-shrink-0 px-4 py-2.5 border-t bg-gray-50 flex items-center justify-between">
-              <span className="text-xs text-gray-500">{reschedules ? `${reschedules.length} 件` : ''}</span>
-              <button onClick={loadReschedules} className="text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100">🔄 更新</button>
+              <span className="text-xs text-gray-500">{reschedules && !(rescheduleFailed && !reschedules.length) ? `${reschedules.length} 件` : ''}</span>
+              <button onClick={loadReschedules} className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Icon name="refresh" size={14} /> 更新</button>
             </div>
           </div>
         </div>
@@ -1239,7 +1337,7 @@ function ExportDialog({
       <div className="relative bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-md animate-slide-up max-h-[92vh] overflow-y-auto md:shadow-2xl">
         <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl">
           <div className="flex items-center gap-2">
-            <span className="text-lg">📥</span>
+            <Icon name="download" size={18} />
             <h2 className="font-bold text-gray-800">Excel/CSV 書き出し</h2>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl font-bold w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100">×</button>
@@ -1281,6 +1379,19 @@ function ExportDialog({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// 一覧を読み込めなかったときの案内。「0件」と見分けがつくようにする。
+function LoadFailed({ stale }: { stale: boolean }) {
+  return (
+    <div role="alert" className="m-3 px-3 py-2.5 rounded-lg text-sm flex items-start gap-2" style={{ background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}>
+      <Icon name="warning" size={16} className="flex-shrink-0 mt-0.5" />
+      <span>
+        <b>読み込めませんでした。</b>通信を確認して「更新」を押してください。
+        {stale && '下は前回読み込んだ内容です。'}
+      </span>
     </div>
   );
 }

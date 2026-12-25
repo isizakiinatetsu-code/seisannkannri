@@ -3,9 +3,10 @@ import { DeliveryInput } from '@/lib/types';
 import { query, one } from '@/lib/db';
 import { buildDeliveriesQuery, buildDuplicateQuery } from '@/lib/deliveriesQuery';
 import { requireEditRole, requireUser } from '@/lib/auth';
-import { appendDeliveryToSheet } from '@/lib/gsheetsWrite';
+import { ensureSheetPending, NOTE_PENDING, writePending } from '@/lib/sheetQueue';
 import { IMPL_START_DATE } from '@/lib/constants';
 import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
+import { fail, jsonOf } from '@/lib/apiError';
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,6 +22,7 @@ export async function GET(req: NextRequest) {
       vendor: normalizeName(searchParams.get('vendor')) || null,
       unload_location: normalizeUnloadLocation(searchParams.get('unload_location')) || null,
       status: searchParams.get('status'),
+      hasSlip: searchParams.get('has_slip'),
       date_from: searchParams.get('date_from'),
       date_to: searchParams.get('date_to'),
       month: searchParams.get('month'), // YYYY-MM
@@ -32,8 +34,7 @@ export async function GET(req: NextRequest) {
       headers: { 'Cache-Control': 'no-store, max-age=0' },
     });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireEditRole(req);
   if (denied) return denied;
   try {
-    const body: DeliveryInput & { force?: boolean } = await req.json();
+    const body: DeliveryInput & { force?: boolean } = await jsonOf(req);
 
     // 前後の空白は重複判定・保存の両方でズレの原因になるため揃える。
     const trim = (v: string | null | undefined) => (typeof v === 'string' ? v.trim() : v);
@@ -62,6 +63,7 @@ export async function POST(req: NextRequest) {
         item: itemName,
         vendor: vendorName,
         specification: spec,
+        unload_location: normalizeUnloadLocation(body.unload_location),
       });
       const dup = await one<{ id: number; status: string }>(dq.sql, dq.values);
       if (dup) {
@@ -70,15 +72,16 @@ export async function POST(req: NextRequest) {
     }
 
     // 当初の予定日(original_delivery_date)は作成時は現在の予定日と同じ($1を再利用)。
+    await ensureSheetPending();
     const inserted = await one(
-      `insert into deliveries (
+      `with u as (insert into deliveries (
          delivery_date, original_delivery_date, delivery_time, project_name, item,
          specification, vendor, unload_location, storage_location, quantity, unit,
          order_number, notes, status, delivered_at, slip_image_path, created_by,
          unloaded_by, is_partial
        ) values (
          $1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
-       ) returning *`,
+       ) returning *), p as (${NOTE_PENDING.replace('%s', 'true')}) select * from u`,
       [
         body.delivery_date,
         body.delivery_time ?? null,
@@ -101,32 +104,13 @@ export async function POST(req: NextRequest) {
       ],
     );
 
-    // アプリで新規追加した予定をスプレッドシートにも新しい行として反映する（best-effort）。
-    // 成功したらそのNoを sheet_no として保存し、以後の日程変更・削除も自動で同期されるようにする。
-    const row = inserted as Record<string, unknown>;
-    const w = await appendDeliveryToSheet({
-      delivery_date: String(row.delivery_date),
-      delivery_time: (row.delivery_time as string) ?? null,
-      project_name: String(row.project_name),
-      item: String(row.item),
-      specification: (row.specification as string) ?? null,
-      vendor: String(row.vendor),
-      unload_location: String(row.unload_location),
-      notes: (row.notes as string) ?? null,
-    });
-    if (w.ok && w.sheetNo) {
-      const updated = await one(
-        `update deliveries set sheet_no = $1 where id = $2 returning *`,
-        [w.sheetNo, row.id],
-      );
-      if (updated) return NextResponse.json(updated, { status: 201 });
-    } else if (!w.ok) {
-      console.warn('sheet append failed:', w.reason);
-    }
-
-    return NextResponse.json(inserted, { status: 201 });
+    // アプリで新規追加した予定をスプレッドシートにも新しい行として反映する。
+    // 番号(sheet_no)が付いた最新の行を返したいので少し待つ。同期中などで長くかかるときは待たずに返す（反映は裏で続く）。
+    const id = (inserted as { id: string }).id;
+    await Promise.race([writePending(id).catch(console.error), new Promise((done) => setTimeout(done, 8000))]);
+    const saved = await one('select * from deliveries where id = $1', [id]);
+    return NextResponse.json(saved ?? inserted, { status: 201 });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }

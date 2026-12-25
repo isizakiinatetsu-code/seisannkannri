@@ -47,5 +47,17 @@ next-env.d.ts
 # Uploaded files
 /public/uploads/
 
+# バックアップ出力（scripts/backup.sh が作る。サーバー上の実データ）
+/backups/
+
+# 社内LAN用のTLS証明書・秘密鍵（scripts/gen-lan-cert.sh がサーバー上で作る。鍵は秘密）
+/certs/
+
 # superpowers 実行の作業記録（ledger など。スクラッチ扱い）
 .superpowers/
+
+# Claude Code local tooling config
+.claude/
+
+# PDF表示用の文字表（scripts/copy-pdfjs.mjs が build・dev の前に pdfjs-dist から写す）
+/public/pdfjs/

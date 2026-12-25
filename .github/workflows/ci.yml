@@ -33,7 +33,7 @@ jobs:
       - name: ビルドチェック
         run: npm run build
         env:
+          # ランナーのメモリに対し Node 既定のヒープが小さく、ビルドが時々 OOM するため上限を広げる
+          NODE_OPTIONS: --max-old-space-size=6144
           GOOGLE_SPREADSHEET_ID: ${{ secrets.GOOGLE_SPREADSHEET_ID }}
           GOOGLE_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_KEY }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

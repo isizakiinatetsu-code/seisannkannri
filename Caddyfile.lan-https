@@ -1,0 +1,21 @@
+# 社内LAN用のHTTPS入口（自己署名証明書・方式A）。
+# HTTP(ポート1229)はアプリが直接公開しているので、ここでは443のHTTPSだけを受ける。
+# （http→httpsの自動誘導はしない。HTTPも据え置きで使うため）
+{
+	# ローカルLAN専用。自動HTTPS（ACMEでの証明書取得）は使わない。
+	auto_https off
+}
+
+# 443番で、どのホスト/IP宛でも自己署名証明書でHTTPSを受けてアプリへ転送する。
+:443 {
+	encode zstd gzip
+	# IFC(3Dモデル)はアプリ側で最大300MBまで許可しているため、入口でそれ以上を通す。
+	# （小さすぎるとアップロード本体が途中で切られ req.formData() が解析エラーになる）
+	request_body {
+		max_size 350MB
+	}
+	tls /certs/fullchain.pem /certs/server.key
+	reverse_proxy app:3000 {
+		flush_interval -1
+	}
+}

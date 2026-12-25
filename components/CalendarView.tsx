@@ -3,6 +3,8 @@ import { useState, useRef, useCallback, useLayoutEffect, useEffect } from 'react
 import { Delivery } from '@/lib/types';
 import { getCategoryColor, ITEM_CATEGORIES } from '@/lib/constants';
 import { unloadLocationRank } from '@/lib/textNormalize';
+import { dayMark } from '@/lib/holidays';
+import Icon from '@/components/Icon';
 
 type CalViewMode = '月' | '週' | '日';
 
@@ -12,10 +14,11 @@ interface Props {
   onDateClick?: (date: string) => void;
   // 表示中の月が変わったら親へ通知（親はこの前後3か月だけ取得する）
   onVisibleMonthChange?: (d: Date) => void;
+  onExport?: () => void; // Excel/CSVの書き出しを開く
   canEdit?: boolean;
 }
 
-export default function CalendarView({ deliveries, onSelectDelivery, onDateClick, onVisibleMonthChange, canEdit = false }: Props) {
+export default function CalendarView({ deliveries, onSelectDelivery, onDateClick, onVisibleMonthChange, onExport, canEdit = false }: Props) {
   const [mode, setMode] = useState<CalViewMode>('月');
   const [current, setCurrent] = useState(new Date());
   const today = new Date();
@@ -85,7 +88,21 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
       const end = new Date(start); end.setDate(end.getDate() + 6);
       return `${start.getFullYear()}年${start.getMonth() + 1}月${start.getDate()}日 – ${end.getMonth() + 1}月${end.getDate()}日`;
     }
-    return `${y}年${m}月${current.getDate()}日(${['日','月','火','水','木','金','土'][current.getDay()]})`;
+    const mark = dayMark(fmt(current));
+    return `${y}年${m}月${current.getDate()}日(${['日','月','火','水','木','金','土'][current.getDay()]})${mark.label ? ` ${mark.label}` : ''}`;
+  }
+
+  // スマホは横幅が狭いので、週・日の見出しを「12/21 – 12/27」のように短くする
+  function shortLabel() {
+    const md = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
+    if (mode === '月') return headerLabel();
+    if (mode === '週') {
+      const start = getWeekStart(current);
+      const end = new Date(start); end.setDate(end.getDate() + 6);
+      return `${md(start)} – ${md(end)}`;
+    }
+    const mark = dayMark(fmt(current));
+    return `${md(current)}(${['日','月','火','水','木','金','土'][current.getDay()]})${mark.label ? ` ${mark.label}` : ''}`;
   }
 
   function getWeekStart(d: Date) {
@@ -123,7 +140,15 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
             </button>
           ))}
         </div>
-        <span className="font-bold text-gray-800 text-sm ml-2 flex-1">{headerLabel()}</span>
+        <span className="font-bold text-gray-800 text-sm ml-2 flex-1 min-w-0">
+          <span className="sm:hidden">{shortLabel()}</span>
+          <span className="hidden sm:inline">{headerLabel()}</span>
+        </span>
+        {onExport && (
+          <button onClick={onExport} aria-label="Excel/CSVで書き出し" title="Excel/CSVで書き出し" className="inline-flex items-center gap-1 px-2 py-1 mr-1 rounded-lg border border-gray-300 text-xs text-gray-700 hover:bg-gray-50 font-medium whitespace-nowrap">
+            <Icon name="download" size={14} /><span className="hidden sm:inline">Excel書き出し</span>
+          </button>
+        )}
         <button aria-label="前へ" onClick={() => navigate(-1)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-600 text-lg">‹</button>
         <button onClick={() => setCurrent(new Date())} className="px-2 py-1 rounded-lg border border-gray-300 text-xs hover:bg-gray-50 font-medium">今日</button>
         <button aria-label="次へ" onClick={() => navigate(1)} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-600 text-lg">›</button>
@@ -138,7 +163,7 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
       {/* カレンダー本体：スワイプで月を瞬時に切り替える（横移動アニメーションなし） */}
       <div
         ref={containerRef}
-        className={`flex-1 relative bg-white ${mode === '日' ? 'overflow-y-auto' : 'overflow-hidden'}`}
+        className={`flex-1 relative bg-white ${mode === '日' || mode === '週' ? 'overflow-y-auto' : 'overflow-hidden'}`}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
       >
@@ -147,20 +172,6 @@ export default function CalendarView({ deliveries, onSelectDelivery, onDateClick
     </div>
   );
 }
-
-// 祝日セット (YYYY-MM-DD)
-const HOLIDAYS = new Set([
-  // 2025
-  '2025-01-01','2025-01-13','2025-02-11','2025-02-23','2025-02-24',
-  '2025-03-20','2025-04-29','2025-05-03','2025-05-04','2025-05-05',
-  '2025-05-06','2025-07-21','2025-08-11','2025-09-15','2025-09-23',
-  '2025-10-13','2025-11-03','2025-11-23','2025-11-24',
-  // 2026
-  '2026-01-01','2026-01-12','2026-02-11','2026-02-23',
-  '2026-03-20','2026-04-29','2026-05-03','2026-05-04','2026-05-05',
-  '2026-05-06','2026-07-20','2026-08-11','2026-09-21','2026-09-22','2026-09-23',
-  '2026-10-12','2026-11-03','2026-11-23',
-]);
 
 function MonthView({ current, deliveriesForDate, today, onSelectDelivery, onDateClick, fmt }: {
   current: Date;
@@ -251,8 +262,7 @@ function MonthView({ current, deliveriesForDate, today, onSelectDelivery, onDate
             const items = deliveriesForDate(dateStr);
             const isToday = dateStr === fmt(today);
             const isSat = di === 5;
-            const isSun = di === 6;
-            const isHoliday = HOLIDAYS.has(dateStr);
+            const mark = dayMark(dateStr);
             // 行の高さが固定(JS実測)のため、件数表示(他n件)が入る分だけ
             // 表示件数を減らし、はみ出してoverflow-hiddenで見切れないようにする。
             // 全件がぴったり収まる場合は「他n件」自体を表示しないので減らさない。
@@ -260,11 +270,21 @@ function MonthView({ current, deliveriesForDate, today, onSelectDelivery, onDate
             return (
               <div
                 key={di}
-                className={`${baseCellClass} p-0.5 cursor-pointer hover:bg-blue-50 transition-colors`}
+                className={`${baseCellClass} relative p-0.5 cursor-pointer hover:bg-blue-50 transition-colors ${mark.closed ? 'bg-red-50' : ''}`}
                 onClick={() => onDateClick(dateStr)}
               >
+                {/* 数字の左の余白に置く（行の高さを変えない）。狭いスマホでは入らないので出さない */}
+                {mark.label && (
+                  <span
+                    className={`hidden sm:block absolute left-0.5 top-1.5 truncate leading-none ${mark.closed ? 'text-red-600' : 'text-gray-500'}`}
+                    style={{ fontSize: '9px', maxWidth: 'calc(50% - 14px)' }}
+                    title={mark.label}
+                  >
+                    {mark.label}
+                  </span>
+                )}
                 <div className={`text-sm font-bold mb-0.5 w-6 h-6 flex items-center justify-center rounded-full mx-auto
-                  ${isToday ? 'bg-blue-600 text-white' : (isSun || isHoliday) ? 'text-red-500' : isSat ? 'text-blue-500' : 'text-gray-700'}`}
+                  ${isToday ? 'bg-blue-600 text-white' : mark.red ? 'text-red-500' : isSat ? 'text-blue-500' : 'text-gray-700'}`}
                 >
                   {day.getDate()}
                 </div>
@@ -291,7 +311,7 @@ function MonthView({ current, deliveriesForDate, today, onSelectDelivery, onDate
                         textDecoration: item.status === '納入済み' ? 'line-through' : 'none',
                       }}
                     >
-                      {item.status !== '納入済み' && item.is_partial && <span title="一部納入（全納ではありません）">⚠️</span>}{item.project_name}
+                      {item.status !== '納入済み' && item.is_partial && <Icon name="warning" size={10} className="inline-block mr-0.5 align-text-bottom" />}{item.project_name}
                     </span>
                   </button>
                 ))}
@@ -337,36 +357,53 @@ function WeekView({ current, deliveriesForDate, today, onSelectDelivery, fmt, ge
     .filter(r => r.show);
 
   return (
-    // 表示する曜日数でgridを厳密に等分（内容量に関わらず均等な行高にする）
-    <div className="h-full" style={{ display: 'grid', gridTemplateRows: `repeat(${rows.length}, minmax(0, 1fr))` }}>
+    // 内容に合わせて高さが決まる縦積み（上から詰める）。多い週は親がスクロールする。
+    <div>
       {rows.map(({ day, i, dateStr, items, isSat, isSun }) => {
         const isToday = dateStr === fmt(today);
-        const isHoliday = HOLIDAYS.has(dateStr);
+        const mark = dayMark(dateStr);
         return (
-          <div key={i} className={`flex gap-2 px-2 py-1 border-t border-gray-100 min-h-0 overflow-hidden ${isSat || isSun ? 'bg-gray-50/70' : 'bg-white'}`}>
-            <div className="w-10 flex-shrink-0 text-center">
-              <div className={`text-xs font-medium ${(isSun || isHoliday) ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-500'}`}>{dayNames[i]}</div>
+          <div key={i} className={`flex gap-2.5 px-3 py-2 border-t border-gray-100 ${mark.closed ? 'bg-red-50' : isToday ? 'bg-slate-50' : isSat || isSun ? 'bg-gray-50/70' : 'bg-white'}`}>
+            <div className="w-10 flex-shrink-0 text-center pt-0.5">
+              <div className={`text-xs font-medium ${mark.red ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-500'}`}>{dayNames[i]}</div>
               <div className={`text-base font-bold mx-auto w-7 h-7 flex items-center justify-center rounded-full
-                ${isToday ? 'text-white' : (isSun || isHoliday) ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-800'}`}
+                ${isToday ? 'text-white' : mark.red ? 'text-red-500' : isSat ? 'text-blue-400' : 'text-gray-800'}`}
                 style={isToday ? {background:'#0d2c66'} : {}}
               >
                 {day.getDate()}
               </div>
             </div>
-            <div className="flex-1 flex flex-wrap gap-1 content-start overflow-hidden">
-              {items.length === 0 && <span className="text-xs text-gray-300 self-center">-</span>}
-              {items.map(item => (
-                <button
-                  key={item.id}
-                  className="flex items-center gap-1 text-left text-xs max-w-full overflow-hidden"
-                  onClick={() => onSelectDelivery(item)}
-                >
-                  <span className="flex-shrink-0 rounded-full" style={{ width: 8, height: 8, background: item.status === '納入済み' ? '#9ca3af' : getCategoryColor(item.item) }} />
-                  <span className="truncate" style={{ color: item.status === '納入済み' ? '#9ca3af' : '#1f2937', textDecoration: item.status === '納入済み' ? 'line-through' : 'none' }}>
-                    {item.status !== '納入済み' && item.is_partial && <span title="一部納入">⚠️</span>}{item.project_name}
-                  </span>
-                </button>
-              ))}
+            <div className="flex-1 min-w-0 flex flex-col gap-1">
+              {mark.label && <span className={`text-xs ${mark.closed ? 'font-bold text-red-600' : 'text-gray-500'}`}>{mark.label}{mark.closed && mark.label !== '会社休み' ? '（会社休み）' : ''}</span>}
+              {items.length === 0 && <span className="text-xs text-gray-300 py-1">予定なし</span>}
+              {items.map(item => {
+                const done = item.status === '納入済み';
+                const barColor = done ? '#9ca3af' : getCategoryColor(item.item);
+                const time = timeKey(item.delivery_time) ? item.delivery_time : null;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => onSelectDelivery(item)}
+                    className="w-full text-left bg-white border border-gray-200 rounded-lg overflow-hidden flex hover:bg-gray-50 transition-colors"
+                    style={done ? { opacity: 0.9 } : undefined}
+                  >
+                    <div className="w-1.5 flex-shrink-0" style={{ background: barColor }} />
+                    <div className="flex-1 min-w-0 px-2.5 py-1.5 flex items-center gap-2">
+                      {time && <span className="font-mono font-bold text-xs text-gray-700 flex-shrink-0">{time}</span>}
+                      <span className={`font-bold text-sm truncate ${done ? 'text-gray-500 line-through' : 'text-gray-900'}`}>{item.project_name}</span>
+                      {!done && (
+                        <span className="flex-shrink-0 text-[10px] font-bold text-white px-1.5 py-0.5 rounded" style={{ background: barColor }}>{item.item}</span>
+                      )}
+                      <span
+                        className="ml-auto flex-shrink-0 inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full"
+                        style={done ? { background: 'var(--ok-bg)', color: 'var(--ok-tx)' } : item.is_partial ? { background: 'var(--late-bg)', color: 'var(--late-tx)' } : { background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
+                      >
+                        {done ? <><Icon name="check" size={11} /> 納入済み</> : item.is_partial ? <><Icon name="warning" size={11} /> 一部</> : '予定'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         );
@@ -378,9 +415,9 @@ function WeekView({ current, deliveriesForDate, today, onSelectDelivery, fmt, ge
 // 日別表示のグループ化キー。既定は「場所（降し場所）」。
 type DayGroupMode = 'unload' | 'item' | 'project';
 const DAY_GROUP_OPTIONS: { value: DayGroupMode; label: string }[] = [
-  { value: 'unload', label: '🏭 場所ごと' },
-  { value: 'item', label: '🏷 種別ごと' },
-  { value: 'project', label: '🏢 物件ごと' },
+  { value: 'unload', label: '場所ごと' },
+  { value: 'item', label: '種別ごと' },
+  { value: 'project', label: '物件ごと' },
 ];
 // 種別（品目）グループの並び順はカテゴリ定義の順に合わせる。
 const ITEM_CATEGORY_RANK = new Map<string, number>(ITEM_CATEGORIES.map((c, i) => [c, i]));
@@ -456,21 +493,21 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
             <button
               onClick={handleSaveImage}
               disabled={savingImg}
-              className="ml-auto text-sm px-3 py-1.5 rounded-lg text-white font-bold disabled:opacity-50"
+              className="ml-auto inline-flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg text-white font-bold disabled:opacity-50"
               style={{ background: '#0d2c66' }}
             >
-              {savingImg ? '作成中...' : '📷 画像で保存'}
+              {savingImg ? '作成中...' : <><Icon name="camera" size={14} /> 画像で保存</>}
             </button>
           )}
         </div>
       )}
       {groups.map(([label, list]) => (
         <div key={label}>
-          {/* グループ見出し（場所＝🏭 / 種別＝色ドット / 物件＝🏢） */}
+          {/* グループ見出し（場所＝工場アイコン / 種別＝色ドット / 物件＝ビルアイコン） */}
           <div className="flex items-center gap-2 mb-2">
             {groupMode === 'item'
               ? <span className="w-3 h-3 rounded flex-shrink-0" style={{ background: getCategoryColor(label) }} />
-              : <span className="text-base leading-none">{groupMode === 'unload' ? '🏭' : '🏢'}</span>}
+              : <Icon name={groupMode === 'unload' ? 'factory' : 'building'} size={16} className="text-gray-500 flex-shrink-0" />}
             <span className="text-sm font-bold text-gray-800 truncate">{label}</span>
             <span className="text-xs text-gray-400 flex-shrink-0">{list.length}件</span>
           </div>
@@ -493,10 +530,10 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
                       {time && <span className="font-mono font-bold text-sm text-gray-700 flex-shrink-0">{time}</span>}
                       <span className={`font-bold text-base truncate ${done ? 'text-gray-500 line-through' : 'text-gray-900'}`}>{item.project_name}</span>
                       <span
-                        className="ml-auto flex-shrink-0 text-xs font-bold px-2 py-0.5 rounded-full"
-                        style={done ? { background: '#16a34a', color: '#fff' } : item.is_partial ? { background: '#dc2626', color: '#fff' } : { background: '#faeeda', color: '#854f0b' }}
+                        className="ml-auto flex-shrink-0 inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full"
+                        style={done ? { background: 'var(--ok-bg)', color: 'var(--ok-tx)' } : item.is_partial ? { background: 'var(--late-bg)', color: 'var(--late-tx)' } : { background: 'var(--warn-bg)', color: 'var(--warn-tx)' }}
                       >
-                        {done ? '✓ 納入済み' : item.is_partial ? '⚠️ 一部納入' : '予定'}
+                        {done ? <><Icon name="check" size={12} /> 納入済み</> : item.is_partial ? <><Icon name="warning" size={12} /> 一部納入</> : '予定'}
                       </span>
                     </div>
                     {item.specification && <div className="text-sm text-gray-500 truncate mt-0.5">{item.specification}</div>}
@@ -504,11 +541,11 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
                       <span className="text-xs font-bold text-white px-2 py-0.5 rounded flex-shrink-0" style={{ background: barColor }}>{item.item}</span>
                       {item.vendor && <span className="text-xs text-gray-600">{item.vendor}</span>}
                       {groupMode !== 'unload' && item.unload_location && (
-                        <span className="text-xs text-gray-500 border border-gray-300 px-1.5 py-0.5 rounded">📍{item.unload_location}</span>
+                        <span className="inline-flex items-center gap-0.5 text-xs text-gray-500 border border-gray-300 px-1.5 py-0.5 rounded"><Icon name="pin" size={11} />{item.unload_location}</span>
                       )}
-                      {item.created_by && <span className="text-xs text-gray-400">🧑‍💼{item.created_by}</span>}
+                      {item.created_by && <span className="inline-flex items-center gap-0.5 text-xs text-gray-400"><Icon name="user" size={11} />{item.created_by}</span>}
                     </div>
-                    {item.unloaded_by && <div className="text-xs text-gray-600 font-semibold mt-1">🧑‍🔧 荷下ろし者：{item.unloaded_by}</div>}
+                    {item.unloaded_by && <div className="inline-flex items-center gap-1 text-xs text-gray-600 font-semibold mt-1"><Icon name="worker" size={12} /> 荷下ろし者：{item.unloaded_by}</div>}
                   </div>
                 </button>
               );
@@ -518,7 +555,7 @@ function DayView({ current, deliveries, onSelectDelivery, canEdit = false }: {
       ))}
       {deliveries.length === 0 && (
         <div className="text-center py-16 text-gray-400">
-          <div className="text-4xl mb-3">📭</div>
+          <div className="mb-3 flex justify-center text-gray-300"><Icon name="inbox" size={40} /></div>
           <div className="font-medium">この日の納入予定はありません</div>
         </div>
       )}
@@ -563,7 +600,7 @@ function CategoryLegend() {
         onClick={() => setOpen(o => !o)}
         className="md:hidden w-full flex items-center gap-1 px-3 py-1 text-xs text-gray-500 hover:bg-gray-50"
       >
-        <span>🎨 色の凡例</span>
+        <span className="inline-flex items-center gap-1"><Icon name="palette" size={13} /> 色の凡例</span>
         <span>{open ? '▲' : '▼'}</span>
       </button>
       <div className={`px-3 pb-2 md:pt-2 flex-wrap gap-x-3 gap-y-1.5 ${open ? 'flex' : 'hidden'} md:flex`}>
@@ -617,33 +654,48 @@ async function saveDayAsImage(
   const Hc = H - contentTop - pad; // 列エリアの高さ
   const Wc = W - pad * 2;          // 列エリアの幅
 
-  // 指定列数へブロックを縦に振り分ける（見出しが列末に取り残されないようにする）。
-  const distribute = (cols: number) => {
-    const colW = (Wc - colGap * (cols - 1)) / cols;
-    const target = sumH / cols;
-    const columns: { blocks: Block[]; h: number }[] = [];
-    let cur: { blocks: Block[]; h: number } = { blocks: [], h: 0 };
-    for (const b of blocks) {
-      const lastIsHead = cur.blocks.length > 0 && cur.blocks[cur.blocks.length - 1].kind === 'head';
-      if (columns.length < cols - 1 && cur.h >= target && !lastIsHead) {
-        columns.push(cur); cur = { blocks: [], h: 0 };
-      }
-      const g = cur.blocks.length ? gapMin : 0;
-      cur.blocks.push(b); cur.h += g + b.h;
+  // グループ（工場＝降し場所）単位の「セクション」に束ねる。1つの工場の見出し＋カードは必ず
+  // ひとかたまりで扱い、列をまたいで分断しない（＝工場ごとに1列に並ぶ）。
+  const maxCols = 6;
+  type Section = { blocks: Block[]; h: number };
+  const sections: Section[] = [];
+  for (const b of blocks) {
+    if (b.kind === 'head') {
+      sections.push({ blocks: [b], h: b.h });
+    } else {
+      const sec = sections[sections.length - 1];
+      if (sec) { sec.blocks.push(b); sec.h += gapMin + b.h; }
+      else sections.push({ blocks: [b], h: b.h }); // 念のため（先頭が見出しでない場合）
     }
-    columns.push(cur);
+  }
+
+  // セクションを列へ割り当てる。
+  // ・工場数が列上限(6)以内なら「工場ごとに1列」。
+  // ・上限を超える日だけ、工場を分断せずにまとめて列へ詰める（高さがそろうように）。
+  const buildColumns = (): { colW: number; columns: Section[]; maxColH: number } => {
+    let columns: Section[];
+    if (sections.length <= maxCols) {
+      columns = sections.map(s => ({ blocks: s.blocks, h: s.h }));
+    } else {
+      const target = sumH / maxCols;
+      columns = [];
+      let cur: Section = { blocks: [], h: 0 };
+      for (const s of sections) {
+        if (cur.blocks.length > 0 && columns.length < maxCols - 1 && cur.h >= target) {
+          columns.push(cur); cur = { blocks: [], h: 0 };
+        }
+        const g = cur.blocks.length ? gapMin : 0;
+        cur.blocks.push(...s.blocks); cur.h += g + s.h;
+      }
+      columns.push(cur);
+    }
+    const n = Math.max(1, columns.length);
+    const colW = (Wc - colGap * (n - 1)) / n;
     const maxColH = Math.max(1, ...columns.map(c => c.h));
     return { colW, columns, maxColH };
   };
 
-  // 収まる最小の列数を採用（＝カードが自然なサイズに最も近い）。6列でも溢れる場合は6列で縮小。
-  const maxCols = 6;
-  let layout = distribute(1);
-  let cols = 1;
-  for (let c = 1; c <= maxCols; c++) {
-    layout = distribute(c); cols = c;
-    if (layout.maxColH <= Hc) break;
-  }
+  const layout = buildColumns();
   // 縦方向の倍率：列を高さいっぱいまで引き伸ばす（溢れる場合は1未満に縮小）。
   const vy = layout.maxColH <= Hc ? Math.min(capVy, Hc / layout.maxColH) : Hc / layout.maxColH;
 
@@ -772,10 +824,10 @@ async function saveDayAsImage(
     }
   };
 
-  // 各列を描画。縦倍率vyを掛け、列の中身を縦方向に中央寄せ（はみ出さない範囲でいっぱいに広がる）。
+  // 各列を描画。縦倍率vyを掛け、列の中身は上そろえ（各工場の見出しが同じ高さから始まる）。
   layout.columns.forEach((col, ci) => {
     const x = pad + ci * (layout.colW + colGap);
-    let y = contentTop + Math.max(0, (Hc - col.h * vy) / 2);
+    let y = contentTop;
     col.blocks.forEach((b, bi) => {
       if (bi > 0) y += gapMin * vy;
       const h = b.h * vy;

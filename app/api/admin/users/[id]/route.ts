@@ -11,9 +11,10 @@ import {
   type AppRole,
   type UpdateUserPatch,
 } from '@/lib/users';
-import { inviteLink, inviteQrDataUrl } from '@/lib/invite';
+import { inviteLink, inviteQrDataUrl, resolveOrigin } from '@/lib/invite';
 import { sendInviteEmail } from '@/lib/email';
 import { INVITE_TTL_SEC } from '@/lib/authConfig';
+import { fail, jsonOf } from '@/lib/apiError';
 
 const ROLES: AppRole[] = ['admin', 'edit', 'view'];
 
@@ -30,15 +31,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const g = await gate(req);
   if ('error' in g) return g.error;
   const id = Number((await params).id);
-  const target = await getUserById(id);
+  const target = Number.isSafeInteger(id) ? await getUserById(id) : null;
   if (!target) return NextResponse.json({ error: 'ユーザーが見つかりません' }, { status: 404 });
 
-  const body = await req.json().catch(() => ({}));
+  const body = await jsonOf(req).catch(() => ({}));
 
   // パスワードのリセット＝新しい招待トークンを発行（メールあれば送信、無ければQR返却）。
   if (body.resetPassword === true) {
     const { token } = await createInvite(target.id, INVITE_TTL_SEC);
-    const link = inviteLink(new URL(req.url).origin, token);
+    const link = inviteLink(resolveOrigin(req), token);
     const qrDataUrl = await inviteQrDataUrl(link);
     let emailSent = false;
     if (target.email) emailSent = (await sendInviteEmail(target.email, link)).ok;
@@ -80,8 +81,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (e instanceof DuplicateError) {
       return NextResponse.json({ error: e.message, field: e.field }, { status: 409 });
     }
-    console.error(e);
-    return NextResponse.json({ error: '更新に失敗しました' }, { status: 500 });
+    return fail(e, '更新に失敗しました');
   }
 }
 
@@ -89,7 +89,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const g = await gate(req);
   if ('error' in g) return g.error;
   const id = Number((await params).id);
-  const target = await getUserById(id);
+  const target = Number.isSafeInteger(id) ? await getUserById(id) : null;
   if (!target) return NextResponse.json({ error: 'ユーザーが見つかりません' }, { status: 404 });
 
   try {

@@ -50,9 +50,9 @@ export async function GET(req: NextRequest) {
       code{background:#1f2937;color:#f9fafb;padding:8px 12px;border-radius:6px;display:block;word-break:break-all;margin:10px 0}
       .ok{color:#16a34a;font-weight:bold}</style></head><body>
       <h2 class="ok">✅ 認証に成功しました</h2>
-      <p>下のリフレッシュトークンを、Vercel の環境変数 <b>GOOGLE_OAUTH_REFRESH_TOKEN</b> にコピーして登録してください。</p>
+      <p>下のリフレッシュトークンを、サーバーの <b>.env</b> の <b>GOOGLE_OAUTH_REFRESH_TOKEN=</b> の後ろに貼り付けて保存してください。</p>
       <code>${tokens.refresh_token ?? '（取得できませんでした。再度このURLを開き直してください）'}</code>
-      <p>登録後、Vercelで Redeploy すれば連携が完了します。</p>
+      <p>保存後、サーバーでアプリを起動し直す（docker compose … up -d）と連携が完了します。</p>
       </body></html>`;
     return new NextResponse(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   } catch (e) {

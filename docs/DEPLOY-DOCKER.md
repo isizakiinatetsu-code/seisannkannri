@@ -39,11 +39,14 @@
 
 ### 2. プログラムを置く（常駐PC）
 1. このリポジトリを常駐PCに取得（`git clone` か、ZIPをダウンロードして展開）。
-2. 取得後、自己ホスト版のブランチに切り替える:
+2. 取得後、**最新の完全版ブランチ**に切り替える:
    ```powershell
-   git checkout claude/self-host-migration
+   git checkout claude/design-overhaul
    git pull
    ```
+   > `claude/design-overhaul` が、自社サーバー用Docker＋個人ログイン（ID+パスワード）＋
+   > 新デザインをすべて含む最新版です。旧 `claude/self-host-migration` は個人ログイン・新デザインが
+   > 入っていない古い版なので使いません。
 
 ### 3. `.env` を用意する（常駐PC）
 `.env.example` を `.env` という名前でコピーし、次を入れる:
@@ -135,6 +138,22 @@ docker run --rm -v (docker volume ls --format "{{.Name}}" | Select-String "slips
 
 > `down` ではデータは消えません（DB・画像は名前付きボリュームに残る）。ボリュームごと消す `down -v` は使わないこと。
 
+### 8.5 スプレッドシート自動同期（定期取り込み）
+手動の「取込」ボタンを押さなくても、**スプレッドシートの内容を定期的に自動でカレンダーへ取り込めます**（例: 10分ごと）。
+取り込み処理は「No照合＋件数差分」で二重取り込みを防ぐため、繰り返し実行しても重複は増えません。
+
+1. `.env` に内部トークンを1つ設定する（任意の長いランダム文字列）:
+   ```
+   GSHEETS_SYNC_TOKEN=（例: openssl rand -base64 32 の出力）
+   ```
+   設定して `docker compose -f docker-compose.lan.yml up -d --force-recreate app` で反映（空なら自動同期は無効）。
+2. cron に登録（Linuxの常駐PC。`crontab -e` で10分ごとの1行を追加）:
+   ```
+   */10 * * * * cd /home/user/seisannkannri && /bin/bash scripts/auto-sync.sh >> /home/user/seisannkannri/backups/autosync.log 2>&1
+   ```
+   `scripts/auto-sync.sh` はアプリコンテナの中から内部エンドポイント(`/api/cron/gsheets`)を叩くので、公開ポート設定に依存しません。トークンはコンテナの外に出ません。
+3. ログは `backups/autosync.log` に残ります（`imported`/`updated`/`skipped` の件数）。手動の「取込」ボタンもそのまま使えます。
+
 ### 9. 切り替え（Vercel から）
 1. 上記で起動・データ移行し、**ログイン・カレンダー表示・予定追加・画像アップロード・Sheets同期**を確認。
 2. 利用者に新URL `http://192.168.1.252` を案内。
@@ -143,6 +162,30 @@ docker run --rm -v (docker volume ls --format "{{.Name}}" | Select-String "slips
    問題が無ければ Vercel と Supabase を停止します（Supabase を止めれば容量・通信量の課金リスクも無くなります）。
 
 > **バックアップの控え**: `.env` と `backups\` の中身（db.sql / slips.tgz）を、別の場所（別ドライブ・NAS等）にも定期的にコピーしておくと、常駐PCごと壊れても復旧できます。
+
+### 10. カメラ(QR)用に「共用端末だけ」HTTPSを併設する（自己署名証明書）
+
+カメラを使う機能（**QR読み取り・その場撮影**）はHTTPSでないと動きません。ただし全端末を変える必要はなく、
+**HTTP(1229)は全員そのまま**にして、**HTTPS(8443)を追加**し、カメラを使う**共用端末だけ**をHTTPSにします。
+（443番は常駐PCの別アプリ `docker-nginx` が使用中のため、既定で8443番を使います）
+
+使うファイル: [`docker-compose.https-add.yml`](../docker-compose.https-add.yml)（既存のlan.ymlに重ねる追加分） / [`Caddyfile.lan-https`](../Caddyfile.lan-https) / [`scripts/gen-lan-cert.sh`](../scripts/gen-lan-cert.sh)。
+既存のHTTP設定（ポート等）とデータ（DB・画像）はそのまま使います。
+
+```sh
+# ① 証明書を作る（常駐PCで一度だけ。IPが違えば末尾を変える）
+sh scripts/gen-lan-cert.sh 192.168.1.252
+# ② 既存のlan.ymlに「HTTPSの入口」だけ重ねて起動（-f を2つ指定）
+docker compose -f docker-compose.lan.yml -f docker-compose.https-add.yml up -d --build
+```
+
+- 全員のURLは **`http://192.168.1.252:1229`（据え置き・設定不要）**。カメラを使う共用端末だけ **`https://192.168.1.252:8443`**。
+- 共用端末にだけ **`certs/rootCA.pem`** を入れて「信頼」する（各端末の手順は成果物
+  [`成果物/社内HTTPS化ガイド_2026-12-17.md`](../成果物/社内HTTPS化ガイド_2026-12-17.md) 参照）。他の端末は作業不要。
+- 既存の `lan.yml` を置き換えず重ねるので、現在のポート・環境・データは保たれる。併用のため `COOKIE_SECURE` は追加分で `false` に固定（HTTPSでも動作）。
+- **鍵（`certs/*.key`）はPCの外に出さない**。`certs/` はGit管理外。
+- HTTPSの入口だけ外すとき: `docker compose -f docker-compose.lan.yml -f docker-compose.https-add.yml down` → `docker compose -f docker-compose.lan.yml up -d`。
+- 将来どの端末もHTTPSにしたい場合は、正式なドメイン＋Let's Encryptで端末側の設定ゼロにできます（ドメイン代が必要）。
 
 ---
 

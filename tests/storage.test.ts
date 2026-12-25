@@ -6,6 +6,7 @@ test('safeName は規則に合う名前をそのまま返す', () => {
   assert.equal(safeName('slip_1.jpg'), 'slip_1.jpg');
   assert.equal(safeName('order_abc-123.pdf'), 'order_abc-123.pdf');
   assert.equal(safeName('recv_x.png'), 'recv_x.png');
+  assert.equal(safeName('ink_1766540000000_ab12cd34.jpg'), 'ink_1766540000000_ab12cd34.jpg'); // 書き込みに貼った写真
 });
 
 test('safeName はパストラバーサル・スラッシュ・空を弾く', () => {

@@ -5,11 +5,11 @@ import { verifyPassword } from '@/lib/password';
 import { signToken } from '@/lib/session';
 import { ensureAuthSchema } from '@/lib/authSchema';
 import { SESSION_MAX_AGE_SEC } from '@/lib/authConfig';
+import { jsonOf } from '@/lib/apiError';
 
 export async function POST(req: NextRequest) {
   await ensureAuthSchema();
-  const { loginId, password } = await req
-    .json()
+  const { loginId, password } = await jsonOf(req)
     .catch(() => ({ loginId: undefined, password: undefined }));
 
   if (typeof loginId !== 'string' || typeof password !== 'string') {

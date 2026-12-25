@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { one, run } from '@/lib/db';
 import { deleteFile } from '@/lib/storage';
 import { requireEditRole } from '@/lib/auth';
+import { fail } from '@/lib/apiError';
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const denied = await requireEditRole(req);
@@ -20,7 +21,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
     return NextResponse.json({ ok: true });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
