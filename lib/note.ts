@@ -6,30 +6,55 @@ import { layPages, type PageBox, type Sheet } from './paperView.ts';
 // ノートの形と計算（画面にもサーバーにも依存しない）。
 // 書き込みは、サーバーにはページごとに「そのページの左上を原点」にして持ち、画面ではページを縦に積んだ1枚の紙として扱う。
 
-export type Ruling = 'grid' | 'ruled' | 'plain';
+export type Ruling = 'plain' | 'dot' | 'grid' | 'ruled' | 'ruledW';
 export type PageKind = Ruling | 'pdf' | 'photo';
-export const RULINGS: { k: Ruling; name: string }[] = [{ k: 'grid', name: '方眼' }, { k: 'ruled', name: '罫線' }, { k: 'plain', name: '無地' }];
+// グッドノートと同じ並び：無地 / ドット方眼 / 方眼 / 罫線(幅小) / 罫線(幅大)
+export const RULINGS: { k: Ruling; name: string }[] = [
+  { k: 'plain', name: '無地' }, { k: 'dot', name: 'ドット方眼' }, { k: 'grid', name: '方眼' },
+  { k: 'ruled', name: '罫線（幅小）' }, { k: 'ruledW', name: '罫線（幅大）' },
+];
+
+// 用紙の色（背景）。いまは白とうすい黄色。
+export type PaperColor = 'white' | 'yellow';
+export const PAPER_COLORS: { k: PaperColor; name: string; bg: string }[] = [
+  { k: 'white', name: '白', bg: '#ffffff' }, { k: 'yellow', name: 'うすい黄色', bg: '#fbf4d6' },
+];
+export const bgOf = (c: PaperColor): string => PAPER_COLORS.find((x) => x.k === c)?.bg ?? '#ffffff';
 
 /** サーバーにあるページ。大きさは mm、rev は書き込みの版（保存するたびに1つ進む） */
-export interface PageRow { id: number; kind: PageKind; file: string | null; file_page: number | null; w: number; h: number; rev: number }
-/** これから足すページ。file は、いっしょに送るファイルの何番目か、page はPDFの何ページ目か */
-export interface NewPage { kind: PageKind; w: number; h: number; file?: number; page?: number }
+export interface PageRow { id: number; kind: PageKind; file: string | null; file_page: number | null; w: number; h: number; color: PaperColor; rev: number }
+/** これから足すページ。file は、いっしょに送るファイルの何番目か、page はPDFの何ページ目か。color は省くと白 */
+export interface NewPage { kind: PageKind; w: number; h: number; color?: PaperColor; file?: number; page?: number }
 export interface NotebookRow { id: number; title: string; cover: string | null; pages: number; created_at: string; updated_at: string }
 
 const W = 1000; // 紙の論理幅。保存した書き込みの座標の基準なので、変えないこと
 
 // ---- 用紙 ----
-const [GRID, RULE, HEAD, FOOT] = [5, 7, 21, 9]; // 方眼と罫線の間隔、罫線の上下の余白(mm)
+const [GRID, RULE, RULE_W, HEAD, FOOT] = [5, 7, 10, 21, 9]; // 方眼の間隔、罫線(幅小/幅大)の間隔、罫線の上下の余白(mm)
 
-/** 用紙に引く線の位置(mm)。across は横線、down は縦線 */
+/** 用紙に引く線の位置(mm)。across は横線、down は縦線。ドット方眼は方眼と同じ位置（交点に点を打つ） */
 export function linesOf(kind: PageKind, w: number, h: number): { across: number[]; down: number[] } {
   const every = (step: number, from: number, till: number) => Array.from({ length: Math.max(0, Math.ceil((till - from) / step)) }, (_, i) => from + i * step);
-  if (kind === 'grid') return { across: every(GRID, GRID, h), down: every(GRID, GRID, w) };
-  if (kind === 'ruled') return { across: every(RULE, HEAD, h - FOOT), down: [] };
+  if (kind === 'grid' || kind === 'dot') return { across: every(GRID, GRID, h), down: every(GRID, GRID, w) };
+  if (kind === 'ruled' || kind === 'ruledW') return { across: every(kind === 'ruledW' ? RULE_W : RULE, HEAD, h - FOOT), down: [] };
   return { across: [], down: [] };
 }
 
-export const sizeOfPaper = (wide: boolean) => (wide ? { w: 297, h: 210 } : { w: 210, h: 297 });
+// 紙のサイズ（縦向きの寸法 mm）。よこは幅と高さを入れ替える。
+export type SizeKey = 'a3' | 'a4' | 'a5' | 'b4' | 'b5';
+export const PAPER_SIZES: { k: SizeKey; name: string; w: number; h: number }[] = [
+  { k: 'a3', name: 'A3', w: 297, h: 420 }, { k: 'a4', name: 'A4', w: 210, h: 297 }, { k: 'a5', name: 'A5', w: 148, h: 210 },
+  { k: 'b4', name: 'B4', w: 257, h: 364 }, { k: 'b5', name: 'B5', w: 182, h: 257 },
+];
+export const paperSize = (key: SizeKey, wide: boolean): { w: number; h: number } => {
+  const s = PAPER_SIZES.find((x) => x.k === key) ?? PAPER_SIZES[1]; // 既定は A4
+  return wide ? { w: s.h, h: s.w } : { w: s.w, h: s.h };
+};
+/** w×h(mm) から、いちばん近い紙サイズの名前を返す（向きは無視）。分からなければ A4 */
+export const sizeKeyOf = (w: number, h: number): SizeKey => {
+  const [lo, hi] = [Math.min(w, h), Math.max(w, h)];
+  return PAPER_SIZES.find((s) => Math.abs(s.w - lo) <= 2 && Math.abs(s.h - hi) <= 2)?.k ?? 'a4';
+};
 
 /** 写真をページにするときの大きさ(mm)。幅をA4にそろえる */
 export function photoSize(w: number, h: number): { w: number; h: number } {
@@ -139,6 +164,7 @@ export function pagesOr(raw: unknown, files: readonly ('pdf' | 'jpg')[]): NewPag
   if (!Array.isArray(raw) || !raw.length || raw.length > 2000) return null;
   const good = (raw as Partial<NewPage>[]).every((p) => {
     if (!p || !isSize(p.w) || !isSize(p.h)) return false;
+    if (p.color !== undefined && !PAPER_COLORS.some((c) => c.k === p.color)) return false;
     if (p.kind === 'pdf') return files[p.file ?? -1] === 'pdf' && Number.isInteger(p.page) && p.page! > 0;
     return p.kind === 'photo' ? files[p.file ?? -1] === 'jpg' : RULINGS.some((r) => r.k === p.kind);
   });

@@ -63,7 +63,7 @@ function fakeServer(start: PageRow[], ink: Record<number, Stroke[]> = {}) {
       const body = req!.body as FormData;
       const before = body.get('before');
       const add = JSON.parse(body.get('pages') as string) as { kind: string; w: number; h: number }[];
-      const made = add.map((a) => ({ id: nextId++, kind: a.kind as PageRow['kind'], file: null, file_page: null, w: a.w, h: a.h, rev: 0 }));
+      const made = add.map((a) => ({ id: nextId++, kind: a.kind as PageRow['kind'], file: null, file_page: null, w: a.w, h: a.h, color: 'white' as const, rev: 0 }));
       const at = before == null ? pages.length : pages.findIndex((p) => p.id === Number(before));
       pages.splice(at < 0 ? pages.length : at, 0, ...made);
       return reply({ ids: made.map((m) => m.id) });
@@ -83,7 +83,7 @@ function fakeServer(start: PageRow[], ink: Record<number, Stroke[]> = {}) {
   return { net, calls, pages, inkOf };
 }
 
-const page = (id: number, rev = 0): PageRow => ({ id, kind: 'grid', file: null, file_page: null, w: 210, h: 297, rev });
+const page = (id: number, rev = 0): PageRow => ({ id, kind: 'grid', file: null, file_page: null, w: 210, h: 297, color: 'white', rev });
 const line = (x: number, y: number): LineStroke => ({ t: 'p', c: '#111111', w: 2, k: 'ball', pts: [[x, y], [x + 10.25, y + 4.5]] });
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
 

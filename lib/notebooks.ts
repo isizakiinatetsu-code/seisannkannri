@@ -41,15 +41,15 @@ export const listBooks = (user: number) => query<NotebookRow>(
   [user],
 );
 
-type PageIn = Pick<PageRow, 'kind' | 'file' | 'file_page' | 'w' | 'h'>;
+type PageIn = Pick<PageRow, 'kind' | 'file' | 'file_page' | 'w' | 'h' | 'color'>;
 const numbered = (pages: PageIn[]) => JSON.stringify(pages.map((p, n) => ({ n, ...p })));
-const PAGES_IN = 'n(n int, kind text, file text, file_page int, w float8, h float8)';
+const PAGES_IN = 'n(n int, kind text, file text, file_page int, w float8, h float8, color text)';
 
 export async function addBook(user: number, title: string, pages: PageIn[]): Promise<number> {
   const [made] = await query<{ id: number }>(
     `with b as (insert into notebooks (user_id, title) values ($1, $2) returning id),
-          p as (insert into notebook_pages (notebook_id, pos, kind, file, file_page, w, h)
-                select b.id, n.n, n.kind, n.file, n.file_page, n.w, n.h from b, jsonb_to_recordset($3::jsonb) as ${PAGES_IN})
+          p as (insert into notebook_pages (notebook_id, pos, kind, file, file_page, w, h, color)
+                select b.id, n.n, n.kind, n.file, n.file_page, n.w, n.h, n.color from b, jsonb_to_recordset($3::jsonb) as ${PAGES_IN})
      select id::int from b`,
     [user, title, numbered(pages)],
   );
@@ -59,13 +59,13 @@ export async function addBook(user: number, title: string, pages: PageIn[]): Pro
 /** 名前と、ページの並び（書き込みは入っていない）。無ければ null */
 export async function readBook(user: number, book: number): Promise<{ title: string; pages: PageRow[] } | null> {
   const rows = await query<PageRow & { title: string }>(
-    `select b.title, p.id::int, p.kind, p.file, p.file_page, p.w, p.h, p.rev
+    `select b.title, p.id::int, p.kind, p.file, p.file_page, p.w, p.h, p.color, p.rev
        from notebooks b join notebook_pages p on p.notebook_id = b.id
       where b.id = $1 and b.user_id = $2
       order by p.pos, p.id`,
     [book, user],
   );
-  return rows.length ? { title: rows[0].title, pages: rows.map(({ id, kind, file, file_page, w, h, rev }) => ({ id, kind, file, file_page, w, h, rev })) } : null;
+  return rows.length ? { title: rows[0].title, pages: rows.map(({ id, kind, file, file_page, w, h, color, rev }) => ({ id, kind, file, file_page, w, h, color, rev })) } : null;
 }
 
 /** 名前か表紙を替える（中身は変わらないので、更新日時はそのまま） */
@@ -98,8 +98,8 @@ export async function addPages(user: number, book: number, before: number | null
           at as (select coalesce((select p.pos from notebook_pages p where p.notebook_id = b.id and p.id = $3),
                                  (select max(p.pos) + 1 from notebook_pages p where p.notebook_id = b.id), 0) as pos from b),
           later as (update notebook_pages p set pos = p.pos + $4 from b, at where p.notebook_id = b.id and p.pos >= at.pos)
-     insert into notebook_pages (notebook_id, pos, kind, file, file_page, w, h)
-     select b.id, at.pos + n.n, n.kind, n.file, n.file_page, n.w, n.h from b, at, jsonb_to_recordset($5::jsonb) as ${PAGES_IN}
+     insert into notebook_pages (notebook_id, pos, kind, file, file_page, w, h, color)
+     select b.id, at.pos + n.n, n.kind, n.file, n.file_page, n.w, n.h, n.color from b, at, jsonb_to_recordset($5::jsonb) as ${PAGES_IN}
      returning id::int`,
     [book, user, before, pages.length, numbered(pages)],
   );
@@ -182,7 +182,7 @@ export async function takePages<T>(form: FormData, user: number, put: (pages: Pa
   const names = data.map((d) => noteFile(user, d.ext));
   try {
     for (const [i, name] of names.entries()) await saveFile(name, data[i].data);
-    return await put(specs.map((p) => ({ kind: p.kind, file: p.file === undefined ? null : names[p.file], file_page: p.page ?? null, w: p.w, h: p.h })));
+    return await put(specs.map((p) => ({ kind: p.kind, file: p.file === undefined ? null : names[p.file], file_page: p.page ?? null, w: p.w, h: p.h, color: p.color ?? 'white' })));
   } catch (e) {
     for (const name of names) await deleteFile(name);
     throw e;

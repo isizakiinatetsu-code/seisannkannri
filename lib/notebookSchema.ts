@@ -22,12 +22,15 @@ create table if not exists notebook_pages (
   file_page   int,                        -- PDFの何ページ目か
   w           double precision not null,  -- 大きさ(mm)
   h           double precision not null,
+  color       text not null default 'white', -- 用紙の色（white | yellow）
   strokes     json not null default '[]', -- 書き込み（lib/ink.ts の Stroke。ページの左上が原点）
   rev         int not null default 0,     -- 書き込みを保存するたびに1つ進む
   editor      text,                       -- 最後に保存した画面（返事が届かずに送り直してきたとき、同じ画面と分かるように）
   updated_at  timestamptz not null default now()
 );
 create index if not exists idx_notebook_pages_book on notebook_pages (notebook_id, pos);
+-- 既にあるノートのテーブルにも色の列を足す（無ければ）。既存ページは白になる。
+alter table notebook_pages add column if not exists color text not null default 'white';
 `;
 
 let ensured: Promise<void> | null = null;

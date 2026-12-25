@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import NotebookEditor from './NotebookEditor';
 import { useDeviceSetting } from '@/lib/deviceSetting';
-import { RULINGS, sizeOfPaper, type NotebookRow, type Ruling } from '@/lib/note';
+import { paperSize, type NotebookRow } from '@/lib/note';
 import { importFiles } from '@/lib/noteImport';
+import PaperOptions, { defaultPaper, type PaperChoice } from './PaperOptions';
 
 // 「ノート」タブ。GoodNotesのように、白紙から書き始められる単体のノート。
 // 見えるのは本人だけ（サーバー側が持ち主のIDで絞る）。閲覧だけの人も自分のノートは作れる。
@@ -70,7 +71,7 @@ export default function NotebookPanel() {
     await load();
     enter(id);
   };
-  const create = (title: string, ruling: Ruling, wide: boolean) => { const { w, h } = sizeOfPaper(wide); return post(title, [{ kind: ruling, w, h }]); };
+  const create = (title: string, choice: PaperChoice) => { const { w, h } = paperSize(choice.size, choice.wide); return post(title, [{ kind: choice.ruling, w, h, color: choice.color }]); };
   const createFrom = async (title: string, list: File[]) => { const { pages, files } = await importFiles(list); await post(title, pages, files); };
 
   const rename = async (row: NotebookRow) => {
@@ -165,13 +166,12 @@ export default function NotebookPanel() {
 }
 
 // 新しいノートを作る小さな窓（名前・用紙・向き）。または、PDF・写真を選んで、その中身から作る。
-function CreateForm({ onClose, onCreate, onCreateFiles }: { onClose: () => void; onCreate: (title: string, ruling: Ruling, wide: boolean) => Promise<void>; onCreateFiles: (title: string, files: File[]) => Promise<void> }) {
+function CreateForm({ onClose, onCreate, onCreateFiles }: { onClose: () => void; onCreate: (title: string, choice: PaperChoice) => Promise<void>; onCreateFiles: (title: string, files: File[]) => Promise<void> }) {
   const [title, setTitle] = useState('ノート');
-  const [ruling, setRuling] = useState<Ruling>('grid');
-  const [wide, setWide] = useState(false);
+  const [paper, setPaper] = useState<PaperChoice>(defaultPaper);
   const [busy, setBusy] = useState('');
   const files = useRef<HTMLInputElement>(null);
-  const go = async () => { setBusy('作成中…'); try { await onCreate(title, ruling, wide); } finally { setBusy(''); } };
+  const go = async () => { setBusy('作成中…'); try { await onCreate(title, paper); } finally { setBusy(''); } };
   const fromFiles = async (list: File[]) => {
     if (!list.length) return;
     setBusy('取り込んでいます…');
@@ -189,27 +189,7 @@ function CreateForm({ onClose, onCreate, onCreateFiles }: { onClose: () => void;
           className="mb-4 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gray-400 focus:outline-none"
         />
 
-        <label className="mb-1 block text-xs font-medium text-gray-500">用紙</label>
-        <div className="mb-4 flex gap-2">
-          {RULINGS.map((r) => (
-            <button
-              key={r.k} onClick={() => setRuling(r.k)}
-              className={`flex-1 rounded-lg border px-3 py-2 text-sm ${ruling === r.k ? 'border-transparent text-white' : 'border-gray-300 text-gray-600'}`}
-              style={ruling === r.k ? { background: '#0d2c66' } : undefined}
-            >{r.name}</button>
-          ))}
-        </div>
-
-        <label className="mb-1 block text-xs font-medium text-gray-500">向き</label>
-        <div className="mb-5 flex gap-2">
-          {[{ w: false, n: 'たて' }, { w: true, n: 'よこ' }].map((o) => (
-            <button
-              key={o.n} onClick={() => setWide(o.w)}
-              className={`flex-1 rounded-lg border px-3 py-2 text-sm ${wide === o.w ? 'border-transparent text-white' : 'border-gray-300 text-gray-600'}`}
-              style={wide === o.w ? { background: '#0d2c66' } : undefined}
-            >A4 {o.n}</button>
-          ))}
-        </div>
+        <div className="mb-5"><PaperOptions value={paper} onChange={setPaper} /></div>
 
         <button
           onClick={() => files.current?.click()} disabled={!!busy}

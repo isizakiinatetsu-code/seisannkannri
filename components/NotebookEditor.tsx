@@ -7,7 +7,8 @@ import { optionsSide, PenOptions, PenTools, plainTool, TIPS } from './PenBar';
 import { useDeviceSetting } from '@/lib/deviceSetting';
 import { createInkBoard, type BoardState, type InkBoard, type Picked } from '@/lib/inkBoard';
 import { sendPhoto, type Photo } from '@/lib/inkPhoto';
-import { sizeOfPaper, type Ruling } from '@/lib/note';
+import { paperSize } from '@/lib/note';
+import type { PaperChoice } from './PaperOptions';
 import { openNote, type NoteHandle, type NoteState } from '@/lib/noteBook';
 import { importFiles } from '@/lib/noteImport';
 import { notePaper } from '@/lib/notePaper';
@@ -163,9 +164,9 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle }:
     if (t == null || !t || t === ns.title) return;
     void note.current?.rename(t);
   };
-  const addPage = (before: number | null, ruling: Ruling, wide: boolean) => {
-    const { w, h } = sizeOfPaper(wide);
-    void note.current?.addPages(before, [{ kind: ruling, w, h }]);
+  const addPage = (before: number | null, choice: PaperChoice) => {
+    const { w, h } = paperSize(choice.size, choice.wide);
+    void note.current?.addPages(before, [{ kind: choice.ruling, w, h, color: choice.color }]);
   };
   async function addFiles(before: number | null, list: File[]) {
     if (!list.length || busy) return;

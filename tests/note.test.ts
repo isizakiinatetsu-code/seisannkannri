@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { LineStroke, Stroke } from '../lib/ink.ts';
-import { align, linesOf, pagesOr, photoSize, splitInk, stackPages, titleOr, unsaved, type Held, type PageRow } from '../lib/note.ts';
+import { align, linesOf, pagesOr, paperSize, photoSize, splitInk, stackPages, titleOr, unsaved, type Held, type PageRow } from '../lib/note.ts';
 
-const page = (id: number, rev = 0, wide = false): PageRow => ({ id, kind: 'grid', file: null, file_page: null, w: wide ? 297 : 210, h: wide ? 210 : 297, rev });
+const page = (id: number, rev = 0, wide = false): PageRow => ({ id, kind: 'grid', file: null, file_page: null, w: wide ? 297 : 210, h: wide ? 210 : 297, color: 'white', rev });
 const line = (x: number, y: number): LineStroke => ({ t: 'p', c: '#111111', w: 2, k: 'ball', pts: [[x, y], [x + 10.25, y + 4.5]] });
 /** ノートを開いたところ。ink は、ページのID → ページの中の位置で書いた書き込み */
 const opened = (rows: PageRow[], ink: Record<number, Stroke[]> = {}) => {
@@ -24,6 +24,30 @@ test('方眼は5mmおき、罫線は7mmおき、無地は線なし。紙の端�
   assert.equal(ruled.across[1] - ruled.across[0], 7);
   assert.ok(ruled.across[0] >= 15 && ruled.across.at(-1)! <= 290, '上に題名を書く余白をとる');
   assert.deepEqual(linesOf('plain', 210, 297), { across: [], down: [] });
+});
+
+test('ドット方眼は方眼と同じマスの位置、罫線(幅大)は10mmおき', () => {
+  assert.deepEqual(linesOf('dot', 210, 297), linesOf('grid', 210, 297)); // 点は方眼のマスの位置に打つ
+  const wide = linesOf('ruledW', 210, 297);
+  assert.deepEqual(wide.down, []);
+  assert.equal(wide.across[1] - wide.across[0], 10);
+  assert.ok(wide.across[0] >= 15 && wide.across.at(-1)! <= 290, '上に題名を書く余白をとる');
+});
+
+test('紙サイズは縦向きの寸法。よこは幅と高さを入れ替える', () => {
+  assert.deepEqual(paperSize('a4', false), { w: 210, h: 297 });
+  assert.deepEqual(paperSize('a3', false), { w: 297, h: 420 });
+  assert.deepEqual(paperSize('a3', true), { w: 420, h: 297 });
+  assert.deepEqual(paperSize('a5', false), { w: 148, h: 210 });
+  assert.deepEqual(paperSize('b4', false), { w: 257, h: 364 });
+  assert.deepEqual(paperSize('b5', false), { w: 182, h: 257 });
+});
+
+test('足すページの色は、白かうすい黄色だけ。無ければ白とみなす。新しい種類も受け取る', () => {
+  assert.ok(pagesOr([{ kind: 'dot', w: 210, h: 297, color: 'yellow' }], []), 'ドット＋黄色');
+  assert.ok(pagesOr([{ kind: 'ruledW', w: 210, h: 297 }], []), '罫線(幅大)も種類として受け取る');
+  assert.ok(pagesOr([{ kind: 'grid', w: 210, h: 297 }], []), '色が無くても受け取る（白とみなす）');
+  assert.equal(pagesOr([{ kind: 'grid', w: 210, h: 297, color: 'blue' }], []), null, '知らない色は断る');
 });
 
 test('写真のページは、縦長ならA4の幅、横長ならA4よこの幅にする', () => {

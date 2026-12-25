@@ -1,19 +1,21 @@
 'use client';
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import Icon from './Icon';
-import { RULINGS, type PageRow, type Ruling } from '@/lib/note';
+import { sizeKeyOf, type PageRow } from '@/lib/note';
+import PaperOptions, { defaultPaper, type PaperChoice } from './PaperOptions';
 
 // ノートのページ一覧。ページへ飛ぶ・足す・消す。
 // 広い画面では横に並べ、スマホでは全面にかぶせる（NotebookEditor が出し分ける）。
 
-const KIND: Record<string, string> = { grid: '方眼', ruled: '罫線', plain: '無地', pdf: 'PDF', photo: '写真' };
+const KIND: Record<string, string> = { plain: '無地', dot: 'ドット', grid: '方眼', ruled: '罫線小', ruledW: '罫線大', pdf: 'PDF', photo: '写真' };
+const RULING_KINDS = ['plain', 'dot', 'grid', 'ruled', 'ruledW'];
 
 export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFiles, onRemove, onOrder, onClose }: {
   pages: PageRow[];
   page: number;
   canEdit: boolean;
   onGo: (i: number) => void;
-  onAdd: (before: number | null, ruling: Ruling, wide: boolean) => void;
+  onAdd: (before: number | null, choice: PaperChoice) => void;
   onAddFiles: (before: number | null, files: File[]) => void;
   onRemove: (id: number) => void;
   onOrder: (ids: number[]) => void;
@@ -21,8 +23,9 @@ export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFile
 }) {
   const [adding, setAdding] = useState(false);
   const here = pages[page];
-  const [ruling, setRuling] = useState<Ruling>('grid');
-  const [wide, setWide] = useState(here ? here.w > here.h : false);
+  const [paper, setPaper] = useState<PaperChoice>(() => (here
+    ? { ruling: RULING_KINDS.includes(here.kind) ? (here.kind as PaperChoice['ruling']) : 'grid', size: sizeKeyOf(here.w, here.h), wide: here.w > here.h, color: here.color }
+    : defaultPaper));
   const [last, setLast] = useState(true); // 最後に足すか（false なら今のページの次）
   const files = useRef<HTMLInputElement>(null);
   // つまみをドラッグして並べ替え。drag があるあいだは下書きの順（order）で並べる
@@ -30,7 +33,7 @@ export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFile
   const orderRef = useRef<number[]>([]); // ドラッグ中の最新の並び（window のイベントから参照）
 
   const beforeId = () => (last ? null : (pages[page + 1]?.id ?? null));
-  const add = () => { onAdd(beforeId(), ruling, wide); setAdding(false); };
+  const add = () => { onAdd(beforeId(), paper); setAdding(false); };
 
   const canSort = canEdit && pages.length > 1;
   const byId = new Map(pages.map((p) => [p.id, p]));
@@ -122,16 +125,7 @@ export default function NotePages({ pages, page, canEdit, onGo, onAdd, onAddFile
             </button>
           ) : (
             <div className="rounded-lg bg-gray-50 p-2">
-              <div className="mb-2 flex gap-1">
-                {RULINGS.map((r) => (
-                  <button key={r.k} onClick={() => setRuling(r.k)} className={`flex-1 rounded-md border px-1 py-1.5 text-xs ${ruling === r.k ? 'border-transparent text-white' : 'border-gray-300 text-gray-600'}`} style={ruling === r.k ? { background: '#0d2c66' } : undefined}>{r.name}</button>
-                ))}
-              </div>
-              <div className="mb-2 flex gap-1">
-                {[{ w: false, n: 'たて' }, { w: true, n: 'よこ' }].map((o) => (
-                  <button key={o.n} onClick={() => setWide(o.w)} className={`flex-1 rounded-md border px-1 py-1.5 text-xs ${wide === o.w ? 'border-transparent text-white' : 'border-gray-300 text-gray-600'}`} style={wide === o.w ? { background: '#0d2c66' } : undefined}>A4 {o.n}</button>
-                ))}
-              </div>
+              <div className="mb-2"><PaperOptions value={paper} onChange={setPaper} /></div>
               <div className="mb-2 flex gap-1">
                 {[{ v: true, n: '最後に' }, { v: false, n: '今の次に' }].map((o) => (
                   <button key={o.n} onClick={() => setLast(o.v)} className={`flex-1 rounded-md border px-1 py-1.5 text-xs ${last === o.v ? 'border-transparent text-white' : 'border-gray-300 text-gray-600'}`} style={last === o.v ? { background: '#0d2c66' } : undefined}>{o.n}</button>
