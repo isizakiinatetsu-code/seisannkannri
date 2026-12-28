@@ -85,6 +85,9 @@ export default function HomePage() {
   // スマホ: 検索ボタンを押したらパネルを閉じて結果を画面いっぱいに表示する
   // （パネルの下にスクロールしないと結果が見えない状態を解消するため）
   const [mobileSearchOpen, setMobileSearchOpen] = useState(true);
+  // スマホの予定表タブ: 既定は「今日」の納入一覧、切替で月カレンダー。
+  // PC/iPad は常にカレンダー（この切替は md 未満だけに効く）。
+  const [mobileCalView, setMobileCalView] = useState<'today' | 'calendar'>('today');
   const [importMsg, setImportMsg] = useState('');
   const [gsSyncing, setGsSyncing] = useState(false);
   const [role, setRole] = useState<'edit' | 'view' | 'admin' | null>(null);
@@ -724,28 +727,9 @@ export default function HomePage() {
             </button>
             <h1 className="font-bold text-sm truncate">INATETSU管理システム</h1>
           </div>
+          {/* お知らせ・重複チェックはメニュー（左上 ☰ / 下の「メニュー」）に集約し、
+              携帯ヘッダーは「追加」だけにして見やすくする */}
           <div className="flex items-center gap-1.5 flex-shrink-0">
-            <button
-              onClick={openNotifications}
-              aria-label="お知らせ"
-              className="relative flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
-            >
-              <Icon name="bell" size={18} />
-              {newItems.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-bold text-white rounded-full" style={{ background: 'var(--accent-blue)' }}>
-                  {newItems.length}
-                </span>
-              )}
-            </button>
-            {canEdit && (
-              <button
-                onClick={() => setShowDuplicates(true)}
-                aria-label="重複チェック"
-                className="flex items-center justify-center w-9 h-9 rounded-lg text-base bg-white/20 hover:bg-white/30 border border-white/30"
-              >
-                <Icon name="repeat" size={18} />
-              </button>
-            )}
             {canEdit && (
               <button
                 onClick={openAdd}
@@ -967,14 +951,44 @@ export default function HomePage() {
                   />
                 )}
                 {tab === 'calendar' && calKind === '納入' && (
-                  <CalendarView
-                    deliveries={deliveries}
-                    onSelectDelivery={setSelectedDelivery}
-                    onDateClick={(date) => setAddDefaultDate(date)}
-                    onVisibleMonthChange={setCalendarMonth}
-                    onExport={() => setShowExport(true)}
-                    canEdit={canEdit}
-                  />
+                  <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                    {/* スマホのみ：今日 / カレンダー の切替。既定は「今日」 */}
+                    <div className="md:hidden flex-shrink-0 flex gap-1.5 px-3 py-2 bg-white border-b border-gray-200">
+                      {(['today', 'calendar'] as const).map((v) => (
+                        <button
+                          key={v}
+                          onClick={() => setMobileCalView(v)}
+                          className="flex-1 py-1.5 rounded-lg text-sm font-bold transition-colors"
+                          style={mobileCalView === v ? { background: '#0d2c66', color: '#fff' } : { background: '#f3f4f6', color: '#374151' }}
+                        >
+                          {v === 'today' ? '今日' : 'カレンダー'}
+                        </button>
+                      ))}
+                    </div>
+                    {/* スマホ：今日の納入一覧（「今日」を選んだとき）。一覧表示を使い回す */}
+                    <div className={`md:hidden flex-1 min-h-0 overflow-y-auto bg-gray-100 ${mobileCalView === 'today' ? '' : 'hidden'}`}>
+                      {todayItems.length === 0 ? (
+                        <div className="text-center py-16 text-gray-400">
+                          <div className="mb-3 flex justify-center text-gray-300"><Icon name="calendar" size={40} /></div>
+                          <div className="font-medium">{todayFailed ? '読み込めませんでした' : '今日の納入予定はありません'}</div>
+                          <div className="text-xs text-gray-400 mt-1">先の予定は「カレンダー」から見られます</div>
+                        </div>
+                      ) : (
+                        <ListView deliveries={todayItems} onSelectDelivery={setSelectedDelivery} />
+                      )}
+                    </div>
+                    {/* カレンダー本体：PC/iPad は常に表示。スマホは「カレンダー」を選んだときだけ */}
+                    <div className={`flex-1 min-h-0 flex-col ${mobileCalView === 'today' ? 'hidden md:flex' : 'flex'}`}>
+                      <CalendarView
+                        deliveries={deliveries}
+                        onSelectDelivery={setSelectedDelivery}
+                        onDateClick={(date) => setAddDefaultDate(date)}
+                        onVisibleMonthChange={setCalendarMonth}
+                        onExport={() => setShowExport(true)}
+                        canEdit={canEdit}
+                      />
+                    </div>
+                  </div>
                 )}
                 {/* 納入伝票ギャラリー（納入日の新しい順・伝票だけ） */}
                 {tab === 'slips' && (
@@ -1061,29 +1075,42 @@ export default function HomePage() {
           )}
         </main>
 
-        {/* ---- スマホ用 ボトムナビ (md未満)。項目が多いので横スクロール。大分類の間は細い仕切り ---- */}
-        {!stowed && <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 flex overflow-x-auto z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
-          {navGroups.flatMap((g, gi) => [
-            gi > 0 ? <span key={`sep-${gi}`} className="self-center h-7 w-px bg-gray-200 flex-shrink-0" /> : null,
-            ...g.items.map((it) => {
-              const active = it.kind === 'tab' && navTabNow === it.id;
-              return (
-                <button
-                  key={it.id}
-                  onClick={() => (it.kind === 'tab' ? goTab(it.id as Tab) : it.onClick())}
-                  className="relative flex-shrink-0 min-w-[68px] flex flex-col items-center py-2 gap-0.5 transition-colors"
-                  style={active ? {color: '#0d2c66'} : {color: '#9ca3af'}}
-                >
-                  <Icon name={it.icon} size={22} />
-                  <span className="text-[11px] font-medium whitespace-nowrap">{it.label}</span>
-                  {active && <div className="w-4 h-0.5 rounded-full" style={{background:'#0d2c66'}} />}
-                  {it.kind === 'action' && it.badge > 0 && (
-                    <span className="absolute top-1 right-2 text-[9px] font-bold rounded-full px-1 text-white" style={{ background: it.badgeColor }}>{it.badge}</span>
-                  )}
-                </button>
-              );
-            }),
-          ])}
+        {/* ---- スマホ用 ボトムナビ (md未満)。よく使う4つだけ（予定表・伝票・写真・メニュー） ---- */}
+        {/* スマホ用ボトムナビ：よく使う4つだけに絞る。横スクロールを無くして見やすくする。
+            他（検索・資料・IFC・ノート・納入遅れ・日程変更・お知らせ・重複チェック等）は「メニュー」から開く */}
+        {!stowed && <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 flex z-40" style={{paddingBottom: 'env(safe-area-inset-bottom)'}}>
+          {([
+            { id: 'calendar', icon: 'calendar', label: '予定表' },
+            { id: 'slips', icon: 'receipt', label: '伝票' },
+            { id: 'receipts', icon: 'camera', label: '写真' },
+          ] as { id: Tab; icon: IconName; label: string }[]).map((it) => {
+            const active = navTabNow === it.id; // 検索(list)中も「予定表」を点灯（検索は予定表の中から開くため）
+            return (
+              <button
+                key={it.id}
+                onClick={() => goTab(it.id)}
+                className="flex-1 flex flex-col items-center py-2 gap-0.5 transition-colors"
+                style={active ? { color: '#0d2c66' } : { color: '#9ca3af' }}
+              >
+                <Icon name={it.icon} size={22} />
+                <span className="text-[11px] font-medium whitespace-nowrap">{it.label}</span>
+                {active && <div className="w-4 h-0.5 rounded-full" style={{ background: '#0d2c66' }} />}
+              </button>
+            );
+          })}
+          {/* メニュー（左上 ☰ と同じ中身）。新着お知らせ・納入遅れが有れば赤い印で知らせる */}
+          <button
+            onClick={() => setMenuOpen(true)}
+            aria-label="メニュー"
+            className="relative flex-1 flex flex-col items-center py-2 gap-0.5 transition-colors"
+            style={{ color: '#9ca3af' }}
+          >
+            <Icon name="menu" size={22} />
+            <span className="text-[11px] font-medium whitespace-nowrap">メニュー</span>
+            {(newItems.length > 0 || (overdue?.length ?? 0) > 0) && (
+              <span className="absolute top-1.5 right-[28%] w-2.5 h-2.5 rounded-full border border-white" style={{ background: 'var(--accent-blue)' }} />
+            )}
+          </button>
         </nav>}
       </div>
 

@@ -233,7 +233,7 @@ export default function NotebookEditor({ id, visible, canEdit = true, onTitle, o
       style={{ WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
     >
       <header className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-gray-200 bg-white px-2 py-1.5 sm:px-3">
-        {onBack && <button type="button" onClick={onBack} className={BUTTON} aria-label="一覧に戻る" title="ノート一覧に戻る"><Icon name="back" size={16} /><span className="hidden sm:inline">戻る</span></button>}
+        {onBack && <button type="button" onClick={onBack} className={BUTTON} aria-label="一覧に戻る" title="ノート一覧に戻る"><Icon name="back" size={16} /><span>戻る</span></button>}
         <button type="button" onClick={() => setShowPages((v) => !v)} className={BUTTON} aria-label="ページ一覧"><Icon name="pages" size={16} /><span className="hidden sm:inline">ページ</span></button>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <button type="button" onClick={canEdit ? rename : undefined} className="min-w-0 truncate text-sm font-bold text-gray-800" title={ns.title}>{ns.title || '無題'}</button>
