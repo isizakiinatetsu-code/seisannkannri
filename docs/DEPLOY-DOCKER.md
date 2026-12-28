@@ -96,7 +96,9 @@ docker compose -f docker-compose.lan.yml --profile migrate run --rm migrate
 ```
 - 予定データ（deliveries / delivery_slips / daily_contacts）と伝票画像（約600MB）が常駐PCに入ります。
 - ログの「deliveries: N 件」が、Supabase の予定件数と一致すればOK。
-- このコマンドは**何度流しても重複しません**（既存はスキップ）。途中で止まったら、もう一度流せば続きから入ります。
+- 途中で止まったら、もう一度流せば続きから入ります（既存はスキップ）。
+- **自社サーバーを使い始めた後は使えません**（流しても、何もせずに止まります）。両方で別々に番号が付いていて、写真が別の予定に付いてしまうためです。
+  旧システムに残った写真は「9. 切り替え」の 4 で移します。
 - 移行が終わったら、`.env` の `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` は空にしてもかまいません。
 
 ### 6. 各端末からアクセス
@@ -160,6 +162,14 @@ docker run --rm -v (docker volume ls --format "{{.Name}}" | Select-String "slips
 3. **注意**: 自己ホスト版は、移行した時点の**データのコピー**を持ちます。Vercel(Supabase)版とは以後データが別々になります。
    二重入力を避けるため、**切替日を決めて、その日以降はどちらか一方だけに入力**してください。
    問題が無ければ Vercel と Supabase を停止します（Supabase を止めれば容量・通信量の課金リスクも無くなります）。
+4. **切り替えの時期に、旧システムのほうで荷下ろし写真を撮っていたとき**は、停止する前に自社サーバーへ移します。
+   ```bash
+   docker compose -f docker-compose.lan.yml exec app node scripts/import-old-photos.mjs
+   ```
+   - 移す写真の一覧が出ます。よければ `y` と Enter で移します。写真は、同じ予定（納入日・物件・品目・業者）に付きます。
+   - `.env` に `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` があればそれで読み、無ければ旧システムのログイン用パスワードをたずねます（画面に出さず、残しません）。
+   - 旧システムは読むだけです。自社側の今の予定・写真も変えません。何度流しても二重になりません。
+   - 後ろに `--all` を付けると納入伝票・発注書も、`--add-missing` を付けると自社側に無い予定も一緒に移します。
 
 > **バックアップの控え**: `.env` と `backups\` の中身（db.sql / slips.tgz）を、別の場所（別ドライブ・NAS等）にも定期的にコピーしておくと、常駐PCごと壊れても復旧できます。
 

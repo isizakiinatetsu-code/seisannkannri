@@ -17,7 +17,7 @@
 ## 今の構成
 - 社内の常駐PC（Windows＋Docker）で動かす。DB は Postgres、画像・資料もサーバー内に保存。
 - ログインは1人1アカウント（ID＋パスワード、管理者／編集／閲覧）。
-- Supabase と Vercel は使っていない（`scripts/migrate-from-supabase.mjs` は初回のデータ移行専用）。
+- Supabase と Vercel は使っていない（`scripts/migrate-from-supabase.mjs` は初回のデータ移行専用。切り替えの時期に旧システムで撮った写真は `scripts/import-old-photos.mjs` で移す）。
 - スプレッドシートとは双方向に同期する。シートへ書く処理は `lib/sheetQueue.ts` の順番待ちを通す。
 
 ## 注意

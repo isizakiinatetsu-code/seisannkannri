@@ -58,6 +58,7 @@ services:
   # 通常の up では起動しない（profiles: migrate）。移行時だけ次で実行:
   #   docker compose -f docker-compose.lan.yml --profile migrate run --rm migrate
   # ※ .env に SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY を入れておくこと。
+  # ※ 自社サーバーを使い始めた後は使わない。旧システムに残った写真は scripts/import-old-photos.mjs で移す。
   migrate:
     profiles: ["migrate"]
     image: node:22-alpine
