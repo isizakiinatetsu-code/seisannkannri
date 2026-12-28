@@ -3,13 +3,13 @@ import { getCurrentUser } from '@/lib/auth';
 import { getUserByLoginId, setPassword } from '@/lib/users';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import { MIN_PASSWORD_LEN } from '@/lib/authConfig';
+import { jsonOf } from '@/lib/apiError';
 
 export async function POST(req: NextRequest) {
   const me = await getCurrentUser(req);
   if (!me) return NextResponse.json({ error: 'ログインが必要です' }, { status: 401 });
 
-  const { currentPassword, newPassword } = await req
-    .json()
+  const { currentPassword, newPassword } = await jsonOf(req)
     .catch(() => ({ currentPassword: undefined, newPassword: undefined }));
 
   if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {

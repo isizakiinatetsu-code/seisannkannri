@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { normalizeName } from '@/lib/textNormalize';
+import Icon from '@/components/Icon';
+import SlipAnnotator from '@/components/SlipAnnotator';
 
 // 納入伝票ギャラリー。/api/slips から「納入伝票だけ・納入日の新しい順」を取得し、
 // 納入日ごとに見出しを付けてサムネイルを並べる。
@@ -20,6 +22,7 @@ interface SlipItem {
   specification: string | null;
   vendor: string;
   unload_location: string | null;
+  notes: string | null;
   status: string;
 }
 
@@ -47,9 +50,13 @@ const norm = (v: string | null | undefined) => normalizeName(v).toLowerCase();
 
 export default function SlipGallery({
   onOpenDelivery,
+  canEdit,
 }: {
   onOpenDelivery: (id: number) => void;
+  canEdit: boolean;
 }) {
+  // 書き込みエディタを開いている伝票ID
+  const [annotateId, setAnnotateId] = useState<number | null>(null);
   const [slips, setSlips] = useState<SlipItem[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -116,7 +123,7 @@ export default function SlipGallery({
       if (vendor && s.vendor !== vendor) return false;
       if (kw) {
         const hay = norm(
-          `${s.project_name} ${s.item} ${s.specification ?? ''} ${s.vendor} ${s.unload_location ?? ''}`,
+          `${s.project_name} ${s.item} ${s.specification ?? ''} ${s.vendor} ${s.unload_location ?? ''} ${s.notes ?? ''}`,
         );
         if (!hay.includes(kw)) return false;
       }
@@ -149,7 +156,7 @@ export default function SlipGallery({
     return (
       <div className="flex items-center justify-center flex-1 text-gray-400">
         <div className="text-center">
-          <div className="text-4xl mb-3 animate-pulse">🧾</div>
+          <div className="mb-3 flex justify-center text-gray-300 animate-pulse"><Icon name="receipt" size={40} /></div>
           <div className="text-sm">読み込み中...</div>
         </div>
       </div>
@@ -159,13 +166,13 @@ export default function SlipGallery({
   if (error) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center text-gray-400 gap-3">
-        <div className="text-4xl">⚠️</div>
+        <div className="flex justify-center text-gray-300"><Icon name="warning" size={36} /></div>
         <div className="text-sm">読み込みに失敗しました</div>
         <button
           onClick={load}
-          className="text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
+          className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
         >
-          🔄 再読み込み
+          <Icon name="refresh" size={13} /> 再読み込み
         </button>
       </div>
     );
@@ -174,7 +181,7 @@ export default function SlipGallery({
   if (total === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center text-gray-400 gap-2">
-        <div className="text-5xl">🧾</div>
+        <div className="flex justify-center text-gray-300"><Icon name="receipt" size={48} /></div>
         <div className="font-medium text-base">納入伝票はまだありません</div>
         <div className="text-xs">予定の詳細から伝票を添付すると、ここに並びます</div>
       </div>
@@ -192,10 +199,10 @@ export default function SlipGallery({
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="キーワード（物件・品目・業者など）"
+              placeholder="キーワード（物件・品目・業者・備考など）"
               className="w-full pl-8 pr-7 py-1.5 text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-200"
             />
-            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm">🔍</span>
+            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400"><Icon name="search" size={14} /></span>
             {keyword && (
               <button
                 onClick={() => setKeyword('')}
@@ -256,9 +263,9 @@ export default function SlipGallery({
           )}
           <button
             onClick={load}
-            className="ml-auto text-xs font-bold px-2.5 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
+            className="ml-auto inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
           >
-            🔄 更新
+            <Icon name="refresh" size={13} /> 更新
           </button>
         </div>
         <div className="mt-1.5 text-xs text-gray-500">
@@ -276,7 +283,7 @@ export default function SlipGallery({
       <div className="flex-1 overflow-y-auto min-h-0">
         {shown === 0 ? (
           <div className="flex flex-col items-center justify-center text-gray-400 gap-2 py-16">
-            <div className="text-4xl">🔍</div>
+            <div className="flex justify-center text-gray-300"><Icon name="search" size={36} /></div>
             <div className="text-sm">条件に合う伝票がありません</div>
             <button
               onClick={clearFilters}
@@ -302,17 +309,16 @@ export default function SlipGallery({
                       key={s.id}
                       className="border border-gray-200 rounded-xl overflow-hidden bg-white flex flex-col"
                     >
-                      {/* 画像 / PDF（タップで開く） */}
-                      <a
-                        href={s.slip_image_path}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block aspect-square bg-gray-50 relative"
-                        title="開く"
+                      {/* 画像 / PDF（タップでアプリ内に開く。新しいタブにしない＝戻れる） */}
+                      <button
+                        type="button"
+                        onClick={() => setAnnotateId(s.id)}
+                        className="block w-full aspect-square bg-gray-50 relative"
+                        title="開く・書き込み"
                       >
                         {isPdf(s.slip_image_path) ? (
                           <span className="absolute inset-0 flex flex-col items-center justify-center text-gray-500 gap-1">
-                            <span className="text-3xl">📄</span>
+                            <Icon name="document" size={28} />
                             <span className="text-[10px] font-medium">PDF（タップで開く）</span>
                           </span>
                         ) : (
@@ -324,7 +330,7 @@ export default function SlipGallery({
                             className="w-full h-full object-cover"
                           />
                         )}
-                      </a>
+                      </button>
 
                       {/* 情報＋詳細 */}
                       <div className="px-2 py-1.5 flex-1 flex flex-col gap-0.5">
@@ -335,12 +341,21 @@ export default function SlipGallery({
                           {s.item}
                           {s.specification ? `・${s.specification}` : ''}
                         </div>
-                        <button
-                          onClick={() => onOpenDelivery(s.delivery_id)}
-                          className="mt-1 text-[11px] font-bold text-blue-600 hover:underline text-left"
-                        >
-                          詳細を開く →
-                        </button>
+                        <div className="mt-1 flex items-center gap-2 flex-wrap">
+                          <button
+                            onClick={() => setAnnotateId(s.id)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline"
+                            title="伝票に手書きで書き込み・チェック"
+                          >
+                            <Icon name="edit" size={13} /> 書き込み
+                          </button>
+                          <button
+                            onClick={() => onOpenDelivery(s.delivery_id)}
+                            className="text-[11px] font-bold text-blue-600 hover:underline"
+                          >
+                            詳細 →
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -350,6 +365,10 @@ export default function SlipGallery({
           </div>
         )}
       </div>
+
+      {annotateId != null && (
+        <SlipAnnotator slipId={annotateId} canEdit={canEdit} onClose={() => setAnnotateId(null)} />
+      )}
     </div>
   );
 }

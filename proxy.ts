@@ -10,6 +10,8 @@ export async function proxy(req: NextRequest) {
     pathname.startsWith('/setup') ||
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/api/invite') ||
+    pathname.startsWith('/api/cron') ||
+    pathname.startsWith('/api/cert') ||
     pathname.startsWith('/_next') ||
     pathname.startsWith('/favicon')
   ) {
@@ -32,8 +34,10 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // 静的アセット（画像・アイコン・manifest・テンプレート等）は認証対象外にする。
+  // 静的アセット（ロゴ・アイコン・manifest・テンプレート等）は認証対象外にする。
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|manifest.json|robots.txt|.*\\.(?:png|jpg|jpeg|gif|svg|ico|webp|xlsx|webmanifest)$).*)',
+    // 伝票の写真・資料は、拡張子が画像でもログインが必要
+    '/slips/:path*',
   ],
 };

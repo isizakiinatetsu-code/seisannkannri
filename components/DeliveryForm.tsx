@@ -2,12 +2,15 @@
 import { useState } from 'react';
 import { Delivery } from '@/lib/types';
 import { ITEM_CATEGORIES, UNLOADER_NAMES } from '@/lib/constants';
-import { normalizeUnloadLocation } from '@/lib/textNormalize';
+import { normalizeName, normalizeUnloadLocation } from '@/lib/textNormalize';
+import Icon from '@/components/Icon';
 
 const TIME_OPTIONS = [
   '午前中', '午後', '9:00', '10:00', '11:00', '12:00',
   '13:00', '14:00', '15:00', '16:00', '17:00',
 ];
+
+const NEW_VENDOR = '__new_vendor__'; // 業者名と重ならない値
 
 // 今日の日付を「ローカル時刻」で YYYY-MM-DD にする。
 // new Date().toISOString() はUTC変換のため、日本の朝(0〜9時)は前日になってしまう。
@@ -38,7 +41,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
     project_name: initial?.project_name ?? '',
     item: initial?.item ?? '',
     specification: initial?.specification ?? '',
-    vendor: initial?.vendor ?? '',
+    vendor: normalizeName(initial?.vendor), // 選択肢と同じ表記にそろえる
     is_postal: (initial?.notes?.startsWith('[配送]') || initial?.notes?.startsWith('[郵送]')) ?? false,
     unload_location: normalizeUnloadLocation(initial?.unload_location) || '',
     storage_location: initial?.storage_location ?? '',
@@ -51,6 +54,9 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
 
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm(f => ({ ...f, [key]: e.target.value }));
+
+  // 一覧に無い業者名を手で入力するモード
+  const [newVendor, setNewVendor] = useState(false);
 
   const setPostal = (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm(f => ({ ...f, is_postal: e.target.checked }));
@@ -112,17 +118,18 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
       <div className="absolute inset-0 bg-black/50" onClick={onCancel} />
       <div className="relative bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-lg animate-slide-up max-h-[95vh] md:max-h-[90vh] flex flex-col md:shadow-2xl">
         <div className="flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl">
-          <h2 className="font-bold text-gray-800 text-lg">
-            {initial?.id ? '✏️ 予定を編集' : '➕ 納入予定を追加'}
+          <h2 className="font-bold text-gray-800 text-lg inline-flex items-center gap-2">
+            <Icon name={initial?.id ? 'edit' : 'plus'} size={18} />
+            {initial?.id ? '予定を編集' : '納入予定を追加'}
           </h2>
           <button onClick={onCancel} className="text-gray-400 hover:text-gray-600 w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-xl font-bold">×</button>
         </div>
 
         <form onSubmit={handleSubmit} className="overflow-y-auto p-4 space-y-3 flex-1">
           {/* 追加者を最上部に・目立たせる（誰が登録したかを最初に選んでもらう） */}
-          <div className="rounded-xl border-2 p-3" style={{ borderColor: '#93c5fd', background: '#eff6ff' }}>
-            <label className="block text-sm font-bold mb-1" style={{ color: '#1e40af' }}>
-              👤 追加者（あなたの部署を選択）
+          <div className="rounded-lg border-2 p-3" style={{ borderColor: '#93c5fd', background: '#eff6ff' }}>
+            <label className="flex items-center gap-1.5 text-sm font-bold mb-1" style={{ color: '#1e40af' }}>
+              <Icon name="user" size={15} /> 追加者（あなたの部署を選択）
             </label>
             <p className="text-xs text-gray-600 mb-2">誰が登録したかを記録します（任意）。</p>
             <select value={form.created_by} onChange={set('created_by')} className="input" style={{ background: '#fff', fontWeight: 700 }}>
@@ -140,6 +147,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
             <select value={form.delivery_time} onChange={set('delivery_time')} className="input">
               <option value="">未定</option>
               {TIME_OPTIONS.map(t => <option key={t} value={t}>{t}</option>)}
+              <UnlistedOption value={form.delivery_time} list={TIME_OPTIONS} />
             </select>
           </FormRow>
 
@@ -156,6 +164,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
               {ITEM_CATEGORIES.map(c => (
                 <option key={c} value={c}>{c}</option>
               ))}
+              <UnlistedOption value={form.item} list={ITEM_CATEGORIES} />
             </select>
           </FormRow>
 
@@ -164,11 +173,28 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
           </FormRow>
 
           <FormRow label="　 業者名">
-            <select value={form.vendor} onChange={set('vendor')} className="input">
-              <option value="">業者名を選択...</option>
-              {vendors.map(v => <option key={v} value={v}>{v}</option>)}
-              <option value="その他">その他</option>
-            </select>
+            {newVendor ? (
+              <div className="flex gap-2">
+                <input type="text" autoFocus value={form.vendor} onChange={set('vendor')} placeholder="新しい業者名を入力" aria-label="新しい業者名" className="input" />
+                <button type="button" onClick={() => setNewVendor(false)} className="flex-shrink-0 px-3 rounded-lg border border-gray-300 text-sm text-gray-700 whitespace-nowrap">一覧から選ぶ</button>
+              </div>
+            ) : (
+              <select
+                value={form.vendor}
+                onChange={e => {
+                  if (e.target.value !== NEW_VENDOR) { set('vendor')(e); return; }
+                  setForm(f => ({ ...f, vendor: '' }));
+                  setNewVendor(true);
+                }}
+                className="input"
+              >
+                <option value="">業者名を選択...</option>
+                <option value={NEW_VENDOR}>＋ 新しい業者名を入力</option>
+                {vendors.filter(v => v !== 'その他').map(v => <option key={v} value={v}>{v}</option>)}
+                <UnlistedOption value={form.vendor} list={[...vendors, 'その他']} />
+                <option value="その他">その他</option>
+              </select>
+            )}
           </FormRow>
 
           <div className="flex items-center gap-3 py-2">
@@ -185,10 +211,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
               {unloadLocations.map(l => (
                 <option key={l} value={l}>{l}</option>
               ))}
-              {/* 旧表記など一覧に無い現在値も選択状態を保てるように表示 */}
-              {form.unload_location && form.unload_location !== 'その他' && !unloadLocations.includes(form.unload_location) && (
-                <option value={form.unload_location}>{form.unload_location}</option>
-              )}
+              <UnlistedOption value={form.unload_location} list={[...unloadLocations, 'その他']} />
               <option value="その他">その他</option>
             </select>
           </FormRow>
@@ -197,6 +220,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
             <select value={form.unloaded_by} onChange={set('unloaded_by')} className="input">
               <option value="">（未設定）</option>
               {UNLOADER_NAMES.map(n => <option key={n} value={n}>{n}</option>)}
+              <UnlistedOption value={form.unloaded_by} list={UNLOADER_NAMES} />
             </select>
           </FormRow>
 
@@ -215,7 +239,7 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
               <div className="space-y-2">
                 {orderFiles.map((f, i) => (
                   <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-blue-100 bg-blue-50/40 text-sm">
-                    <span>📄</span>
+                    <Icon name="document" size={16} className="flex-shrink-0 text-gray-500" />
                     <span className="flex-1 truncate text-gray-700">{f.name}</span>
                     <button type="button" onClick={() => setOrderFiles(prev => prev.filter((_, k) => k !== i))}
                       className="text-gray-400 hover:text-red-500 text-lg leading-none px-1" title="外す">×</button>
@@ -225,9 +249,9 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
                   onDragOver={e => { e.preventDefault(); setOrderDragOver(true); }}
                   onDragLeave={() => setOrderDragOver(false)}
                   onDrop={dropOrderFiles}
-                  className={`border-2 border-dashed rounded-lg p-3 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${orderDragOver ? 'border-blue-500 bg-blue-50' : 'border-blue-300 hover:border-blue-500'}`}
+                  className={`border-2 border-dashed rounded-lg p-3 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${orderDragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-400'}`}
                 >
-                  <span>{orderDragOver ? '📥' : '📎'}</span>
+                  <Icon name={orderDragOver ? 'download' : 'paperclip'} size={20} className="text-gray-400" />
                   <span className="text-sm text-blue-900/80">{orderDragOver ? 'ここにドロップ' : orderFiles.length ? '発注書を追加 (PDF)' : '発注書を添付 (PDF・任意)'}</span>
                   <span className="text-xs text-blue-900/50">タップで選択、またはPDFをここにドラッグ＆ドロップ</span>
                   <input type="file" accept=".pdf,application/pdf" multiple className="hidden" onChange={pickOrderFiles} />
@@ -238,14 +262,14 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
         </form>
 
         <div className="p-4 border-t flex gap-2 sticky bottom-0 bg-white">
-          <button type="button" onClick={onCancel} className="flex-1 py-3 rounded-xl border border-gray-300 text-gray-700 font-bold">
+          <button type="button" onClick={onCancel} className="flex-1 py-3 rounded-lg border border-gray-300 text-gray-700 font-bold">
             キャンセル
           </button>
           <button
             type="submit"
             onClick={handleSubmit}
             disabled={saving}
-            className="flex-1 py-3 rounded-xl text-white font-bold disabled:opacity-60"
+            className="flex-1 py-3 rounded-lg text-white font-bold disabled:opacity-60"
             style={{ background: '#0d2c66' }}
           >
             {saving ? '保存中…' : initial?.id ? '更新する' : '登録する'}
@@ -274,19 +298,24 @@ export default function DeliveryForm({ initial, defaultDate, onSave, onCancel, o
         .input {
           width: 100%;
           padding: 8px 12px;
-          border: 1px solid #d1d5db;
+          border: 1px solid #e5e7eb;
           border-radius: 8px;
           font-size: 14px;
           outline: none;
           transition: border-color 0.15s;
         }
         .input:focus {
-          border-color: #2f8fcf;
-          box-shadow: 0 0 0 2px rgba(59, 111, 212, 0.15);
+          border-color: #2563eb;
+          box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
         }
       `}</style>
     </div>
   );
+}
+
+// 旧表記など、一覧に無い現在の値も選択肢に出す（無いと空欄に見え、登録済みの内容が分からなくなる）
+function UnlistedOption({ value, list }: { value: string; list: readonly string[] }) {
+  return value && !list.includes(value) ? <option value={value}>{value}</option> : null;
 }
 
 function FormRow({ label, children }: { label: string; children: React.ReactNode }) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
+import { fail } from '@/lib/apiError';
 
 // 追加された予定を返す。
 // - since 指定あり: その時刻より後に追加された分だけ（新着バナーの件数用・作成日時の新しい順）
@@ -51,7 +52,6 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: 'Database error' }, { status: 500 });
+    return fail(e);
   }
 }

@@ -48,7 +48,7 @@ function getClient(): { sheets: Sheets; spreadsheetId: string } | null {
     credentials,
     scopes: ['https://www.googleapis.com/auth/spreadsheets'], // 読み書き
   });
-  return { sheets: google.sheets({ version: 'v4', auth }), spreadsheetId };
+  return { sheets: google.sheets({ version: 'v4', auth, timeout: 60_000 }), spreadsheetId };
 }
 
 // サービスアカウントのメールアドレス（共有設定で編集者に追加してもらうため）
@@ -79,30 +79,34 @@ export function yearOf(dateStr: string | null | undefined): string {
 
 // 日付を "YYYY-MM-DD" に正規化（Googleシリアル値/文字列どちらも解釈）
 // yearHint: 年タブ("2026"等)から読むときはその年。年が書かれていない「1/15」などに使う。
-function normalizeDate(raw: unknown, yearHint?: string): string {
+// ありえない日付（2/30 など）は空。DBの日付型で拒否されて、同期全体が失敗するのを防ぐ。
+function ymd(y: string, m: string, d: string): string {
+  const s = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  const t = new Date(`${s}T00:00:00Z`);
+  return !isNaN(t.getTime()) && t.toISOString().slice(0, 10) === s ? s : '';
+}
+export function normalizeDate(raw: unknown, yearHint?: string): string {
   if (typeof raw === 'number') {
     const ms = Date.UTC(1899, 11, 30) + raw * 86400000;
     const d = new Date(ms);
-    if (isNaN(d.getTime())) return '';
+    // 日付と読めない大きな数（20260709 など）は読めない日付として扱う
+    if (isNaN(d.getTime()) || d.getUTCFullYear() > 9999) return '';
     return d.toISOString().slice(0, 10);
   }
   // 全角数字・全角記号（２０２６／７／９ 等）は半角にそろえてから解釈する
   const s = String(raw ?? '').normalize('NFKC').trim();
   if (!s) return '';
-  // 「2026年7月9日」形式
-  const ymdJa = s.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?/);
-  if (ymdJa) return `${ymdJa[1]}-${ymdJa[2].padStart(2, '0')}-${ymdJa[3].padStart(2, '0')}`;
+  // 「2026年7月9日」「2026/7/9」「2026-07-09」形式
+  const full = s.match(/^(\d{4})\s*[年/.\-]\s*(\d{1,2})\s*[月/.\-]\s*(\d{1,2})(?!\d)/);
+  if (full) return ymd(full[1], full[2], full[3]);
   // 「7/27」「7月27日」など“年が無い”表記は、JSが 2001年 と誤解釈してしまう。
   // 年タブなら そのタブの年、それ以外は当年を補って解釈する。
   if (!/\d{4}/.test(s)) {
     const md = s.match(/(\d{1,2})\s*[/.\-月]\s*(\d{1,2})/);
     if (md) {
       const y = yearHint && /^\d{4}$/.test(yearHint) ? yearHint : String(new Date().getFullYear());
-      // 月・日として有り得ない値（「26/7/9」の 26 など）は読めない日付として扱う
-      if (Number(md[1]) < 1 || Number(md[1]) > 12 || Number(md[2]) < 1 || Number(md[2]) > 31) return '';
-      const mo = String(Number(md[1])).padStart(2, '0');
-      const da = String(Number(md[2])).padStart(2, '0');
-      return `${y}-${mo}-${da}`;
+      // 月・日として有り得ない値（「26/7/9」の 26 など）は、ymd が読めない日付として扱う
+      return ymd(y, md[1], md[2]);
     }
   }
   const d = new Date(s);
@@ -183,18 +187,26 @@ async function ensureYearTab(sheets: Sheets, spreadsheetId: string, all: SheetIn
   return info;
 }
 
+// 文字として書く。先頭に ' を付けないと、「3/8」が日付に、「=…」が計算式に変わり、次の同期でアプリの内容まで書き換わる。
+// ' は画面には出ず、読み出しても付いてこない。
+export const asText = (v: string | null | undefined): string => {
+  const s = v ?? '';
+  return /^[\s'=+\-@.,(¥￥$\d０-９]|^(true|false)$|^[a-z]{3,9}\.?[\s-]*\d/i.test(s) ? `'${s}` : s;
+};
+const asTime = (v: string | null | undefined): string => (/^\d{1,2}:\d{2}$/.test(v ?? '') ? v! : asText(v));
+
 // 年タブ用の1行（固定レイアウト）を組み立てる
 function buildCanonicalRow(no: string, f: SheetRowFields, del = ''): string[] {
   const row = new Array(CANONICAL_WIDTH).fill('');
   row[H.NO] = no;
   row[H.DATE] = normalizeDate(f.delivery_date);
-  row[H.TIME] = f.delivery_time ?? '';
-  row[H.PROJECT] = f.project_name ?? '';
-  row[H.ITEM] = f.item ?? '';
-  row[H.SPEC] = f.specification ?? '';
-  row[H.VENDOR] = f.vendor ?? '';
-  row[H.UNLOAD] = f.unload_location ?? '';
-  row[H.NOTES] = f.notes ?? '';
+  row[H.TIME] = asTime(f.delivery_time);
+  row[H.PROJECT] = asText(f.project_name);
+  row[H.ITEM] = asText(f.item);
+  row[H.SPEC] = asText(f.specification);
+  row[H.VENDOR] = asText(f.vendor);
+  row[H.UNLOAD] = asText(f.unload_location);
+  row[H.NOTES] = asText(f.notes);
   row[H.DEL] = del;
   return row;
 }
@@ -285,13 +297,13 @@ export async function pushDeliveryToSheetByNo(sheetNo: string | null | undefined
       };
       const updates = [
         set(['納入予定日'], normalizeDate(f.delivery_date)),
-        set(['納入予定時刻'], f.delivery_time),
-        set(['物件名'], f.project_name),
-        set(['品目'], f.item),
-        set(['内容・規格'], f.specification),
-        set(['業者名'], f.vendor),
-        set(['降し場所'], f.unload_location),
-        set(['備考'], f.notes),
+        set(['納入予定時刻'], asTime(f.delivery_time)),
+        set(['物件名'], asText(f.project_name)),
+        set(['品目'], asText(f.item)),
+        set(['内容・規格'], asText(f.specification)),
+        set(['業者名'], asText(f.vendor)),
+        set(['降し場所'], asText(f.unload_location)),
+        set(['備考'], asText(f.notes)),
       ].filter(Boolean) as { range: string; values: string[][] }[];
       if (updates.length > 0) {
         await sheets.spreadsheets.values.batchUpdate({

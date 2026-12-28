@@ -2,8 +2,10 @@
 # 証明書は Let's Encrypt から自動取得・自動更新される（手作業不要）。
 {$DOMAIN} {
 	encode zstd gzip
+	# IFC(3Dモデル)はアプリ側で最大300MBまで許可しているため、入口でそれ以上を通す。
+	# （小さすぎるとアップロード本体が途中で切られ req.formData() が解析エラーになる）
 	request_body {
-		max_size 25MB
+		max_size 350MB
 	}
 	reverse_proxy app:3000 {
 		flush_interval -1

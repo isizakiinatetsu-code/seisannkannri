@@ -1,6 +1,7 @@
 'use client';
-import { Suspense, useState } from 'react';
+import { Suspense, useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { generatePassword } from '@/lib/passwordGen';
 
 const MIN_LEN = 8;
 
@@ -17,19 +18,48 @@ function SetupForm() {
   const searchParams = useSearchParams();
   const token = searchParams.get('token') || '';
   const [pw, setPw] = useState('');
-  const [pw2, setPw2] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [generated, setGenerated] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [loginId, setLoginId] = useState('');
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    fetch(`/api/invite/info?token=${encodeURIComponent(token)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d && typeof d.loginId === 'string') setLoginId(d.loginId);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  function handleGenerate() {
+    const p = generatePassword();
+    setPw(p);
+    setGenerated(p);
+    setCopied(false);
+    setError('');
+  }
+
+  async function copyGenerated() {
+    try {
+      await navigator.clipboard.writeText(generated);
+      setCopied(true);
+    } catch {
+      /* コピー不可でも画面表示から控えられる */
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     if (pw.length < MIN_LEN) {
       setError(`パスワードは${MIN_LEN}文字以上にしてください`);
-      return;
-    }
-    if (pw !== pw2) {
-      setError('パスワードが一致しません');
       return;
     }
     setLoading(true);
@@ -71,6 +101,23 @@ function SetupForm() {
           </p>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
+            {loginId && (
+              <div
+                style={{
+                  background: 'var(--card, rgba(0,0,0,0.04))',
+                  border: '1px solid var(--line, rgba(0,0,0,0.15))',
+                  borderRadius: 8,
+                  padding: 10,
+                }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--t3)', marginBottom: 2 }}>
+                  あなたのログインID（ログイン時に使います。控えてください）
+                </div>
+                <code style={{ fontSize: 16, fontWeight: 700, color: 'var(--t1)', wordBreak: 'break-all' }}>
+                  {loginId}
+                </code>
+              </div>
+            )}
             <input
               type="password"
               autoComplete="new-password"
@@ -80,20 +127,52 @@ function SetupForm() {
               autoFocus
               className="field"
             />
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={pw2}
-              onChange={(e) => setPw2(e.target.value)}
-              placeholder="確認のためもう一度"
-              className="field"
-            />
+            <button
+              type="button"
+              onClick={handleGenerate}
+              className="w-full"
+              style={{
+                border: '1px solid var(--line, rgba(0,0,0,0.15))',
+                borderRadius: 8,
+                padding: '8px 0',
+                fontSize: 13,
+                color: 'var(--t2)',
+              }}
+            >
+              🎲 強力なパスワードを生成
+            </button>
+            {generated && (
+              <div
+                style={{
+                  background: 'var(--card, rgba(0,0,0,0.04))',
+                  border: '1px solid var(--line, rgba(0,0,0,0.15))',
+                  borderRadius: 8,
+                  padding: 10,
+                }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--t3)', marginBottom: 4 }}>
+                  生成したパスワード（控えてから設定してください）
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <code style={{ flex: 1, wordBreak: 'break-all', fontSize: 14, color: 'var(--t1)' }}>
+                    {generated}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={copyGenerated}
+                    style={{ fontSize: 12, color: 'var(--accent, #2563eb)', whiteSpace: 'nowrap' }}
+                  >
+                    {copied ? 'コピー済み' : 'コピー'}
+                  </button>
+                </div>
+              </div>
+            )}
             {error && (
               <p className="text-sm" style={{ color: 'var(--late-tx)' }}>
                 {error}
               </p>
             )}
-            <button type="submit" disabled={loading || !pw || !pw2} className="btn-primary">
+            <button type="submit" disabled={loading || !pw} className="btn-primary">
               {loading ? '設定中...' : 'パスワードを設定してログイン'}
             </button>
           </form>

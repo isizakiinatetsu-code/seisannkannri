@@ -96,7 +96,7 @@ export default function SlipCompressPage() {
       <h1 style={{ fontSize: 20, fontWeight: 800, color: '#0d2c66' }}>伝票画像の一括圧縮（容量削減）</h1>
       <p style={{ fontSize: 13, color: '#475569', lineHeight: 1.7 }}>
         既存の伝票画像を<b>1枚も削除せず</b>、その場で軽い画像に置き換えます（表示・URLは変わりません）。
-        Supabase Storage の空き容量を確保するためのツールです。まず<b>10枚でお試し</b>→問題なければ<b>全部</b>を実行してください。
+        サーバーの空き容量を確保するためのツールです。まず<b>10枚でお試し</b>→問題なければ<b>全部</b>を実行してください。
       </p>
 
       {loadError && <p style={{ color: '#dc2626' }}>一覧の取得に失敗：{loadError}（編集権限でログインしているか確認してください）</p>}
@@ -139,7 +139,7 @@ export default function SlipCompressPage() {
 
       <p style={{ marginTop: 18, fontSize: 12, color: '#94a3b8', lineHeight: 1.7 }}>
         ※ ブラウザで縮小し、サーバー経由で同じ場所へ入れ直します。処理中はこのタブを開いたままにしてください。
-        伝票はGoogle Driveにもバックアップがあります。終わったら Supabase の Storage 使用量が下がっているか確認してください。
+        伝票はGoogle Driveにもバックアップがあります。
       </p>
     </div>
   );

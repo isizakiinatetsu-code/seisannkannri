@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>納入管理システム — 全画面刷新モック</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#0d2c66; --navy-hi:#1f4a9c;
+    --accent:#2563eb; --accent-weak:#eff4ff;
+    --bg:#f3f4f6; --surface:#ffffff; --line:#e5e7eb; --line-2:#eef0f3;
+    --t1:#111827; --t2:#5b6472; --t3:#9aa1ad;
+    --ok-bg:#ecfdf5; --ok-tx:#047857;
+    --warn-bg:#fff7ed; --warn-tx:#9a3412;
+    --late-bg:#fef2f2; --late-tx:#b91c1c; --late-br:#fecaca;
+    --cat-katagata:#dc2626; --cat-ichiji:#ea7a1b; --cat-kozai:#16a34a; --cat-brace:#2563eb; --cat-bolt:#7c3aed;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Noto Sans JP",system-ui,sans-serif;color:var(--t1);background:var(--bg);font-size:13px;line-height:1.5}
+  svg{display:block}
+  .icn{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  /* screen switcher */
+  .switch{position:sticky;top:0;z-index:50;background:#fff;border-bottom:1px solid var(--line);display:flex;gap:4px;padding:8px 12px;align-items:center}
+  .switch b{font-size:12px;color:var(--t2);margin-right:6px}
+  .switch button{border:1px solid var(--line);background:#fff;border-radius:7px;padding:6px 14px;font-family:inherit;font-size:12.5px;color:var(--t2);cursor:pointer}
+  .switch button.on{background:var(--navy);color:#fff;border-color:var(--navy);font-weight:500}
+  .screen{display:none}
+  .screen.on{display:block}
+
+  .app{display:grid;grid-template-columns:232px 1fr;grid-template-rows:48px 1fr;height:calc(100vh - 45px)}
+  .topbar{grid-column:1/3;background:var(--navy);color:#fff;display:flex;align-items:center;gap:10px;padding:0 16px}
+  .topbar .brandmark{width:24px;height:24px;border-radius:6px;background:#ffffff22;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px}
+  .topbar h1{font-size:14px;font-weight:500;letter-spacing:.02em}
+  .topbar .spacer{flex:1}
+  .topbar .me{display:flex;align-items:center;gap:8px;font-size:12px;color:#cdd7ea}
+  .topbar .me b{color:#fff;font-weight:500}
+  /* sidebar */
+  .side{background:var(--navy);color:#c7d2e6;display:flex;flex-direction:column;padding:12px 10px;gap:1px;overflow:auto}
+  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 12px}
+  .logo .mk{width:32px;height:32px;border-radius:8px;background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center;font-weight:700}
+  .logo .nm{font-size:12px;font-weight:700;color:#fff;line-height:1.3}
+  .logo .nm span{display:block;font-size:9px;font-weight:400;color:#9fb0cf;letter-spacing:.1em}
+  .navlab{font-size:10px;letter-spacing:.14em;color:#7f93b8;padding:12px 10px 4px}
+  .nav{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:8px;color:#c7d2e6;cursor:pointer;font-size:13px;position:relative}
+  .nav:hover{background:#ffffff14}
+  .nav.active{background:#ffffff1f;color:#fff;font-weight:500}
+  .nav.active::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;background:#8fb4ff}
+  .nav .ct{margin-left:auto;background:var(--late-tx);color:#fff;border-radius:10px;font-size:11px;padding:0 7px;line-height:18px}
+  .nav .pill{margin-left:auto;background:#ffffff26;color:#fff;border-radius:6px;font-size:11px;padding:1px 8px}
+  .cta{margin:10px 0 2px;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:11px;font-size:13px;font-weight:500;font-family:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+  .cta:hover{background:#1d4ed8}
+  .side .foot{margin-top:auto;padding:12px 10px 2px;border-top:1px solid #ffffff1f;color:#8ea3c6;font-size:11px;display:flex;justify-content:space-between}
+  .main{overflow:auto;padding:18px 22px 40px}
+
+  /* toolbar */
+  .bar{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+  .seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{border:0;background:transparent;font-family:inherit;font-size:13px;padding:7px 16px;cursor:pointer;color:var(--t2)}
+  .seg button.on{background:var(--navy);color:#fff;font-weight:500}
+  .date{font-size:15px;font-weight:700}
+  .navbtn{width:30px;height:30px;border:1px solid var(--line);background:var(--surface);border-radius:8px;cursor:pointer;color:var(--t2);display:flex;align-items:center;justify-content:center}
+  .today{height:30px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:0 12px;cursor:pointer;font-family:inherit;font-size:12px;color:var(--t1)}
+  .bar .spacer{flex:1}
+  .select,.ghost{height:32px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:0 12px;font-family:inherit;font-size:12px;color:var(--t1);display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+  .legend{display:flex;flex-wrap:wrap;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin-bottom:14px}
+  .lg{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--t2)}
+  .lg i{width:9px;height:9px;border-radius:2px;display:inline-block}
+
+  /* month calendar */
+  .cal{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .cal .dow{display:grid;grid-template-columns:repeat(7,1fr);background:var(--line-2)}
+  .cal .dow div{padding:7px 10px;font-size:11px;color:var(--t2);text-align:left;border-right:1px solid var(--line)}
+  .cal .dow div:last-child{border-right:0}
+  .cal .grid{display:grid;grid-template-columns:repeat(7,1fr)}
+  .cell{min-height:104px;border-right:1px solid var(--line);border-top:1px solid var(--line);padding:5px 6px;position:relative}
+  .cell:nth-child(7n){border-right:0}
+  .cell .dn{font-size:11.5px;color:var(--t2);font-variant-numeric:tabular-nums}
+  .cell.off{background:#fafbfc}
+  .cell.today{background:var(--accent-weak)}
+  .cell.today .dn{color:var(--accent);font-weight:700}
+  .chip{display:flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;padding:2px 6px;border-radius:5px;background:#fafafa;border-left:3px solid var(--cat-katagata);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chip.done{opacity:.55;text-decoration:line-through}
+  .chip.late{border-left-color:var(--late-tx);background:var(--late-bg)}
+  .chip .nm{overflow:hidden;text-overflow:ellipsis}
+  .more{font-size:10.5px;color:var(--accent);margin-top:3px}
+
+  /* search / list */
+  .filters{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+  .fld label{font-size:11px;color:var(--t2);display:block;margin-bottom:3px}
+  .fld input,.fld select{width:100%;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px;font-family:inherit;font-size:12.5px;color:var(--t1);background:#fff}
+  .fld input:focus,.fld select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px #2563eb22}
+  .resbar{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .resbar .n{font-size:12px;color:var(--t2)}
+  .resbar .n b{color:var(--t1);font-size:14px}
+  .tbl{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  thead tr{background:var(--line-2);color:var(--t2);text-align:left}
+  th{padding:9px 12px;font-weight:500}
+  td{padding:10px 12px;border-top:1px solid var(--line);color:var(--t1)}
+  tr:hover td{background:#fafbfc}
+  .cat{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--t2)}
+  .cat i{width:8px;height:8px;border-radius:50%;background:var(--cat-katagata)}
+  .badge{font-size:11px;font-weight:500;padding:3px 9px;border-radius:999px;white-space:nowrap}
+  .b-ok{background:var(--ok-bg);color:var(--ok-tx)}
+  .b-warn{background:var(--warn-bg);color:var(--warn-tx)}
+  .b-late{background:var(--late-bg);color:var(--late-tx);border:1px solid var(--late-br)}
+
+  /* detail modal */
+  .stage{background:#5b647255;min-height:calc(100vh - 45px);display:flex;align-items:flex-start;justify-content:center;padding:32px 16px}
+  .modal{background:var(--surface);border-radius:12px;width:560px;max-width:100%;box-shadow:0 20px 50px #0d2c6633;overflow:hidden}
+  .mhead{background:var(--navy);color:#fff;padding:14px 18px;display:flex;align-items:center;justify-content:between;gap:10px}
+  .mhead .ttl{font-size:15px;font-weight:700}
+  .mhead .sub{font-size:11.5px;color:#aebfe0;margin-top:2px}
+  .mhead .x{margin-left:auto;color:#cdd7ea;cursor:pointer}
+  .mbody{padding:16px 18px}
+  .rowf{display:flex;gap:14px;padding:9px 0;border-bottom:1px solid var(--line-2)}
+  .rowf .k{width:84px;font-size:11.5px;color:var(--t2);flex-shrink:0}
+  .rowf .v{font-size:13px;color:var(--t1)}
+  .mstatus{display:flex;align-items:center;gap:8px;margin:14px 0}
+  .thumb{width:72px;height:72px;border-radius:8px;border:1px solid var(--line);background:#f1f5f9 center/cover;display:flex;align-items:center;justify-content:center;color:var(--t3)}
+  .mfoot{display:flex;gap:8px;padding:14px 18px;border-top:1px solid var(--line);background:#fcfcfd}
+  .btn{height:38px;border-radius:8px;padding:0 16px;font-family:inherit;font-size:13px;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--t1);display:inline-flex;align-items:center;gap:7px}
+  .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:500}
+  .btn.ok{background:var(--ok-tx);color:#fff;border-color:var(--ok-tx);font-weight:500}
+  .btn.danger{color:var(--late-tx);border-color:var(--late-br);margin-left:auto}
+</style>
+</head>
+<body>
+
+<div class="switch">
+  <b>画面：</b>
+  <button class="on" onclick="show('cal',this)">月カレンダー</button>
+  <button onclick="show('search',this)">検索・一覧</button>
+  <button onclick="show('modal',this)">予定の詳細</button>
+</div>
+
+<!-- ============ shared shell builder via each screen ============ -->
+<section class="screen on" id="cal">
+  <div class="app">
+    <header class="topbar">
+      <div class="brandmark">納</div><h1>納入管理システム</h1>
+      <div class="spacer"></div>
+      <div class="me"><span>荷下ろし者</span><b>杉本 ／ 岡田</b></div>
+    </header>
+    <aside class="side" id="side-cal"></aside>
+    <main class="main">
+      <div class="bar">
+        <div class="seg"><button class="on">月</button><button>週</button><button>日</button></div>
+        <button class="navbtn">‹</button>
+        <div class="date">2026年12月</div>
+        <button class="navbtn">›</button>
+        <button class="today">今日</button>
+      </div>
+      <div class="legend">
+        <span class="lg"><i style="background:var(--cat-katagata)"></i>型板</span>
+        <span class="lg"><i style="background:var(--cat-ichiji)"></i>一次加工品</span>
+        <span class="lg"><i style="background:var(--cat-kozai)"></i>鋼材</span>
+        <span class="lg"><i style="background:var(--cat-brace)"></i>ブレース</span>
+        <span class="lg"><i style="background:var(--cat-bolt)"></i>ボルト</span>
+      </div>
+      <div class="cal">
+        <div class="dow"><div>月</div><div>火</div><div>水</div><div>木</div><div>金</div><div>土</div><div>日</div></div>
+        <div class="grid" id="calgrid"></div>
+      </div>
+    </main>
+  </div>
+</section>
+
+<section class="screen" id="search">
+  <div class="app">
+    <header class="topbar">
+      <div class="brandmark">納</div><h1>納入管理システム</h1>
+      <div class="spacer"></div>
+      <div class="me"><span>荷下ろし者</span><b>杉本 ／ 岡田</b></div>
+    </header>
+    <aside class="side" id="side-search"></aside>
+    <main class="main">
+      <div class="filters">
+        <div class="fld"><label>キーワード</label><input placeholder="物件・品目・業者…"></div>
+        <div class="fld"><label>物件名</label><select><option>すべて</option><option>GRAND HOSTEL</option></select></div>
+        <div class="fld"><label>業者</label><select><option>すべて</option><option>三重鋼業様</option></select></div>
+        <div class="fld"><label>状態</label><select><option>すべて</option><option>未納入</option><option>納入済み</option></select></div>
+        <div class="fld"><label>納入日(から)</label><input type="date"></div>
+        <div class="fld"><label>納入日(まで)</label><input type="date"></div>
+      </div>
+      <div class="resbar"><div class="n"><b>24</b> 件</div><div class="spacer" style="flex:1"></div><span class="ghost">⤓ Excel / CSV</span></div>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>納入日</th><th>物件</th><th>品目</th><th>区分</th><th>業者</th><th>状態</th></tr></thead>
+          <tbody>
+            <tr><td>12/04(金)</td><td>GRAND HOSTEL</td><td>丸環下地型板</td><td><span class="cat"><i></i>型板</span></td><td>三重鋼業様</td><td><span class="badge b-ok">納入済み</span></td></tr>
+            <tr><td>12/04(金)</td><td>三重信用</td><td>EV部 RFL</td><td><span class="cat"><i style="background:var(--cat-brace)"></i>ブレース</span></td><td>加藤工業様</td><td><span class="badge b-warn">未納入</span></td></tr>
+            <tr><td>12/02(水)</td><td>GRAND HOSTEL</td><td>大梁付デッキ受け型板(再発注)</td><td><span class="cat"><i></i>型板</span></td><td>三重鋼業様</td><td><span class="badge b-late">遅延</span></td></tr>
+            <tr><td>12/06(日)</td><td>GRAND HOSTEL</td><td>めっき大梁付き</td><td><span class="cat"><i style="background:var(--cat-kozai)"></i>鋼材</span></td><td>三重鋼業様</td><td><span class="badge b-warn">未納入</span></td></tr>
+            <tr><td>12/08(火)</td><td>第二北</td><td>ハイテンボルト M20</td><td><span class="cat"><i style="background:var(--cat-bolt)"></i>ボルト</span></td><td>栄工業様</td><td><span class="badge b-warn">未納入</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+</section>
+
+<section class="screen" id="modal">
+  <div class="stage">
+    <div class="modal">
+      <div class="mhead">
+        <div>
+          <div class="ttl">GRAND HOSTEL</div>
+          <div class="sub">2026年12月4日(金) ・ 第二北</div>
+        </div>
+        <svg class="icn x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </div>
+      <div class="mbody">
+        <div class="mstatus">
+          <span class="badge b-warn">未納入</span>
+          <span class="cat"><i></i>型板</span>
+          <div class="thumb">
+            <svg class="icn" style="width:24px;height:24px" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-4 4 3 3-3 6 5"/><circle cx="8" cy="9" r="1.4"/></svg>
+          </div>
+        </div>
+        <div class="rowf"><div class="k">品目</div><div class="v">大梁付デッキ受け型板(再発注)</div></div>
+        <div class="rowf"><div class="k">内容・規格</div><div class="v">H-400×200 一式</div></div>
+        <div class="rowf"><div class="k">業者</div><div class="v">三重鋼業様</div></div>
+        <div class="rowf"><div class="k">荷下ろし場所</div><div class="v">第二北ヤード</div></div>
+        <div class="rowf"><div class="k">数量</div><div class="v">12 本</div></div>
+        <div class="rowf"><div class="k">備考</div><div class="v">午前着予定。前日連絡あり。</div></div>
+      </div>
+      <div class="mfoot">
+        <button class="btn ok"><svg class="icn" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>納入済みにする</button>
+        <button class="btn"><svg class="icn" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>編集</button>
+        <button class="btn danger"><svg class="icn" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>削除</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+// ---- shared sidebar (SVG line icons, no emoji) ----
+const I = {
+  cal:'<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9h18M8 3v3M16 3v3"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/>',
+  doc:'<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/>',
+  img:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-4 4 3 3-3 6 5"/><circle cx="8" cy="9" r="1.4"/>',
+  clock:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+  swap:'<path d="M7 7h11l-3-3M17 17H6l3 3"/>',
+  phone:'<path d="M5 4h4l1 5-3 2a12 12 0 005 5l2-3 5 1v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>',
+  bell:'<path d="M18 8a6 6 0 00-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 01-3.4 0"/>',
+  refresh:'<path d="M21 12a9 9 0 11-3-6.7L21 7"/><path d="M21 3v4h-4"/>',
+  copy:'<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/>',
+  download:'<path d="M12 3v12M7 11l5 4 5-4"/><path d="M5 21h14"/>',
+};
+function ic(p){return '<svg class="icn" viewBox="0 0 24 24">'+p+'</svg>'}
+function sidebar(active){
+  return `
+  <div class="logo"><div class="mk">鉄</div><div class="nm">INATETSU 納入管理<span>DELIVERY MANAGEMENT</span></div></div>
+  <div class="navlab">メニュー</div>
+  <div class="nav ${active==='cal'?'active':''}">${ic(I.cal)}カレンダー</div>
+  <div class="nav ${active==='search'?'active':''}">${ic(I.search)}検索</div>
+  <div class="nav">${ic(I.doc)}伝票</div>
+  <div class="nav">${ic(I.img)}荷下ろし写真</div>
+  <div class="nav">${ic(I.clock)}納入遅れ<span class="ct">2</span></div>
+  <div class="nav">${ic(I.swap)}日程変更</div>
+  <div class="nav">${ic(I.phone)}荷下ろし者<span class="pill">杉本/岡田</span></div>
+  <button class="cta">${ic(I.cal)}予定を追加</button>
+  <div class="navlab">ツール</div>
+  <div class="nav">${ic(I.bell)}お知らせ</div>
+  <div class="nav">${ic(I.refresh)}Sheets 同期</div>
+  <div class="nav">${ic(I.copy)}重複チェック</div>
+  <div class="nav">${ic(I.download)}Excel / CSV 書き出し</div>
+  <div class="foot"><span>編集可</span><span>286 件</span></div>`;
+}
+document.getElementById('side-cal').innerHTML = sidebar('cal');
+document.getElementById('side-search').innerHTML = sidebar('search');
+
+// ---- month grid ----
+const cats=['var(--cat-katagata)','var(--cat-brace)','var(--cat-kozai)','var(--cat-bolt)','var(--cat-ichiji)'];
+const samples=[
+  {d:4,items:[['GRAND HOSTEL 型板',0,'done'],['三重信用 RFL',1,'warn'],['大梁デッキ',0,'late']]},
+  {d:6,items:[['めっき大梁付き',2,'warn']]},
+  {d:8,items:[['ハイテンボルト',3,'warn'],['第二北 ブレース',1,'warn']]},
+  {d:11,items:[['一次加工品 一式',4,'warn']]},
+  {d:15,items:[['GRAND HOSTEL 型板',0,'done'],['追加型板',0,'warn'],['鋼材ロール',2,'warn'],['副資材',4,'warn']]},
+  {d:22,items:[['支給材 搬入',2,'warn']]},
+];
+const firstDow=1; // 12/1 is Tue-ish placeholder; start offset
+let html='';
+let day=1-2; // leading blanks
+for(let i=0;i<35;i++){
+  const inMonth = day>=1 && day<=31;
+  const s = samples.find(x=>x.d===day);
+  const today = day===4;
+  html+=`<div class="cell ${inMonth?'':'off'} ${today?'today':''}">`;
+  html+= inMonth?`<div class="dn">${day}</div>`:'';
+  if(s){
+    s.items.slice(0,3).forEach(([nm,c,st])=>{
+      html+=`<div class="chip ${st==='done'?'done':''} ${st==='late'?'late':''}" style="border-left-color:${st==='late'?'var(--late-tx)':cats[c]}"><span class="nm">${nm}</span></div>`;
+    });
+    if(s.items.length>3) html+=`<div class="more">＋${s.items.length-3} 件</div>`;
+  }
+  html+='</div>';
+  day++;
+}
+document.getElementById('calgrid').innerHTML=html;
+
+function show(id,btn){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('on'));
+  document.getElementById(id).classList.add('on');
+  document.querySelectorAll('.switch button').forEach(b=>b.classList.remove('on'));
+  btn.classList.add('on');
+}
+</script>
+</body>
+</html>

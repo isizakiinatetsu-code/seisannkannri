@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireEditRole } from '@/lib/auth';
-import { saveFile, safeName } from '@/lib/storage';
+import { isPrivate, saveFile, safeName } from '@/lib/storage';
 
 // 1ファイルを軽い画像で上書きする（再圧縮）。ローカルFSなので同じ名前に書き直すだけ。
 // パス（ファイル名）は変えないので、アプリ側の伝票表示・DB参照はそのまま。
@@ -18,9 +18,9 @@ export async function POST(req: NextRequest) {
     if (!/\.(jpe?g|png|webp)$/i.test(path)) {
       return NextResponse.json({ error: '画像以外は再圧縮できません' }, { status: 400 });
     }
-    // 想定外のファイル名（区切り・上位移動）は拒否
+    // 想定外のファイル名（区切り・上位移動）と、本人だけの物（ノート）は拒否
     const name = safeName(path);
-    if (!name) {
+    if (!name || isPrivate(name)) {
       return NextResponse.json({ error: '不正なパスです' }, { status: 400 });
     }
 

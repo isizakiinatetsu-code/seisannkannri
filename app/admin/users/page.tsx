@@ -12,6 +12,7 @@ interface User {
   role: Role;
   disabled: boolean;
   lastLoginAt: string | null;
+  invitePending: boolean;
 }
 
 const ROLE_LABEL: Record<Role, string> = { admin: '管理者', edit: '編集できる', view: '見るだけ' };
@@ -30,6 +31,49 @@ export default function AdminUsersPage() {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<Role>('view');
   const [submitting, setSubmitting] = useState(false);
+
+  // 情報編集モーダル（氏名・部署・メール）
+  const [editing, setEditing] = useState<User | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDept, setEditDept] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editError, setEditError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+
+  function openEdit(u: User) {
+    setEditing(u);
+    setEditName(u.displayName ?? '');
+    setEditDept(u.department ?? '');
+    setEditEmail(u.email ?? '');
+    setEditError('');
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setEditError('');
+    setEditSaving(true);
+    try {
+      const res = await fetch(`/api/admin/users/${editing.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: editName.trim() || null,
+          department: editDept.trim() || null,
+          email: editEmail.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setEditError(data.error ?? '保存に失敗しました');
+        return;
+      }
+      setEditing(null);
+      await load();
+    } finally {
+      setEditSaving(false);
+    }
+  }
 
   const load = useCallback(async () => {
     const me = await fetch('/api/auth/me').then((r) => r.json());
@@ -127,10 +171,14 @@ export default function AdminUsersPage() {
 
   function statusLabel(u: User) {
     if (u.disabled) return <span className="badge badge-late">無効</span>;
-    if (!u.lastLoginAt) return <span className="badge badge-warn">招待中</span>;
+    // 「招待中」はパスワード未設定（＝まだ招待を受諾していない）人だけ。
+    // 受諾済みなら、最終ログイン日時があれば表示、無くても「利用中」とする。
+    if (u.invitePending) return <span className="badge badge-warn">招待中</span>;
     return (
       <span style={{ color: 'var(--t2)', fontSize: 12 }}>
-        利用中 ・ {new Date(u.lastLoginAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' })}
+        {u.lastLoginAt
+          ? `利用中 ・ ${new Date(u.lastLoginAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' })}`
+          : '利用中'}
       </span>
     );
   }
@@ -138,7 +186,7 @@ export default function AdminUsersPage() {
   if (!ready) return null;
 
   return (
-    <div style={{ background: 'var(--bg-app)', minHeight: '100vh', padding: '20px 24px' }}>
+    <div style={{ background: 'var(--bg-app)', height: '100vh', overflowY: 'auto', WebkitOverflowScrolling: 'touch', padding: '20px 24px' }}>
       <div style={{ maxWidth: 1100, margin: '0 auto' }}>
         <div className="flex items-center justify-between mb-4">
           <h1 className="font-bold text-lg" style={{ color: 'var(--t1)' }}>
@@ -233,6 +281,7 @@ export default function AdminUsersPage() {
                   </td>
                   <td style={td}>{statusLabel(u)}</td>
                   <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                    <button onClick={() => openEdit(u)} style={btn}>情報編集</button>
                     <button onClick={() => resetPassword(u)} style={btn}>再発行</button>
                     <button onClick={() => toggleDisabled(u)} style={btn}>
                       {u.disabled ? '有効化' : '無効化'}
@@ -247,6 +296,46 @@ export default function AdminUsersPage() {
           </table>
         </div>
       </div>
+
+      {/* 情報編集モーダル */}
+      {editing && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={() => setEditing(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={saveEdit}
+            style={{ background: '#fff', borderRadius: 12, padding: 24, width: 360, maxWidth: '100%' }}
+          >
+            <h2 className="font-bold" style={{ color: 'var(--t1)', marginBottom: 4 }}>ユーザー情報の編集</h2>
+            <p style={{ fontSize: 12, color: 'var(--t2)', marginBottom: 14 }}>
+              ログインID「{editing.loginId}」の情報を変更します（ログインIDは変更できません）。
+            </p>
+            <label style={{ fontSize: 12, color: 'var(--t2)', display: 'block', marginBottom: 10 }}>
+              氏名
+              <input className="field" value={editName} onChange={(e) => setEditName(e.target.value)} />
+            </label>
+            <label style={{ fontSize: 12, color: 'var(--t2)', display: 'block', marginBottom: 10 }}>
+              部署
+              <input className="field" value={editDept} onChange={(e) => setEditDept(e.target.value)} />
+            </label>
+            <label style={{ fontSize: 12, color: 'var(--t2)', display: 'block', marginBottom: 10 }}>
+              メール（任意）
+              <input className="field" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
+            </label>
+            {editError && <p style={{ color: 'var(--late-tx)', fontSize: 13, marginBottom: 10 }}>{editError}</p>}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
+              <button type="button" onClick={() => setEditing(null)} style={{ ...btn, border: '1px solid var(--line)' }}>
+                キャンセル
+              </button>
+              <button type="submit" disabled={editSaving} className="btn-primary" style={{ width: 'auto', padding: '0 16px', height: 36 }}>
+                {editSaving ? '保存中...' : '保存'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* 招待リンク/QR モーダル */}
       {invite && (

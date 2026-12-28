@@ -1,8 +1,10 @@
+import { randomUUID } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { one, query } from '@/lib/db';
 import { saveFile, publicPath, deleteFile } from '@/lib/storage';
 import { requireEditRole, requireUser } from '@/lib/auth';
 import { uploadToDrive } from '@/lib/googleDrive';
+import { fail, formOf } from '@/lib/apiError';
 
 const MAX_SIZE = 15 * 1024 * 1024; // 15MB
 // 拡張子から安全なContent-Typeを決める（クライアント申告のtypeは信用しない）
@@ -21,7 +23,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     );
     return NextResponse.json(data);
   } catch (e) {
-    return NextResponse.json({ error: `${e}` }, { status: 500 });
+    return fail(e);
   }
 }
 
@@ -31,9 +33,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   let savedName: string | null = null;
   try {
-    const formData = await req.formData();
+    const formData = await formOf(req);
     const file = formData.get('file') as File | null;
-    if (!file) return NextResponse.json({ error: 'No file' }, { status: 400 });
+    if (!(file instanceof File)) return NextResponse.json({ error: 'ファイルがありません' }, { status: 400 });
     // 存在しない予定に添付しようとすると、ファイルだけが残ってしまうので先に確かめる
     if (!/^\d+$/.test(id)) return NextResponse.json({ error: '予定が見つかりません' }, { status: 404 });
     const exists = await one('select id from deliveries where id = $1', [id]);
@@ -60,7 +62,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     const prefix = isOrder ? 'order' : isReceipt ? 'recv' : 'slip';
-    const filename = `${prefix}_${id}_${Date.now()}.${ext}`;
+    const filename = `${prefix}_${id}_${Date.now()}_${randomUUID().slice(0, 8)}.${ext}`;
     const buffer = Buffer.from(await file.arrayBuffer());
     await saveFile(filename, buffer);
     savedName = filename;
@@ -97,7 +99,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json(data);
   } catch (e) {
     if (savedName) await deleteFile(savedName);
-    console.error(e);
-    return NextResponse.json({ error: `Upload failed: ${e}` }, { status: 500 });
+    return fail(e, 'アップロードに失敗しました');
   }
 }

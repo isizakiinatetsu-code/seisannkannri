@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AUTH_COOKIE } from '@/lib/authCookie';
-import { consumeInvite, getUserById, setPassword, createSession } from '@/lib/users';
+import { consumeInvite, getUserById, setPassword, createSession, touchLastLogin } from '@/lib/users';
 import { hashPassword } from '@/lib/password';
 import { signToken } from '@/lib/session';
 import { ensureAuthSchema } from '@/lib/authSchema';
 import { SESSION_MAX_AGE_SEC, MIN_PASSWORD_LEN } from '@/lib/authConfig';
+import { jsonOf } from '@/lib/apiError';
 
 export async function POST(req: NextRequest) {
   await ensureAuthSchema();
-  const { token, newPassword } = await req
-    .json()
+  const { token, newPassword } = await jsonOf(req)
     .catch(() => ({ token: undefined, newPassword: undefined }));
 
   if (typeof token !== 'string' || typeof newPassword !== 'string') {
@@ -38,7 +38,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'アカウントが利用できません' }, { status: 400 });
   }
 
-  // そのままログインさせる。
+  // そのままログインさせる。受諾＝初回ログインなので最終ログイン日時も記録する
+  // （これが無いと、使っている人でも管理画面で「招待中」のまま残る）。
+  await touchLastLogin(user.id);
   const { id: sid } = await createSession(user.id, SESSION_MAX_AGE_SEC);
   const signed = await signToken(sid, SESSION_MAX_AGE_SEC);
   const res = NextResponse.json({ role: user.role, displayName: user.displayName });

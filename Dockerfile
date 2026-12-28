@@ -34,6 +34,13 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+# 資料の準備(IFC→GLB / DXF→すぐ開ける図面)は別プロセス(scripts/)で実行する。standalone には
+# このスクリプトと依存(web-ifc node版 / gltf-transform / dxf-viewer など)が含まれないため、
+# スクリプト本体・それが使う lib・完全な node_modules を同梱する（trimmed版の上に上書き）。
+COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
+COPY --from=builder --chown=nextjs:nodejs /app/lib ./lib
+COPY --from=deps --chown=nextjs:nodejs /app/node_modules ./node_modules
+
 USER nextjs
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

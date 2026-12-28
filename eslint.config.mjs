@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 変換ワーカーは別プロセスで動くCommonJSスクリプト（web-ifcのnode版読み込みにrequireが必須）。
+    "scripts/**/*.cjs",
   ]),
 ]);
 
