@@ -166,7 +166,7 @@ export default function NotebookPanel({ onBack }: { onBack: () => void }) { // o
           </div>
           <div className="relative min-h-0 flex-1">
             <div className={`absolute inset-0 overflow-y-auto bg-white ${active == null ? '' : 'hidden'}`} onClick={() => setMenuFor(null)}>{list}</div>
-            {open.map((id) => <NotebookEditor key={id} id={id} visible={id === active} onBack={home} onTitle={(t) => setTitles((m) => (m[id] === t ? m : { ...m, [id]: t }))} />)}
+            {open.map((id) => <NotebookEditor key={id} id={id} visible={id === active} onTitle={(t) => setTitles((m) => (m[id] === t ? m : { ...m, [id]: t }))} />)}
           </div>
         </div>
       )}
